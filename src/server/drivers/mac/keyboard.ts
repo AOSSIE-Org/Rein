@@ -148,7 +148,7 @@ export class MacKeyboard {
 		if (code !== undefined) {
 			if (pos !== "RELEASE") postKey(code, true)
 			if (pos !== "HOLD") postKey(code, false)
-		} else if (key.length === 1) {
+		} else if (key.length === 1 && pos === "") {
 			this.injectText(key)
 		} else {
 			console.warn("[MacKeyboard] Unknown key:", key)
