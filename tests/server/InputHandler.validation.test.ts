@@ -1,7 +1,11 @@
 import { afterEach, describe, expect, it, vi } from "vitest"
-import { InputHandler } from "./InputHandler.ts"
-import { MAX_COORD, MAX_KEY_LENGTH, MAX_TEXT_LENGTH } from "./constants.ts"
-import type { InputConfig, PlatformInjector } from "./types.ts"
+import { InputHandler } from "@/server/InputHandler.ts"
+import {
+	MAX_COORD,
+	MAX_KEY_LENGTH,
+	MAX_TEXT_LENGTH,
+} from "@/server/constants.ts"
+import type { InputConfig, PlatformInjector } from "@/server/types.ts"
 
 vi.mock("node:os", async (importOriginal) => {
 	const real = await importOriginal<typeof import("node:os")>()

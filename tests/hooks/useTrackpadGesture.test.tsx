@@ -205,6 +205,54 @@ describe("useTrackpadGesture touch behavior", () => {
 		})
 	})
 
+	it("normalizes an off-center tap against the video element, not its container", () => {
+		localStorage.setItem("rein_mouse_mode", "true")
+		const container = document.createElement("div")
+		const video = document.createElement("video")
+		video.id = "screenMirror"
+		Object.defineProperties(video, {
+			videoWidth: { configurable: true, value: 1920 },
+			videoHeight: { configurable: true, value: 1080 },
+		})
+		vi.spyOn(video, "getBoundingClientRect").mockReturnValue({
+			x: 100,
+			y: 50,
+			left: 100,
+			top: 50,
+			right: 300,
+			bottom: 150,
+			width: 200,
+			height: 100,
+			toJSON: () => ({}),
+		})
+		vi.spyOn(container, "getBoundingClientRect").mockReturnValue({
+			x: 0,
+			y: 0,
+			left: 0,
+			top: 0,
+			right: 400,
+			bottom: 200,
+			width: 400,
+			height: 200,
+			toJSON: () => ({}),
+		})
+		container.append(video)
+		document.body.append(container)
+		const { result, send } = mountGesture()
+		act(() => {
+			result.current.handlers.onTouchStart(event([touch(1, 150, 75)], 0))
+			result.current.handlers.onTouchEnd(event([touch(1, 150, 75)], 100))
+		})
+
+		expect(send).toHaveBeenCalledWith({
+			type: "absoluteClick",
+			button: "left",
+			press: true,
+			x: 0.21875,
+			y: 0.25,
+		})
+	})
+
 	it("clears the pending click timer and storage listener when unmounted", () => {
 		const addListener = vi.spyOn(window, "addEventListener")
 		const removeListener = vi.spyOn(window, "removeEventListener")

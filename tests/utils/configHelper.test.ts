@@ -18,6 +18,7 @@ describe("configHelper", () => {
 
 	beforeEach(async () => {
 		tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "rein-config-test-"))
+		vi.spyOn(os, "homedir").mockReturnValue(tempDir)
 		delete process.env.REIN_DATA_DIR
 		delete process.env.XDG_CONFIG_HOME
 		process.env.HOME = tempDir
@@ -87,9 +88,11 @@ describe("configHelper", () => {
 			frontendPort: 4000,
 			invertScroll: true,
 		})
-		expect(
-			fs.statSync(path.join(dataDir, "server-config.json")).mode & 0o777,
-		).toBe(0o600)
+		if (process.platform !== "win32") {
+			expect(
+				fs.statSync(path.join(dataDir, "server-config.json")).mode & 0o777,
+			).toBe(0o600)
+		}
 	})
 
 	it("treats non-object JSON as an empty config", async () => {
