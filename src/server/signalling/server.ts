@@ -17,7 +17,7 @@ import {
 	json,
 	respondIfPayloadTooLarge,
 	PayloadTooLargeError,
-  parseRequestUrl,
+	parseRequestUrl,
 } from "./utils.ts"
 import {
 	loadServerConfig,

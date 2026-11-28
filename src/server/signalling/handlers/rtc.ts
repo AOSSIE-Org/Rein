@@ -1,7 +1,12 @@
 import type { IncomingMessage, ServerResponse } from "node:http"
 import type { WebRTCManager } from "../webRTC.ts"
 import logger from "../../../utils/logger.ts"
-import { parseJsonBody, parseRequestUrl, json, respondIfPayloadTooLarge } from "../utils.ts"
+import {
+	parseJsonBody,
+	parseRequestUrl,
+	json,
+	respondIfPayloadTooLarge,
+} from "../utils.ts"
 
 export interface RtcHandlerDeps {
 	webrtcManager: WebRTCManager | null
