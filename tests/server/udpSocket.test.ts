@@ -58,19 +58,19 @@ function makeSession(
 
 describe("isClientReadyForMedia helper", () => {
 	it("accepts fully connected clients", () => {
-		expect(
-			isClientReadyForMedia(makeSession("connected", "connected")),
-		).toBe(true)
-		expect(
-			isClientReadyForMedia(makeSession("connected", "completed")),
-		).toBe(true)
+		expect(isClientReadyForMedia(makeSession("connected", "connected"))).toBe(
+			true,
+		)
+		expect(isClientReadyForMedia(makeSession("connected", "completed"))).toBe(
+			true,
+		)
 	})
 
 	it("rejects clients still in initial handshake", () => {
 		expect(isClientReadyForMedia(makeSession("new", "new"))).toBe(false)
-		expect(
-			isClientReadyForMedia(makeSession("connecting", "connected")),
-		).toBe(false)
+		expect(isClientReadyForMedia(makeSession("connecting", "connected"))).toBe(
+			false,
+		)
 	})
 
 	it("rejects failed or closed sessions", () => {
