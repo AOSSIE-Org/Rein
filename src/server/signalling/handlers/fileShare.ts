@@ -34,6 +34,16 @@ const notifyClients = new Set<ServerResponse>()
 
 const MAX_FILE_BYTES = 512 * 1024 * 1024 // 512 MB hard ceiling
 
+interface AllowedPathRoot {
+	path: string
+	realPath: string
+}
+
+type AllowedPathResolution =
+	| { kind: "allowed"; path: string }
+	| { kind: "outside" }
+	| { kind: "missing" }
+
 class PayloadTooLargeError extends Error {
 	constructor() {
 		super(`File exceeds ${MAX_FILE_BYTES / (1024 * 1024)} MB limit`)
@@ -80,6 +90,65 @@ function getMimeType(fileName: string): string {
 		".7z": "application/x-7z-compressed",
 	}
 	return map[ext] ?? "application/octet-stream"
+}
+
+function isWithinDirectory(root: string, candidate: string): boolean {
+	const normalizeCase = (value: string) =>
+		process.platform === "win32" ? value.toLowerCase() : value
+	const relative = path.relative(normalizeCase(root), normalizeCase(candidate))
+	return (
+		relative === "" ||
+		(relative !== ".." &&
+			!relative.startsWith(`..${path.sep}`) &&
+			!path.isAbsolute(relative))
+	)
+}
+
+function getAllowedPathRoots(): AllowedPathRoot[] {
+	try {
+		const resolvedRoot = path.resolve(getUploadDir())
+		const realPath = fs.realpathSync(resolvedRoot)
+		if (!fs.statSync(realPath).isDirectory()) return []
+		// A configured root symlink deliberately shares its canonical target.
+		return [{ path: resolvedRoot, realPath }]
+	} catch {
+		return []
+	}
+}
+
+function resolveAllowedPath(
+	requestedPath: string,
+	roots: AllowedPathRoot[],
+): AllowedPathResolution {
+	const resolvedPath = path.resolve(requestedPath)
+	if (
+		!roots.some(
+			(root) =>
+				isWithinDirectory(root.path, resolvedPath) ||
+				isWithinDirectory(root.realPath, resolvedPath),
+		)
+	) {
+		return { kind: "outside" }
+	}
+
+	let realPath: string
+	try {
+		realPath = fs.realpathSync(resolvedPath)
+	} catch {
+		return { kind: "missing" }
+	}
+	if (!roots.some((root) => isWithinDirectory(root.realPath, realPath))) {
+		return { kind: "outside" }
+	}
+	return { kind: "allowed", path: realPath }
+}
+
+function getNonblockingReadFlags(): number {
+	return (
+		fs.constants.O_RDONLY |
+		(fs.constants.O_NONBLOCK ?? 0) |
+		(fs.constants.O_NOFOLLOW ?? 0)
+	)
 }
 
 function broadcastFileEvent(event: unknown): void {
@@ -193,6 +262,10 @@ export async function handleFileUpload(
 		const { name, mimeType, data } = await parseMultipart(req)
 
 		const uploadDir = getUploadDir()
+		const realUploadDir = fs.realpathSync(uploadDir)
+		if (!fs.statSync(realUploadDir).isDirectory()) {
+			throw new Error("Shared directory is unavailable")
+		}
 		// Normalize Windows slashes and extract safe basename
 		const normalizedName = name.replace(/\\/g, "/")
 		const safeName = path.basename(normalizedName)
@@ -201,10 +274,19 @@ export async function handleFileUpload(
 			return
 		}
 
-		const filePath = path.join(uploadDir, safeName)
-
-		// Save uploaded file to host disk asynchronously
-		await fs.promises.writeFile(filePath, data)
+		const filePath = path.join(realUploadDir, safeName)
+		const temporaryPath = path.join(realUploadDir, `.${randomUUID()}.upload`)
+		try {
+			// Path-based rename is used because Node has no portable renameat API.
+			// The share directory and its parent must not be replaceable by an
+			// untrusted local process while this operation is in progress.
+			// Rename replaces a destination symlink itself instead of following it.
+			await fs.promises.writeFile(temporaryPath, data, { flag: "wx" })
+			await fs.promises.rename(temporaryPath, filePath)
+		} catch (err) {
+			await fs.promises.rm(temporaryPath, { force: true }).catch(() => {})
+			throw err
+		}
 
 		const id = randomUUID()
 		const file: SharedFile = {
@@ -239,7 +321,7 @@ export async function handleFileUpload(
 			json(res, 413, { ok: false, error: err.message })
 			return
 		}
-		json(res, 400, { ok: false, error: String(err) })
+		json(res, 400, { ok: false, error: "Failed to upload file" })
 	}
 }
 
@@ -253,35 +335,80 @@ export async function handleFileBrowse(
 	const url = new URL(req.url ?? "", `http://${req.headers.host}`)
 	const reqPath = url.searchParams.get("path")
 	const defaultDir = getUploadDir()
+	const allowedRoots = getAllowedPathRoots()
 
-	let targetPath = reqPath ? path.resolve(reqPath) : defaultDir
-
-	if (!fs.existsSync(targetPath)) {
-		targetPath = defaultDir
+	const requestedPath = reqPath || defaultDir
+	const requestedResolution = resolveAllowedPath(requestedPath, allowedRoots)
+	const defaultResolution = resolveAllowedPath(defaultDir, allowedRoots)
+	let requestedIsDirectory = false
+	if (requestedResolution.kind === "allowed") {
+		try {
+			requestedIsDirectory = fs.statSync(requestedResolution.path).isDirectory()
+		} catch {}
 	}
+	let targetPath =
+		requestedResolution.kind === "allowed" && requestedIsDirectory
+			? requestedResolution.path
+			: defaultResolution.kind === "allowed"
+				? defaultResolution.path
+				: null
 
 	try {
-		const stat = fs.statSync(targetPath)
-		if (!stat.isDirectory()) {
-			targetPath = path.dirname(targetPath)
+		if (!targetPath) {
+			json(res, 503, { error: "Shared directory is unavailable" })
+			return
+		}
+		const validatedTarget = resolveAllowedPath(targetPath, allowedRoots)
+		if (validatedTarget.kind !== "allowed") {
+			json(res, 503, { error: "Shared directory is unavailable" })
+			return
+		}
+		targetPath = validatedTarget.path
+		const listingStat = await fs.promises.stat(targetPath)
+		if (!listingStat.isDirectory()) {
+			json(res, 503, { error: "Shared directory is unavailable" })
+			return
 		}
 
 		const entries = await fs.promises.readdir(targetPath, {
 			withFileTypes: true,
 		})
+		const listingResolution = resolveAllowedPath(targetPath, allowedRoots)
+		if (listingResolution.kind !== "allowed") {
+			throw new Error("Shared directory changed during listing")
+		}
+		const afterListingStat = await fs.promises.stat(listingResolution.path)
+		if (
+			!afterListingStat.isDirectory() ||
+			listingStat.dev !== afterListingStat.dev ||
+			listingStat.ino !== afterListingStat.ino
+		) {
+			throw new Error("Shared directory changed during listing")
+		}
 		const items: DirectoryItem[] = []
 
 		for (const entry of entries) {
 			if (entry.name.startsWith(".")) continue
 
 			const fullPath = path.join(targetPath, entry.name)
+			const safeEntryPath = resolveAllowedPath(fullPath, allowedRoots)
+			if (safeEntryPath.kind !== "allowed") continue
 
 			try {
-				const entryStat = fs.statSync(fullPath)
-				const isDir = entry.isDirectory()
+				const entryStat = await fs.promises.stat(safeEntryPath.path)
+				const verifiedEntryPath = resolveAllowedPath(fullPath, allowedRoots)
+				if (verifiedEntryPath.kind !== "allowed") continue
+				const verifiedStat = await fs.promises.stat(verifiedEntryPath.path)
+				if (
+					entryStat.dev !== verifiedStat.dev ||
+					entryStat.ino !== verifiedStat.ino
+				) {
+					continue
+				}
+				const isDir = entryStat.isDirectory()
 				items.push({
 					name: entry.name,
-					path: fullPath,
+					path: verifiedEntryPath.path,
 					isDir,
 					size: isDir ? 0 : entryStat.size,
 					mimeType: isDir ? "directory" : getMimeType(entry.name),
@@ -298,16 +425,24 @@ export async function handleFileBrowse(
 			return a.name.localeCompare(b.name)
 		})
 
-		const parentPath = path.dirname(targetPath)
+		const candidateParentPath = path.dirname(targetPath)
+		const parentResolution = resolveAllowedPath(
+			candidateParentPath,
+			allowedRoots,
+		)
+		const parentPath =
+			candidateParentPath !== targetPath && parentResolution.kind === "allowed"
+				? parentResolution.path
+				: null
 
 		json(res, 200, {
 			currentPath: targetPath,
-			parentPath: parentPath !== targetPath ? parentPath : null,
+			parentPath,
 			items,
 		})
 	} catch (err) {
 		logger.error(`File browse error: ${String(err)}`)
-		json(res, 500, { error: `Failed to read directory: ${String(err)}` })
+		json(res, 500, { error: "Failed to read shared directory" })
 	}
 }
 
@@ -329,38 +464,89 @@ export function handleFileList(
 }
 
 /** GET /api/files/download?path=<filePath> OR ?fileId=<id>  — stream file bytes */
-export function handleFileDownload(
+export async function handleFileDownload(
 	req: IncomingMessage,
 	res: ServerResponse,
-): void {
+): Promise<void> {
 	if (!requireAuth(req, res)) return
 	const url = new URL(req.url ?? "", `http://${req.headers.host}`)
 	const filePathParam = url.searchParams.get("path")
 	const fileId = url.searchParams.get("fileId")
 
 	if (filePathParam) {
-		const targetPath = path.resolve(filePathParam)
+		const roots = getAllowedPathRoots()
+		if (roots.length === 0) {
+			json(res, 503, { error: "Shared directory is unavailable" })
+			return
+		}
+		const resolution = resolveAllowedPath(filePathParam, roots)
+		if (resolution.kind === "outside") {
+			json(res, 403, { error: "Path is outside the allowed directories" })
+			return
+		}
+		if (resolution.kind === "missing") {
+			json(res, 404, { error: "File not found" })
+			return
+		}
+		const targetPath = resolution.path
 
-		let stat: fs.Stats
+		let fileHandle: Awaited<ReturnType<typeof fs.promises.open>>
 		try {
-			stat = fs.statSync(targetPath)
+			const initialStat = await fs.promises.stat(targetPath)
+			if (!initialStat.isFile()) {
+				json(res, 404, { error: "File not found" })
+				return
+			}
+			fileHandle = await fs.promises.open(targetPath, getNonblockingReadFlags())
 		} catch {
 			json(res, 404, { error: "File not found" })
 			return
 		}
-		if (!stat.isFile()) {
+		let stat: fs.Stats
+		try {
+			stat = await fileHandle.stat()
+		} catch {
+			await fileHandle.close().catch(() => {})
+			json(res, 404, { error: "File not found" })
+			return
+		}
+		const finalResolution = resolveAllowedPath(targetPath, roots)
+		let finalPathStat: fs.Stats | null = null
+		if (finalResolution.kind === "allowed") {
+			try {
+				finalPathStat = await fs.promises.stat(finalResolution.path)
+			} catch {}
+		}
+		if (
+			!stat.isFile() ||
+			finalResolution.kind !== "allowed" ||
+			!finalPathStat?.isFile() ||
+			stat.dev !== finalPathStat.dev ||
+			stat.ino !== finalPathStat.ino
+		) {
+			await fileHandle.close().catch(() => {})
+			if (finalResolution.kind === "outside") {
+				json(res, 403, { error: "Path is outside the allowed directories" })
+				return
+			}
 			json(res, 404, { error: "File not found" })
 			return
 		}
 		const fileName = path.basename(targetPath)
 		const mimeType = getMimeType(fileName)
-
+		let readStream: fs.ReadStream
+		try {
+			readStream = fileHandle.createReadStream({ autoClose: true })
+		} catch {
+			await fileHandle.close().catch(() => {})
+			json(res, 500, { error: "Failed to stream file" })
+			return
+		}
 		res.writeHead(200, {
 			"Content-Type": mimeType,
 			"Content-Length": stat.size,
 			"Content-Disposition": `attachment; filename="${encodeURIComponent(fileName)}"; filename*=UTF-8''${encodeURIComponent(fileName)}`,
 		})
-		const readStream = fs.createReadStream(targetPath)
 		readStream.on("error", (err) => {
 			logger.error(`Download stream error for ${targetPath}: ${err}`)
 			if (!res.headersSent) {

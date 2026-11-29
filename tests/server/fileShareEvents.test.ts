@@ -1,5 +1,7 @@
 import { EventEmitter } from "node:events"
 import fs from "node:fs"
+import os from "node:os"
+import path from "node:path"
 import type { IncomingMessage, ServerResponse } from "node:http"
 import { Readable } from "node:stream"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
@@ -9,8 +11,10 @@ import {
 	handleFileUpload,
 } from "@/server/signalling/handlers/fileShare.ts"
 
+const uploadDirectory = vi.hoisted(() => ({ path: "" }))
+
 vi.mock("@/utils/configHelper.ts", () => ({
-	getUploadDir: () => "/tmp/rein-test-uploads",
+	getUploadDir: () => uploadDirectory.path,
 }))
 
 vi.mock("@/utils/logger.ts", () => ({
@@ -95,6 +99,7 @@ function remove(fileId: string) {
 
 describe("file share event stream", () => {
 	const streams: FakeResponse[] = []
+	let tempDir: string
 
 	function connect(): FakeResponse {
 		const res = new FakeResponse()
@@ -104,8 +109,9 @@ describe("file share event stream", () => {
 	}
 
 	beforeEach(() => {
+		tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "rein-file-events-"))
+		uploadDirectory.path = tempDir
 		vi.useFakeTimers()
-		vi.spyOn(fs.promises, "writeFile").mockResolvedValue(undefined)
 	})
 
 	afterEach(async () => {
@@ -113,6 +119,7 @@ describe("file share event stream", () => {
 		for (const res of streams.splice(0)) res.emit("close")
 		vi.useRealTimers()
 		vi.restoreAllMocks()
+		fs.rmSync(tempDir, { recursive: true, force: true })
 	})
 
 	it("sends the current files as one snapshot when a client connects", async () => {

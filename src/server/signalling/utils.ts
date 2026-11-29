@@ -1,6 +1,55 @@
 import { isKnownToken } from "../tokenStore.ts"
 import type { IncomingMessage, ServerResponse } from "node:http"
+import type { TLSSocket } from "node:tls"
 import { isLoopbackAddress } from "../../utils/net.ts"
+
+const PROXY_HEADERS = [
+	"forwarded",
+	"via",
+	"x-forwarded-for",
+	"x-forwarded-host",
+	"x-forwarded-proto",
+	"x-real-ip",
+] as const
+
+/**
+ * Loopback is trusted only for direct connections. Common proxy markers fail
+ * closed; deployments using a proxy must preserve the original client boundary.
+ */
+export function isDirectLoopbackRequest(req: IncomingMessage): boolean {
+	return (
+		isLoopbackAddress(req.socket.remoteAddress) &&
+		PROXY_HEADERS.every((header) => req.headers[header] === undefined)
+	)
+}
+
+export function isSameOriginLoopbackRequest(req: IncomingMessage): boolean {
+	const origin = req.headers.origin
+	const host = req.headers.host
+	if (!origin || !host || !isDirectLoopbackRequest(req)) return false
+
+	try {
+		const originUrl = new URL(origin)
+		const hostUrl = new URL(`http://${host}`)
+		const expectedProtocol = (req.socket as TLSSocket).encrypted
+			? "https:"
+			: "http:"
+		const originHost = originUrl.hostname.replace(/^\[|\]$/g, "").toLowerCase()
+		return (
+			originUrl.protocol === expectedProtocol &&
+			originUrl.origin === origin &&
+			hostUrl.pathname === "/" &&
+			hostUrl.search === "" &&
+			hostUrl.hash === "" &&
+			hostUrl.username === "" &&
+			hostUrl.password === "" &&
+			originUrl.host.toLowerCase() === hostUrl.host.toLowerCase() &&
+			(originHost === "localhost" || isLoopbackAddress(originHost))
+		)
+	} catch {
+		return false
+	}
+}
 
 const MAX_BODY_BYTES = 1024 * 1024 // 1 MB
 
@@ -94,22 +143,13 @@ export function respondIfPayloadTooLarge(
 	return true
 }
 
-/** Returns true when the caller is authorized (local or valid bearer token). */
-export function requireAuth(
-	req: IncomingMessage,
-	res: ServerResponse,
-): boolean {
-	const addr = req.socket.remoteAddress
-	if (isLoopbackAddress(addr)) return true
-
+function hasValidBearerOrQueryToken(req: IncomingMessage): boolean {
 	const authHeader = req.headers.authorization ?? ""
 	let token = authHeader.startsWith("Bearer ")
 		? authHeader.slice(7).trim()
 		: null
 
 	if (!token) {
-		// The base is a placeholder: a missing or malformed Host header must not
-		// make URL parsing throw.
 		try {
 			token = new URL(req.url ?? "", "http://localhost").searchParams.get(
 				"token",
@@ -118,10 +158,28 @@ export function requireAuth(
 			token = null
 		}
 	}
+	return token !== null && isKnownToken(token)
+}
 
-	if (!token || !isKnownToken(token)) {
-		json(res, 401, { error: "Unauthorized" })
-		return false
+/** Requires an existing paired-client token, including for loopback callers. */
+export function requireTokenAuth(
+	req: IncomingMessage,
+	res: ServerResponse,
+): boolean {
+	if (hasValidBearerOrQueryToken(req)) return true
+	json(res, 401, { error: "Unauthorized" })
+	return false
+}
+
+/** Returns true when the caller is authorized (local or valid bearer token). */
+export function requireAuth(
+	req: IncomingMessage,
+	res: ServerResponse,
+): boolean {
+	if (isDirectLoopbackRequest(req)) {
+		if (req.headers.origin === undefined || isSameOriginLoopbackRequest(req)) {
+			return true
+		}
 	}
-	return true
+	return requireTokenAuth(req, res)
 }

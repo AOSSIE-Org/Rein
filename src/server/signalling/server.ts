@@ -9,20 +9,17 @@ import {
 	probeInputInjector,
 	clearInputInjectorProbeCache,
 } from "../InputHandler.ts"
-import type { InputConfig } from "../types.ts"
-import { getLanIp, isLoopbackAddress } from "../../utils/net.ts"
+import { getLanIp } from "../../utils/net.ts"
 import {
+	isDirectLoopbackRequest,
+	isSameOriginLoopbackRequest,
 	requireAuth,
 	parseJsonBody,
 	json,
 	respondIfPayloadTooLarge,
 	PayloadTooLargeError,
 } from "./utils.ts"
-import {
-	loadServerConfig,
-	saveServerConfig,
-	type ServerConfig,
-} from "../../utils/configHelper.ts"
+import { loadServerConfig } from "../../utils/configHelper.ts"
 import { getSystemClipboard, setSystemClipboard } from "../clipboard.ts"
 
 //routes
@@ -42,9 +39,9 @@ import {
 	handleFileDelete,
 	handleFileEvents,
 } from "./handlers/fileShare.ts"
+import { handleConfigUpdate } from "./handlers/config.ts"
 import type { DebugHandlerDeps } from "./handlers/debug.ts"
 import type { RtcHandlerDeps } from "./handlers/rtc.ts"
-import path from "node:path"
 
 let gstManager: GstManager | null = null
 let webrtcManager: WebRTCManager | null = null
@@ -191,8 +188,6 @@ export function attachSignalingRoutes(server: any): void {
 				return
 			}
 
-			const remoteAddr = req.socket.remoteAddress
-
 			// ------------------------------------------------------------------
 
 			// Host lifecycle  GET/POST /api/host/*
@@ -290,7 +285,10 @@ export function attachSignalingRoutes(server: any): void {
 
 			// Auth  POST /api/auth/token  (localhost only)
 			if (pathname === "/api/auth/token" && req.method === "POST") {
-				if (!isLoopbackAddress(remoteAddr)) {
+				if (
+					!isDirectLoopbackRequest(req) ||
+					!isSameOriginLoopbackRequest(req)
+				) {
 					json(res, 403, { error: "Localhost only" })
 					return
 				}
@@ -412,76 +410,14 @@ export function attachSignalingRoutes(server: any): void {
 			}
 
 			if (pathname === "/api/config" && req.method === "POST") {
-				if (!requireAuth(req, res)) return
-				parseJsonBody<
-					Partial<InputConfig> & {
-						framerate?: number | null
-						streamQuality?: string
-						frontendPort?: number
-						uploadDir?: string
-					}
-				>(req)
-					.then(async (config) => {
-						const {
-							framerate,
-							streamQuality,
-							frontendPort,
-							uploadDir,
-							...inputConfig
-						} = config
-						webrtcManager?.updateConfig(inputConfig)
-						// GStreamer and server fields are persisted to writable config and take effect on restart
-						const gstFields: Partial<ServerConfig> = {}
-						if ("framerate" in config) gstFields.framerate = framerate ?? null
-						if ("uploadDir" in config && typeof uploadDir === "string") {
-							const trimmedDir = uploadDir.trim()
-							if (trimmedDir && !trimmedDir.includes("\0")) {
-								gstFields.uploadDir = path.resolve(trimmedDir)
-							}
-						}
-						if ("streamQuality" in config) {
-							const q = streamQuality
-							if (
-								q === "performance" ||
-								q === "intermediate" ||
-								q === "quality"
-							) {
-								gstFields.streamQuality = q
-							}
-						}
-						const currentCfg = loadServerConfig()
-						const hasGstChange =
-							("framerate" in config &&
-								(framerate ?? null) !== (currentCfg.framerate ?? null)) ||
-							("streamQuality" in config &&
-								streamQuality !== undefined &&
-								streamQuality !== (currentCfg.streamQuality ?? "performance"))
-
-						if (Object.keys(gstFields).length > 0) {
-							saveServerConfig(gstFields)
-							if (hasGstChange) {
-								try {
-									await restartServer()
-									json(res, 200, { ok: true })
-									return
-								} catch (err) {
-									logger.error(
-										`Failed to restart server after config update: ${err}`,
-									)
-									json(res, 500, {
-										ok: false,
-										error: `Failed to restart server: ${String(err)}`,
-									})
-									return
-								}
-							}
-						}
-						json(res, 200, { ok: true })
-					})
-					.catch((err) => {
-						if (respondIfPayloadTooLarge(res, err)) return
-						json(res, 400, { ok: false, error: String(err) })
-					})
+				handleConfigUpdate(req, res, {
+					updateRuntimeConfig: (config) => webrtcManager?.updateConfig(config),
+					restartServer,
+				}).catch((err) => {
+					if (respondIfPayloadTooLarge(res, err)) return
+					logger.error(`Config update error: ${String(err)}`)
+					json(res, 500, { ok: false, error: "Failed to update config" })
+				})
 				return
 			}
 
@@ -532,7 +468,14 @@ export function attachSignalingRoutes(server: any): void {
 			}
 
 			if (pathname === "/api/files/download" && req.method === "GET") {
-				handleFileDownload(req, res)
+				handleFileDownload(req, res).catch((err) => {
+					logger.error(`File download handler error: ${String(err)}`)
+					if (!res.headersSent) {
+						json(res, 500, { error: "Failed to download file" })
+					} else {
+						res.destroy()
+					}
+				})
 				return
 			}
 
