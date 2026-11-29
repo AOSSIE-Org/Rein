@@ -140,7 +140,9 @@ export class MacKeyboard {
 		// Media transport keys need NX_SYSDEFINED events, not keyboard keycodes
 		const mediaType = MEDIA_KEY_MAP[lowerKey]
 		if (mediaType !== undefined) {
-			postMediaKeyEvent(mediaType)
+			if (pos !== "RELEASE") {
+				postMediaKeyEvent(mediaType)
+			}
 			return
 		}
 

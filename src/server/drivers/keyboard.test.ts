@@ -7,10 +7,17 @@ vi.mock("@imxade/inject/mac", () => ({
 	postKeyEvent: vi.fn(),
 }))
 
+// Shared trackable function returned for every lib.func() call.
+// postMediaKeyEvent calls _CGEventCreate (the first event fn), so any
+// invocation of cgEventFn means postMediaKeyEvent was entered.
+const { cgEventFn } = vi.hoisted(() => ({
+	cgEventFn: vi.fn(),
+}))
+
 vi.mock("koffi", () => ({
 	default: {
 		load: () => ({
-			func: () => vi.fn(),
+			func: () => cgEventFn,
 		}),
 	},
 }))
@@ -66,6 +73,25 @@ describe("Keyboard unmapped key fallback", () => {
 			keyboard.injectKey(unmappedChar, "")
 			expect(injectTextSpy).toHaveBeenCalledTimes(1)
 			expect(injectTextSpy).toHaveBeenCalledWith(unmappedChar)
+		})
+
+		it("skips postMediaKeyEvent on RELEASE while triggering on HOLD and empty pos", () => {
+			const keyboard = new MacKeyboard()
+			// Clear any calls accumulated by earlier tests in this file
+			cgEventFn.mockClear()
+
+			// RELEASE must not fire any CoreGraphics event calls
+			keyboard.injectKey("audioplay", "RELEASE")
+			expect(cgEventFn).not.toHaveBeenCalled()
+
+			// HOLD must enter postMediaKeyEvent which calls _CGEventCreate
+			keyboard.injectKey("audioplay", "HOLD")
+			expect(cgEventFn).toHaveBeenCalled()
+			cgEventFn.mockClear()
+
+			// Empty pos (tap) must also enter postMediaKeyEvent
+			keyboard.injectKey("audioplay", "")
+			expect(cgEventFn).toHaveBeenCalled()
 		})
 	})
 })
