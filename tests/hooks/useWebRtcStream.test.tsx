@@ -26,12 +26,19 @@ interface MockDataChannel {
 }
 
 let lastCreatedPc: MockRTCPeerConnection | null = null
+let lastCreatedEs: MockEventSource | null = null
 
 class MockRTCPeerConnection {
-	ontrack: unknown = null
+	connectionState: RTCPeerConnectionState = "new"
+	ontrack:
+		| ((event: {
+				track: { kind: string; id: string }
+				streams: MockMediaStream[]
+		  }) => void)
+		| null = null
 	ondatachannel: ((event: { channel: MockDataChannel }) => void) | null = null
 	onicecandidate: unknown = null
-	onconnectionstatechange: unknown = null
+	onconnectionstatechange: (() => void) | null = null
 	close = vi.fn()
 	setRemoteDescription = vi.fn().mockResolvedValue(undefined)
 	createAnswer = vi.fn().mockResolvedValue({ type: "answer", sdp: "" })
@@ -48,6 +55,10 @@ class MockEventSource {
 	onmessage: unknown = null
 	onerror: unknown = null
 	close = vi.fn()
+
+	constructor() {
+		lastCreatedEs = this
+	}
 }
 
 class MockMediaStream {
@@ -58,6 +69,7 @@ class MockMediaStream {
 describe("useWebRtcStream cleanup lifecycle", () => {
 	beforeEach(() => {
 		lastCreatedPc = null
+		lastCreatedEs = null
 		vi.clearAllMocks()
 		vi.spyOn(console, "log").mockImplementation(() => {})
 		vi.spyOn(console, "warn").mockImplementation(() => {})
@@ -78,6 +90,7 @@ describe("useWebRtcStream cleanup lifecycle", () => {
 
 	afterEach(() => {
 		cleanup()
+		vi.useRealTimers()
 		vi.unstubAllGlobals()
 	})
 
@@ -219,5 +232,76 @@ describe("useWebRtcStream cleanup lifecycle", () => {
 		// Reference should not change to a new MediaStream instance
 		expect(result.current.videoStream).toBe(streamAfterVideo)
 		expect(initialStream.addTrack).toHaveBeenCalledWith(audioTrack)
+	})
+
+	it("cleans up resources, resets retry lockout, and allows manual reconnect after max retries", async () => {
+		vi.useFakeTimers()
+
+		const { result } = renderHook(() =>
+			useWebRtcStream({ token: "test-token" }),
+		)
+
+		// Flush initial handshake so pc and EventSource are created
+		await act(async () => {
+			await vi.advanceTimersByTimeAsync(0)
+		})
+
+		const backoffs = [2000, 4000, 8000, 16000, 30000]
+		for (const delay of backoffs) {
+			const pc = lastCreatedPc
+			expect(pc).not.toBeNull()
+			await act(async () => {
+				if (pc) {
+					pc.connectionState = "failed"
+					pc.onconnectionstatechange?.()
+				}
+			})
+			await act(async () => {
+				await vi.advanceTimersByTimeAsync(delay)
+			})
+		}
+
+		const finalPc = lastCreatedPc
+		const finalEs = lastCreatedEs
+		expect(finalPc).not.toBeNull()
+		expect(finalEs).not.toBeNull()
+		mockUnregisterDataChannels.mockClear()
+
+		await act(async () => {
+			finalPc?.ontrack?.({
+				track: { kind: "audio", id: "mock-audio-track" },
+				streams: [],
+			})
+		})
+		expect(result.current.videoStream).not.toBeNull()
+
+		// 6th failure hits MAX_RETRIES
+		await act(async () => {
+			if (finalPc) {
+				finalPc.connectionState = "failed"
+				finalPc.onconnectionstatechange?.()
+			}
+		})
+
+		expect(finalPc?.close).toHaveBeenCalledTimes(1)
+		expect(finalEs?.close).toHaveBeenCalledTimes(1)
+		expect(mockUnregisterDataChannels).toHaveBeenCalledTimes(1)
+		expect(result.current.connecting).toBe(false)
+		expect(result.current.activeSessionId).toBeNull()
+		expect(result.current.trackActive).toBe(false)
+		expect(result.current.videoStream).toBeNull()
+		expect(result.current.errorHandle).toBe("connectionFailedTitle")
+		expect(result.current.error).toBe("connectionFailedBody")
+
+		// Manual reconnect recovers cleanly without being locked out by isRetryingRef/terminalErrorRef
+		await act(async () => {
+			result.current.reconnect()
+			await vi.advanceTimersByTimeAsync(0)
+		})
+
+		expect(result.current.error).toBeNull()
+		expect(result.current.errorHandle).toBeNull()
+		expect(lastCreatedPc).not.toBe(finalPc)
+		expect(lastCreatedEs).not.toBe(finalEs)
 	})
 })
