@@ -31,7 +31,8 @@ class MockRTCPeerConnection {
 	ontrack: unknown = null
 	ondatachannel: ((event: { channel: MockDataChannel }) => void) | null = null
 	onicecandidate: unknown = null
-	onconnectionstatechange: unknown = null
+	onconnectionstatechange: (() => void) | null = null
+	connectionState: RTCPeerConnectionState = "new"
 	close = vi.fn()
 	setRemoteDescription = vi.fn().mockResolvedValue(undefined)
 	createAnswer = vi.fn().mockResolvedValue({ type: "answer", sdp: "" })
@@ -159,5 +160,93 @@ describe("useWebRtcStream cleanup lifecycle", () => {
 		})
 
 		expect(mockUnregisterDataChannels).toHaveBeenCalled()
+	})
+})
+
+describe("useWebRtcStream retry exhaustion", () => {
+	beforeEach(() => {
+		lastCreatedPc = null
+		vi.clearAllMocks()
+		vi.spyOn(console, "log").mockImplementation(() => {})
+		vi.spyOn(console, "warn").mockImplementation(() => {})
+		vi.stubGlobal("RTCPeerConnection", MockRTCPeerConnection)
+		vi.stubGlobal("EventSource", MockEventSource)
+		vi.stubGlobal("MediaStream", MockMediaStream)
+		vi.stubGlobal(
+			"fetch",
+			vi.fn().mockResolvedValue({
+				ok: true,
+				json: async () => ({
+					sessionId: "mock-session",
+					offer: { type: "offer", sdp: "mock-sdp" },
+				}),
+			}),
+		)
+		vi.useFakeTimers()
+	})
+
+	afterEach(() => {
+		vi.useRealTimers()
+		cleanup()
+		vi.unstubAllGlobals()
+	})
+
+	/** Simulate a transient connection failure on the current peer connection. */
+	function fireNetworkFailure() {
+		const pc = lastCreatedPc
+		if (!pc) throw new Error("expected an active peer connection")
+		pc.connectionState = "failed"
+		pc.onconnectionstatechange?.()
+	}
+
+	/** Drive the hook through 5 transient failures so the retry counter hits MAX_RETRIES. */
+	async function exhaustRetries() {
+		for (let i = 0; i < 5; i++) {
+			fireNetworkFailure()
+			// 30s covers every backoff step; the timer re-runs the signaling
+			// effect and creates a fresh peer connection.
+			await act(async () => {
+				await vi.advanceTimersByTimeAsync(30_000)
+			})
+		}
+	}
+
+	it("closes the peer connection and surfaces the error when retries are exhausted", async () => {
+		const { result } = renderHook(() =>
+			useWebRtcStream({ token: "test-token" }),
+		)
+
+		await exhaustRetries()
+		// 6th consecutive failure hits the MAX_RETRIES early-return path.
+		await act(async () => {
+			fireNetworkFailure()
+		})
+
+		expect(result.current.error).toBe("connectionFailedBody")
+		expect(result.current.errorHandle).toBe("connectionFailedTitle")
+		expect(result.current.connecting).toBe(false)
+
+		// Regression guard for #533: the exhausted connection must be torn down.
+		expect(lastCreatedPc?.close).toHaveBeenCalled()
+		expect(lastCreatedPc?.onconnectionstatechange).toBeNull()
+	})
+
+	it("stops retrying after exhaustion and does not create new peer connections", async () => {
+		renderHook(() => useWebRtcStream({ token: "test-token" }))
+
+		await exhaustRetries()
+		await act(async () => {
+			fireNetworkFailure()
+		})
+
+		const exhaustedPc = lastCreatedPc
+
+		// Further failures on the exhausted connection must not spin up retries.
+		fireNetworkFailure()
+		await act(async () => {
+			await vi.advanceTimersByTimeAsync(30_000)
+		})
+
+		expect(lastCreatedPc).toBe(exhaustedPc)
 	})
 })

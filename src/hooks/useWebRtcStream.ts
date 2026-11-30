@@ -170,6 +170,11 @@ export function useWebRtcStream({ token }: UseWebRtcStreamOptions) {
 			console.warn(
 				`[WebRTC] Max retry attempts (${MAX_RETRIES}) reached. Stopping retries.`,
 			)
+			cleanup()
+			setActiveSessionId(null)
+			setTrackActive(false)
+			setVideoStream(null)
+			isRetryingRef.current = false
 			setConnecting(false)
 			setErrorHandle(t("errorComponent", "connectionFailedTitle"))
 			setError(t("errorComponent", "connectionFailedBody"))
