@@ -1,4 +1,5 @@
-import { execSync, spawnSync } from "node:child_process"
+import { execSync, spawnSync, type ChildProcess } from "node:child_process"
+import { EventEmitter } from "node:events"
 import os from "node:os"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import { GstManager, probeGstreamer } from "@/server/gstreamer/gstManager.ts"
@@ -68,6 +69,69 @@ describe("probeGstreamer", () => {
 		const result = probeGstreamer()
 		expect(result.ok).toBe(false)
 		expect(result.error).toContain("exited with code 1")
+	})
+})
+
+describe("GstManager.stop", () => {
+	class FakeChild extends EventEmitter {
+		pid = 4242
+		exitCode: number | null = null
+		signalCode: NodeJS.Signals | null = null
+		kills: Array<string | undefined> = []
+
+		kill(signal?: string) {
+			this.kills.push(signal)
+			return true
+		}
+
+		exit(code: number) {
+			this.exitCode = code
+			this.emit("close", code)
+		}
+	}
+
+	function managerWith(proc: FakeChild): GstManager {
+		const manager = new GstManager()
+		;(manager as unknown as { process: ChildProcess }).process =
+			proc as unknown as ChildProcess
+		return manager
+	}
+
+	beforeEach(() => {
+		vi.clearAllMocks()
+	})
+
+	it("resolves when the pipeline already exited before stop()", async () => {
+		const proc = new FakeChild()
+		proc.exitCode = 0
+
+		await expect(managerWith(proc).stop()).resolves.toBeUndefined()
+		expect(proc.kills).toEqual([])
+	})
+
+	it("resolves once the process closes after SIGTERM", async () => {
+		const proc = new FakeChild()
+		const stopped = managerWith(proc).stop()
+
+		proc.exit(0)
+
+		await expect(stopped).resolves.toBeUndefined()
+		expect(proc.kills).toEqual(["SIGTERM"])
+	})
+
+	it("force-kills and resolves when SIGTERM is ignored", async () => {
+		vi.useFakeTimers()
+		try {
+			const proc = new FakeChild()
+			const stopped = managerWith(proc).stop()
+
+			await vi.advanceTimersByTimeAsync(2000)
+
+			await expect(stopped).resolves.toBeUndefined()
+			expect(proc.kills).toEqual(["SIGTERM", "SIGKILL"])
+		} finally {
+			vi.useRealTimers()
+		}
 	})
 })
 

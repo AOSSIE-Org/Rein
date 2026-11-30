@@ -329,21 +329,32 @@ export class GstManager {
 			logger.info("Terminating GStreamer video pipeline")
 			const proc = this.process
 			this.stopping = true
-			await new Promise<void>((resolve) => {
-				const killTimer = setTimeout(() => {
-					if (proc.exitCode === null) {
-						logger.warn(
-							"GStreamer process did not exit on SIGTERM, sending SIGKILL",
-						)
-						proc.kill("SIGKILL")
+			// The child may already be gone (it crashed, or exited on its own). In
+			// that case "close" fired before this listener could be attached, so
+			// waiting for it would hang forever.
+			if (proc.exitCode === null && proc.signalCode === null) {
+				await new Promise<void>((resolve) => {
+					let settled = false
+					let killTimer: NodeJS.Timeout | undefined
+					const finish = () => {
+						if (settled) return
+						settled = true
+						if (killTimer) clearTimeout(killTimer)
+						resolve()
 					}
-				}, 2000)
-				proc.once("close", () => {
-					clearTimeout(killTimer)
-					resolve()
+					killTimer = setTimeout(() => {
+						if (proc.exitCode === null && proc.signalCode === null) {
+							logger.warn(
+								"GStreamer process did not exit on SIGTERM, sending SIGKILL",
+							)
+							proc.kill("SIGKILL")
+						}
+						finish()
+					}, 2000)
+					proc.once("close", finish)
+					proc.kill("SIGTERM")
 				})
-				proc.kill("SIGTERM")
-			})
+			}
 			this.process = null
 			this.stopping = false
 		}
