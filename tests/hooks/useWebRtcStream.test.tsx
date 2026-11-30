@@ -231,22 +231,51 @@ describe("useWebRtcStream retry exhaustion", () => {
 		expect(lastCreatedPc?.onconnectionstatechange).toBeNull()
 	})
 
-	it("stops retrying after exhaustion and does not create new peer connections", async () => {
-		renderHook(() => useWebRtcStream({ token: "test-token" }))
+	it("ignores a late signaling rejection after exhaustion instead of re-running cleanup", async () => {
+		// Keep every signaling POST pending so one is still in flight when
+		// retries are exhausted.
+		const pendingRejects: Array<(err: unknown) => void> = []
+		vi.stubGlobal(
+			"fetch",
+			vi.fn(
+				() =>
+					new Promise((_resolve, reject) => {
+						pendingRejects.push(reject)
+					}),
+			),
+		)
+
+		const { result } = renderHook(() =>
+			useWebRtcStream({ token: "test-token" }),
+		)
 
 		await exhaustRetries()
+		// 6th consecutive failure hits the MAX_RETRIES early-return path.
 		await act(async () => {
 			fireNetworkFailure()
 		})
 
+		expect(result.current.error).toBe("connectionFailedBody")
+		expect(result.current.errorHandle).toBe("connectionFailedTitle")
+		expect(lastCreatedPc?.close).toHaveBeenCalled()
+
+		const unregisterCalls = mockUnregisterDataChannels.mock.calls.length
 		const exhaustedPc = lastCreatedPc
 
-		// Further failures on the exhausted connection must not spin up retries.
-		fireNetworkFailure()
+		// The signaling request left pending through exhaustion now rejects.
+		// The exhaustion branch must have marked the error terminal, so the
+		// rejection's catch guard skips it: no second cleanup, no new peer
+		// connection, and the connection-failed error stays surfaced.
 		await act(async () => {
-			await vi.advanceTimersByTimeAsync(30_000)
+			pendingRejects[pendingRejects.length - 1](
+				new Error("late signaling failure"),
+			)
 		})
 
+		expect(mockUnregisterDataChannels.mock.calls.length).toBe(unregisterCalls)
 		expect(lastCreatedPc).toBe(exhaustedPc)
+		expect(result.current.error).toBe("connectionFailedBody")
+		expect(result.current.errorHandle).toBe("connectionFailedTitle")
+		expect(result.current.connecting).toBe(false)
 	})
 })

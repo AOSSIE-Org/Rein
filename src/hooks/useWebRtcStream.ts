@@ -170,6 +170,10 @@ export function useWebRtcStream({ token }: UseWebRtcStreamOptions) {
 			console.warn(
 				`[WebRTC] Max retry attempts (${MAX_RETRIES}) reached. Stopping retries.`,
 			)
+			// Mark exhaustion as terminal so a signaling request left pending
+			// through exhaustion cannot re-run cleanup or overwrite the
+			// connection-failed error once isRetryingRef clears.
+			terminalErrorRef.current = true
 			cleanup()
 			setActiveSessionId(null)
 			setTrackActive(false)
