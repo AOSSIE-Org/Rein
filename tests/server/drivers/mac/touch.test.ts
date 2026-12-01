@@ -46,4 +46,14 @@ describe("MacTouch", () => {
 
 		expect(postMouseEvent).toHaveBeenCalledTimes(3)
 	})
+
+	it("releases held input when the driver is cleaned up", () => {
+		const touch = new MacTouch()
+
+		touch.injectTouch([{ id: 1, x: 10, y: 20, state: "down" }])
+		touch.releaseAll()
+
+		expect(postMouseEvent).toHaveBeenCalledTimes(2)
+		expect(postMouseEvent.mock.calls[1][1]).toBe(kCGEventLeftMouseUp)
+	})
 })
