@@ -295,7 +295,7 @@ gst-launch-1.0 --version
 
 Ensure the host allows incoming connections on:
 
-* **3000/TCP** — Frontend and WebSocket signaling
+* **3000/TCP** — Frontend, HTTP API and SSE signaling
 * **4000–4050/UDP** — WebRTC media and input channels
 
 **Linux (UFW):**
