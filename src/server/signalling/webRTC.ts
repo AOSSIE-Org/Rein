@@ -411,7 +411,7 @@ export class WebRTCManager {
 	}
 
 	public updateConfig(config: Partial<InputConfig>, sessionId?: string) {
-		if (sessionId) {
+		if (sessionId !== undefined) {
 			this.clients.get(sessionId)?.inputHandler.updateConfig(config)
 			return
 		}

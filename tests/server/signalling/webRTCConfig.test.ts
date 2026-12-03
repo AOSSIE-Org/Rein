@@ -35,6 +35,15 @@ describe("WebRTCManager.updateConfig", () => {
 		expect(b).toHaveBeenCalledWith({ sensitivity: 0.5 })
 	})
 
+	it("does not fall back to every session for an empty sessionId", () => {
+		const manager = new WebRTCManager()
+		const a = addSession(manager, "a")
+
+		manager.updateConfig({ sensitivity: 0.5 }, "")
+
+		expect(a).not.toHaveBeenCalled()
+	})
+
 	it("updates every session when no sessionId is given", () => {
 		const manager = new WebRTCManager()
 		const a = addSession(manager, "a")
