@@ -123,6 +123,19 @@ describe("deleting a shared file", () => {
 		expect(fs.existsSync(uploadFolder)).toBe(false)
 	})
 
+	it("keeps files placed in the upload directory by the host", async () => {
+		const stored = await upload("mine.txt")
+		const uploadFolder = path.dirname(stored.path)
+		const sibling = path.join(uploadFolder, "host-notes.txt")
+		fs.writeFileSync(sibling, "not ours")
+
+		await remove(stored.fileId)
+
+		expect(fs.existsSync(stored.path)).toBe(false)
+		expect(fs.existsSync(sibling)).toBe(true)
+		expect(fs.existsSync(uploadFolder)).toBe(true)
+	})
+
 	it("still reports success when the file is already gone from disk", async () => {
 		const stored = await upload("gone.txt")
 		fs.unlinkSync(stored.path)
