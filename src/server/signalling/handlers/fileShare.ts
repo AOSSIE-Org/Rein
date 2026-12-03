@@ -464,12 +464,12 @@ export async function handleFileDelete(
 	}
 
 	// Uploads live in their own <uploadDir>/<id>/ directory; drop it once the
-	// file is gone so deleted uploads stop leaking directories.
+	// file is gone so deleted uploads stop leaking directories. Non-recursive:
+	// if anything else was placed in there, rmdir fails with ENOTEMPTY and the
+	// cleanup is skipped instead of deleting files we do not own.
 	const fileDir = path.dirname(file.diskPath)
 	if (fileDir !== getUploadDir()) {
-		await fs.promises
-			.rm(fileDir, { recursive: true, force: true })
-			.catch(() => {})
+		await fs.promises.rmdir(fileDir).catch(() => {})
 	}
 
 	fileStore.delete(fileId)
