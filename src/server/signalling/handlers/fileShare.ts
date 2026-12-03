@@ -429,11 +429,11 @@ export function handleFileDownload(
 	logger.info(`File downloaded: ${file.name} (${file.id})`)
 }
 
-/** DELETE /api/files?fileId=<id>  — remove a file */
-export function handleFileDelete(
+/** DELETE /api/files?fileId=<id>  — remove a file from the store and the host disk */
+export async function handleFileDelete(
 	req: IncomingMessage,
 	res: ServerResponse,
-): void {
+): Promise<void> {
 	const url = parseRequestUrl(req)
 	if (!url) {
 		json(res, 400, { error: "Invalid request URL" })
@@ -445,13 +445,36 @@ export function handleFileDelete(
 		json(res, 400, { error: "Missing fileId" })
 		return
 	}
-	const deleted = fileStore.delete(fileId)
-	if (deleted) {
-		broadcastFileEvent({ type: "file-deleted", fileId })
-		json(res, 200, { ok: true })
-	} else {
+	const file = fileStore.get(fileId)
+	if (!file) {
 		json(res, 404, { error: "File not found" })
+		return
 	}
+
+	try {
+		await fs.promises.unlink(file.diskPath)
+	} catch (err) {
+		// Already gone (deleted by hand or by an earlier attempt) is success:
+		// the contract is that the file is no longer on disk.
+		if ((err as NodeJS.ErrnoException).code !== "ENOENT") {
+			logger.error(`Failed to delete ${file.diskPath}: ${String(err)}`)
+			json(res, 500, { error: "Failed to delete file from disk" })
+			return
+		}
+	}
+
+	// Uploads live in their own <uploadDir>/<id>/ directory; drop it once the
+	// file is gone so deleted uploads stop leaking directories.
+	const fileDir = path.dirname(file.diskPath)
+	if (fileDir !== getUploadDir()) {
+		await fs.promises
+			.rm(fileDir, { recursive: true, force: true })
+			.catch(() => {})
+	}
+
+	fileStore.delete(fileId)
+	broadcastFileEvent({ type: "file-deleted", fileId })
+	json(res, 200, { ok: true })
 }
 
 /** GET /api/files/events  — SSE stream for file share notifications */
