@@ -241,7 +241,7 @@
 - Rein is an open-source, cross-platform remote desktop input system and screen mirror built with WebRTC.
 - Architecture consists of four moving parts:
   1. `src/` — React 19 + TypeScript frontend UI (TanStack Start/Router, Vite, Tailwind CSS v4, DaisyUI)
-  2. `src/server` — Node.js HTTP server, `werift` WebRTC engine, WebSocket signaling (`/ws`), UDP socket listener (`127.0.0.1:5004`), and Koffi FFI input drivers
+  2. `src/server` — Node.js HTTP server, `werift` WebRTC engine, HTTP + SSE signaling (`/api/rtc/*`), UDP socket listener (`127.0.0.1:5004`), and Koffi FFI input drivers
   3. `src/server/gstreamer` — GStreamer process manager (`gst-launch-1.0` with `x264enc` + `udpsink`) and platform capture providers (DXGI, X11, Wayland Portal via `dbus-next`, AVFoundation)
   4. `electron` — Electron desktop application wrapper with single-instance lock
 - Zero cloud dependency: All WebRTC signaling and media relays run over local area networks with sub-8ms latency.
