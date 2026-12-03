@@ -16,9 +16,11 @@ export function readClientInputConfig(): ClientInputConfig {
 	}
 }
 
+/** Without a sessionId the server applies the settings to every session. */
 export async function sendClientInputConfig(
 	authToken: string | null | undefined,
 	config: ClientInputConfig,
+	sessionId?: string,
 ): Promise<void> {
 	const res = await fetch("/api/config", {
 		method: "POST",
@@ -27,7 +29,7 @@ export async function sendClientInputConfig(
 			...getAuthHeaders(authToken ?? undefined),
 		},
 		redirect: "error",
-		body: JSON.stringify(config),
+		body: JSON.stringify(sessionId ? { ...config, sessionId } : config),
 	})
 	const data = (await res.json()) as { ok?: boolean; error?: string }
 	if (!data.ok) {

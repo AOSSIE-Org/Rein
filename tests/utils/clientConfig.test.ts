@@ -64,6 +64,26 @@ describe("sendClientInputConfig", () => {
 		})
 	})
 
+	it("includes the sessionId when one is given", async () => {
+		const fetchMock = vi.fn().mockResolvedValue({
+			status: 200,
+			json: async () => ({ ok: true }),
+		})
+		vi.stubGlobal("fetch", fetchMock)
+
+		await sendClientInputConfig(
+			"tok",
+			{ sensitivity: 0.5, invertScroll: false },
+			"session-a",
+		)
+
+		expect(JSON.parse(fetchMock.mock.calls[0][1].body)).toEqual({
+			sensitivity: 0.5,
+			invertScroll: false,
+			sessionId: "session-a",
+		})
+	})
+
 	it("rejects when the server does not accept the update", async () => {
 		vi.stubGlobal(
 			"fetch",

@@ -113,12 +113,14 @@ function TrackpadPage() {
 	})
 
 	// A new session starts with the server's config file values, so apply the
-	// sensitivity and invert-scroll saved on this device once it is up.
+	// sensitivity and invert-scroll saved on this device to this session only.
 	useEffect(() => {
 		if (!activeSessionId) return
-		sendClientInputConfig(token, readClientInputConfig()).catch((err) =>
-			console.error("Error applying saved input settings:", err),
-		)
+		sendClientInputConfig(
+			token,
+			readClientInputConfig(),
+			activeSessionId,
+		).catch((err) => console.error("Error applying saved input settings:", err))
 	}, [activeSessionId, token])
 
 	// Send input actions safely over WebRTC DataChannels

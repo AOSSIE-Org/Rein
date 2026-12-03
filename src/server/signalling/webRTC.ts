@@ -410,7 +410,11 @@ export class WebRTCManager {
 		return snapshotSessions(this.clients)
 	}
 
-	public updateConfig(config: Partial<InputConfig>) {
+	public updateConfig(config: Partial<InputConfig>, sessionId?: string) {
+		if (sessionId) {
+			this.clients.get(sessionId)?.inputHandler.updateConfig(config)
+			return
+		}
 		for (const client of this.clients.values()) {
 			client.inputHandler.updateConfig(config)
 		}

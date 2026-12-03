@@ -419,6 +419,7 @@ export function attachSignalingRoutes(server: any): void {
 						streamQuality?: string
 						frontendPort?: number
 						uploadDir?: string
+						sessionId?: string
 					}
 				>(req)
 					.then(async (config) => {
@@ -427,9 +428,14 @@ export function attachSignalingRoutes(server: any): void {
 							streamQuality,
 							frontendPort,
 							uploadDir,
+							sessionId,
 							...inputConfig
 						} = config
-						webrtcManager?.updateConfig(inputConfig)
+						// With a sessionId, only that session's input settings change.
+						webrtcManager?.updateConfig(
+							inputConfig,
+							typeof sessionId === "string" ? sessionId : undefined,
+						)
 						// GStreamer and server fields are persisted to writable config and take effect on restart
 						const gstFields: Partial<ServerConfig> = {}
 						if ("framerate" in config) gstFields.framerate = framerate ?? null
