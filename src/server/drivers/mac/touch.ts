@@ -49,12 +49,14 @@ interface TrackedContact {
 	x: number
 	y: number
 	state: "down" | "move" | "up"
+	lastSeenAt: number
 }
 interface PinchState {
 	contactIds: [number, number]
 	lastSpread: number
 }
 const PINCH_SCROLL_SCALE = 0.05
+const STALE_CONTACT_TIMEOUT_MS = 1000
 
 export class MacTouch {
 	private activeContacts = new Map<number, TrackedContact>()
@@ -62,6 +64,8 @@ export class MacTouch {
 
 	injectTouch(contacts: TouchContact[]): void {
 		if (contacts.length === 0) return
+
+		this.expireStaleContacts(Date.now())
 
 		const downs: TouchContact[] = []
 		const moves: TouchContact[] = []
@@ -90,8 +94,10 @@ export class MacTouch {
 	// Lifecycle
 
 	private processDowns(downs: TouchContact[]): void {
+		const now = Date.now()
+
 		for (const c of downs) {
-			this.activeContacts.set(c.id, { ...c })
+			this.activeContacts.set(c.id, { ...c, lastSeenAt: now })
 		}
 
 		const active = this.activeContacts.size
@@ -126,7 +132,16 @@ export class MacTouch {
 				this.handleTwoFingerMove(c, prev)
 			}
 
-			this.activeContacts.set(c.id, { ...c })
+			this.activeContacts.set(c.id, { ...c, lastSeenAt: Date.now() })
+		}
+	}
+
+	private expireStaleContacts(now: number): void {
+		for (const contact of this.activeContacts.values()) {
+			if (now - contact.lastSeenAt > STALE_CONTACT_TIMEOUT_MS) {
+				this.releaseAll()
+				return
+			}
 		}
 	}
 
