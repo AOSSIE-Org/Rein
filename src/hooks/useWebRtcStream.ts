@@ -166,20 +166,22 @@ export function useWebRtcStream({ token }: UseWebRtcStreamOptions) {
 		}
 		isRetryingRef.current = true
 
+		cleanup()
+		setActiveSessionId(null)
+		setTrackActive(false)
+		setVideoStream(null)
+
 		if (retryCountRef.current >= MAX_RETRIES) {
 			console.warn(
 				`[WebRTC] Max retry attempts (${MAX_RETRIES}) reached. Stopping retries.`,
 			)
+			terminalErrorRef.current = true
+			isRetryingRef.current = false
 			setConnecting(false)
 			setErrorHandle(t("errorComponent", "connectionFailedTitle"))
 			setError(t("errorComponent", "connectionFailedBody"))
 			return
 		}
-
-		cleanup()
-		setActiveSessionId(null)
-		setTrackActive(false)
-		setVideoStream(null)
 
 		const backoffDelay = Math.min(2000 * 2 ** retryCountRef.current, 30_000)
 		console.log(
