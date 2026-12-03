@@ -63,6 +63,8 @@ describe("tokenStore", () => {
 	const readSaved = () =>
 		JSON.parse(fs.readFileSync(path.join(dir, "tokens.json"), "utf-8")) as {
 			token: string
+			createdAt: number
+			lastUsed: number
 		}[]
 
 	it("starts empty and creates a token on demand", async () => {
@@ -118,7 +120,7 @@ describe("tokenStore", () => {
 		expect(store.getActiveToken()).toBe("ok") // the malformed entry was dropped
 	})
 
-	it("expires tokens 10 days after last use", async () => {
+	it("expires tokens 10 days after creation", async () => {
 		vi.useFakeTimers()
 		vi.setSystemTime(new Date("2026-01-01T00:00:00Z"))
 		const store = await load()
@@ -127,15 +129,15 @@ describe("tokenStore", () => {
 		expect(store.isKnownToken("old")).toBe(false)
 	})
 
-	it("touchToken keeps a token alive past its creation expiry", async () => {
+	it("touchToken does not keep a token alive past its creation expiry", async () => {
 		vi.useFakeTimers()
 		vi.setSystemTime(new Date("2026-01-01T00:00:00Z"))
 		const store = await load()
 		store.storeToken("active")
 		vi.setSystemTime(Date.now() + 9 * DAY)
 		store.touchToken("active")
-		vi.setSystemTime(Date.now() + 9 * DAY)
-		expect(store.isKnownToken("active")).toBe(true)
+		vi.setSystemTime(Date.now() + 1 * DAY)
+		expect(store.isKnownToken("active")).toBe(false)
 	})
 
 	it("getActiveToken returns the most recently used token", async () => {
@@ -167,5 +169,119 @@ describe("tokenStore", () => {
 			(JSON.parse(raw) as { token: string }[]).map((t) => t.token)
 		expect(tokens(fsState.snapshots[0])).toEqual(["a"])
 		expect(tokens(fsState.snapshots[1])).toEqual(["a", "b"])
+	})
+
+	it("accepts a newly created token and records creation timestamps", async () => {
+		vi.useFakeTimers()
+		const createdAt = new Date("2026-01-01T00:00:00Z").getTime()
+		vi.setSystemTime(createdAt)
+		const store = await load()
+		const token = store.generateToken()
+		store.storeToken(token)
+		await settled()
+
+		expect(store.isKnownToken(token)).toBe(true)
+		expect(store.hasTokens()).toBe(true)
+		expect(store.getActiveToken()).toBe(token)
+		expect(readSaved()).toEqual([{ token, createdAt, lastUsed: createdAt }])
+	})
+
+	it("keeps a token valid immediately before the 10-day expiration boundary", async () => {
+		vi.useFakeTimers()
+		const createdAt = new Date("2026-01-01T00:00:00Z").getTime()
+		vi.setSystemTime(createdAt)
+		const store = await load()
+		store.storeToken("almost-expired")
+
+		vi.setSystemTime(createdAt + 10 * DAY - 1)
+		expect(store.isKnownToken("almost-expired")).toBe(true)
+	})
+
+	it("expires a token at the exact 10-day boundary", async () => {
+		vi.useFakeTimers()
+		const createdAt = new Date("2026-01-01T00:00:00Z").getTime()
+		vi.setSystemTime(createdAt)
+		const store = await load()
+		store.storeToken("exact-boundary")
+
+		vi.setSystemTime(createdAt + 10 * DAY)
+		expect(store.isKnownToken("exact-boundary")).toBe(false)
+	})
+
+	it("expires a token after the 10-day boundary", async () => {
+		vi.useFakeTimers()
+		const createdAt = new Date("2026-01-01T00:00:00Z").getTime()
+		vi.setSystemTime(createdAt)
+		const store = await load()
+		store.storeToken("past-boundary")
+
+		vi.setSystemTime(createdAt + 10 * DAY + 1000)
+		expect(store.isKnownToken("past-boundary")).toBe(false)
+	})
+
+	it("does not extend token validity when touchToken is called", async () => {
+		vi.useFakeTimers()
+		const createdAt = new Date("2026-01-01T00:00:00Z").getTime()
+		vi.setSystemTime(createdAt)
+		const store = await load()
+		store.storeToken("touched-token")
+
+		vi.setSystemTime(createdAt + 9 * DAY)
+		store.touchToken("touched-token")
+		expect(store.isKnownToken("touched-token")).toBe(true)
+
+		vi.setSystemTime(createdAt + 10 * DAY)
+		expect(store.isKnownToken("touched-token")).toBe(false)
+	})
+
+	it("does not reset createdAt when storeToken is called repeatedly for a valid token", async () => {
+		vi.useFakeTimers()
+		const createdAt = new Date("2026-01-01T00:00:00Z").getTime()
+		vi.setSystemTime(createdAt)
+		const store = await load()
+		store.storeToken("reused-token")
+
+		const later = createdAt + 5 * DAY
+		vi.setSystemTime(later)
+		store.storeToken("reused-token")
+		await settled()
+
+		expect(readSaved()).toEqual([
+			{ token: "reused-token", createdAt, lastUsed: later },
+		])
+
+		vi.setSystemTime(createdAt + 10 * DAY)
+		expect(store.isKnownToken("reused-token")).toBe(false)
+	})
+
+	it("persists removal of expired tokens to disk", async () => {
+		vi.useFakeTimers()
+		const createdAt = new Date("2026-01-01T00:00:00Z").getTime()
+		vi.setSystemTime(createdAt)
+		const store = await load()
+		store.storeToken("expired-token")
+		await settled()
+		expect(readSaved()).toHaveLength(1)
+
+		vi.setSystemTime(createdAt + 10 * DAY)
+		expect(store.isKnownToken("expired-token")).toBe(false)
+		await settled()
+		expect(readSaved()).toEqual([])
+
+		vi.resetModules()
+		const reloaded = await load()
+		expect(reloaded.isKnownToken("expired-token")).toBe(false)
+		expect(reloaded.hasTokens()).toBe(false)
+	})
+
+	it("continues to reject unknown tokens", async () => {
+		const store = await load()
+		expect(store.isKnownToken("missing-before-store")).toBe(false)
+
+		const valid = store.generateToken()
+		store.storeToken(valid)
+		expect(store.isKnownToken("never-stored")).toBe(false)
+		expect(store.isKnownToken(`${valid.slice(0, -1)}?`)).toBe(false)
+		expect(store.isKnownToken("")).toBe(false)
 	})
 })
