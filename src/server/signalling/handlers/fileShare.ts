@@ -5,6 +5,7 @@ import path from "node:path"
 import { json, parseRequestUrl, requireAuth } from "../utils.ts"
 import logger from "../../../utils/logger.ts"
 import { getUploadDir } from "../../../utils/configHelper.ts"
+import { isLoopbackAddress } from "../../../utils/net.ts"
 
 // ---------------------------------------------------------------------------
 // In-memory file store & directory browser types
@@ -180,6 +181,16 @@ function parseMultipart(
 // ---------------------------------------------------------------------------
 // Public route handlers
 // ---------------------------------------------------------------------------
+
+/**
+ * Label for whoever sent an upload: the host itself when the request came
+ * from loopback, otherwise the remote client.
+ */
+export function uploaderLabel(
+	remoteAddress?: string | null,
+): "host" | "remote" {
+	return isLoopbackAddress(remoteAddress) ? "host" : "remote"
+}
 
 /** POST /api/files/upload  — upload a file to host upload folder & broadcast notification */
 export async function handleFileUpload(
