@@ -21,7 +21,16 @@ import {
 const GST_LAUNCH =
 	os.platform() === "win32" ? "gst-launch-1.0.exe" : "gst-launch-1.0"
 
-export function probeGstreamer(): { ok: boolean; error?: string } {
+const PROBE_CACHE_TTL_MS = 10_000
+let lastProbeResult: { ok: boolean; error?: string } | null = null
+let lastProbeTime = 0
+
+export function clearGstreamerProbeCache(): void {
+	lastProbeResult = null
+	lastProbeTime = 0
+}
+
+function runGstreamerProbe(): { ok: boolean; error?: string } {
 	const platform = os.platform()
 	const binary = platform === "win32" ? "gst-launch-1.0.exe" : "gst-launch-1.0"
 	try {
@@ -45,6 +54,31 @@ export function probeGstreamer(): { ok: boolean; error?: string } {
 			error: `GStreamer binary '${binary}' not found on system PATH. Please install GStreamer.`,
 		}
 	}
+}
+
+/**
+ * Probes the GStreamer CLI. The check spawns a process synchronously, so the
+ * result is cached for a few seconds: /api/host/status is polled by clients and
+ * every uncached probe would block the event loop for the duration of the
+ * spawn.
+ */
+export function probeGstreamer(forceRefresh = false): {
+	ok: boolean
+	error?: string
+} {
+	const now = Date.now()
+	if (
+		!forceRefresh &&
+		lastProbeResult &&
+		now - lastProbeTime < PROBE_CACHE_TTL_MS
+	) {
+		return lastProbeResult
+	}
+
+	const result = runGstreamerProbe()
+	lastProbeResult = result
+	lastProbeTime = now
+	return result
 }
 
 function formatGstSpawnError(err: NodeJS.ErrnoException | Error): string {
