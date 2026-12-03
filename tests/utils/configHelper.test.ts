@@ -95,6 +95,43 @@ describe("configHelper", () => {
 		}
 	})
 
+	it("writes config to the final file and removes its temporary file after saving", async () => {
+		const dataDir = path.join(tempDir, "data")
+		process.env.REIN_DATA_DIR = dataDir
+		const config = await importConfigHelper()
+
+		config.saveServerConfig({ sensitivity: 1.5, invertScroll: true })
+
+		expect(
+			JSON.parse(
+				fs.readFileSync(path.join(dataDir, "server-config.json"), "utf-8"),
+			),
+		).toMatchObject({ sensitivity: 1.5, invertScroll: true })
+		expect(fs.readdirSync(dataDir)).toEqual(["server-config.json"])
+	})
+
+	it("preserves the existing config when writing the temporary replacement fails", async () => {
+		const dataDir = path.join(tempDir, "data")
+		process.env.REIN_DATA_DIR = dataDir
+		fs.mkdirSync(dataDir, { recursive: true })
+		const configPath = path.join(dataDir, "server-config.json")
+		fs.writeFileSync(configPath, JSON.stringify({ sensitivity: 1 }))
+		const config = await importConfigHelper()
+		const original = fs.readFileSync(configPath, "utf-8")
+		const writeFileSync = vi
+			.spyOn(fs, "writeFileSync")
+			.mockImplementation(() => {
+				throw new Error("write failed")
+			})
+
+		expect(() => config.saveServerConfig({ sensitivity: 2 })).toThrow(
+			"write failed",
+		)
+		expect(fs.readFileSync(configPath, "utf-8")).toBe(original)
+		expect(fs.readdirSync(dataDir)).toEqual(["server-config.json"])
+		writeFileSync.mockRestore()
+	})
+
 	it("treats non-object JSON as an empty config", async () => {
 		const dataDir = path.join(tempDir, "data")
 		process.env.REIN_DATA_DIR = dataDir

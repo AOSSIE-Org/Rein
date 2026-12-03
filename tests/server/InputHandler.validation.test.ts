@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from "vitest"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { InputHandler } from "@/server/InputHandler.ts"
 import {
 	MAX_COORD,
@@ -12,11 +12,14 @@ vi.mock("node:os", async (importOriginal) => {
 	return { ...real, default: { ...real, platform: () => "other" } }
 })
 
-function setup() {
+const handlers: InputHandler[] = []
+
+function setup(throttleMs = 0) {
 	const handler = new InputHandler(
 		{ acceleration: false, screenWidth: 1920, screenHeight: 1080 },
-		0,
+		throttleMs,
 	)
+	handlers.push(handler)
 	const config: InputConfig = {
 		sensitivity: 1,
 		invertScroll: false,
@@ -46,7 +49,14 @@ function setup() {
 }
 
 afterEach(() => {
+	for (const handler of handlers.splice(0)) handler.destroy()
 	vi.restoreAllMocks()
+	vi.useRealTimers()
+})
+
+beforeEach(() => {
+	vi.useFakeTimers()
+	vi.setSystemTime(1000)
 })
 
 describe("InputHandler input validation", () => {
@@ -126,5 +136,69 @@ describe("InputHandler input validation", () => {
 		await Reflect.apply(handler.handleMessage, handler, [allInvalid])
 
 		expect(calls).toEqual([{ method: "combo", args: [["control", "c"]] }])
+	})
+})
+
+describe("InputHandler motion throttling", () => {
+	it("dispatches the first move immediately and flushes only the latest move in the 8ms window", async () => {
+		const { handler, calls } = setup(8)
+
+		await handler.handleMessage({ type: "move", dx: 1, dy: 2 })
+		expect(calls).toEqual([{ method: "move", args: [1, 2] }])
+		await handler.handleMessage({ type: "move", dx: 3, dy: 4 })
+		vi.advanceTimersByTime(3)
+		await handler.handleMessage({ type: "move", dx: 5, dy: 6 })
+
+		expect(calls).toHaveLength(1)
+		vi.advanceTimersByTime(5)
+		await vi.runOnlyPendingTimersAsync()
+		expect(calls).toEqual([
+			{ method: "move", args: [1, 2] },
+			{ method: "move", args: [5, 6] },
+		])
+	})
+
+	it("dispatches a move immediately once 8ms have elapsed", async () => {
+		const { handler, calls } = setup(8)
+
+		await handler.handleMessage({ type: "move", dx: 1, dy: 2 })
+		vi.advanceTimersByTime(8)
+		await handler.handleMessage({ type: "move", dx: 3, dy: 4 })
+
+		expect(calls).toEqual([
+			{ method: "move", args: [1, 2] },
+			{ method: "move", args: [3, 4] },
+		])
+	})
+
+	it("dispatches the first scroll immediately and flushes only the latest scroll in the 8ms window", async () => {
+		const { handler, calls } = setup(8)
+
+		await handler.handleMessage({ type: "scroll", dx: 1, dy: 2 })
+		expect(calls).toEqual([{ method: "wheel", args: [1, 2] }])
+		await handler.handleMessage({ type: "scroll", dx: 3, dy: 4 })
+		vi.advanceTimersByTime(3)
+		await handler.handleMessage({ type: "scroll", dx: 5, dy: 6 })
+
+		expect(calls).toHaveLength(1)
+		vi.advanceTimersByTime(5)
+		await vi.runOnlyPendingTimersAsync()
+		expect(calls).toEqual([
+			{ method: "wheel", args: [1, 2] },
+			{ method: "wheel", args: [5, 6] },
+		])
+	})
+
+	it("dispatches a scroll immediately once 8ms have elapsed", async () => {
+		const { handler, calls } = setup(8)
+
+		await handler.handleMessage({ type: "scroll", dx: 1, dy: 2 })
+		vi.advanceTimersByTime(8)
+		await handler.handleMessage({ type: "scroll", dx: 3, dy: 4 })
+
+		expect(calls).toEqual([
+			{ method: "wheel", args: [1, 2] },
+			{ method: "wheel", args: [3, 4] },
+		])
 	})
 })
