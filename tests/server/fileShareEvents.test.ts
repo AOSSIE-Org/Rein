@@ -86,9 +86,9 @@ async function upload(name: string): Promise<string> {
 	return JSON.parse(res.writes.join("")).fileId
 }
 
-function remove(fileId: string) {
+async function remove(fileId: string) {
 	const res = new FakeResponse()
-	handleFileDelete(
+	await handleFileDelete(
 		loopbackRequest(`/api/files?fileId=${fileId}`),
 		asResponse(res),
 	)
@@ -150,7 +150,7 @@ describe("file share event stream", () => {
 		before.emit("close")
 
 		// While A is away, the file is deleted. A never sees file-deleted.
-		remove(gone)
+		await remove(gone)
 
 		// A reconnects.
 		const events = connect().events()
@@ -164,7 +164,7 @@ describe("file share event stream", () => {
 	it("keeps sending later changes as separate events after the snapshot", async () => {
 		const res = connect()
 		const added = await upload("late.txt")
-		remove(added)
+		await remove(added)
 
 		const types = res.events().map((e) => e.type)
 		expect(types).toEqual(["snapshot", "incoming-file", "file-deleted"])
