@@ -29,12 +29,13 @@ function mockBus() {
 	const respond = (
 		token: string,
 		results: Record<string, { value: unknown }>,
+		code = 0,
 	) =>
 		bus.emit("message", {
 			path: `/org/freedesktop/portal/desktop/request/1_88/${token}`,
 			interface: "org.freedesktop.portal.Request",
 			member: "Response",
-			body: [0, results],
+			body: [code, results],
 		})
 	const screenCast = {
 		CreateSession: vi.fn(async () => {
@@ -61,7 +62,7 @@ function mockBus() {
 			}),
 		}),
 	)
-	return { bus, screenCast }
+	return { bus, respond, screenCast }
 }
 
 afterEach(() => {
@@ -78,6 +79,26 @@ describe("Wayland ScreenCast portal", () => {
 			screenCast[method].mockRejectedValueOnce(failure)
 
 			await expect(new ImplementDbus().initializeDbus()).rejects.toBe(failure)
+			expect(bus.listenerCount("message")).toBe(0)
+			expect(vi.getTimerCount()).toBe(0)
+		},
+	)
+
+	it.each([
+		{ code: 1, message: "User cancelled the Wayland screen cast prompt" },
+		{ code: 2, message: "Portal request failed with response code: 2" },
+	])(
+		"cleans up after portal response code $code",
+		async ({ code, message }) => {
+			vi.useFakeTimers()
+			const { bus, respond, screenCast } = mockBus()
+			screenCast.SelectSources.mockImplementationOnce(async () => {
+				respond("rein_select_req", {}, code)
+			})
+
+			await expect(new ImplementDbus().initializeDbus()).rejects.toThrow(
+				message,
+			)
 			expect(bus.listenerCount("message")).toBe(0)
 			expect(vi.getTimerCount()).toBe(0)
 		},
