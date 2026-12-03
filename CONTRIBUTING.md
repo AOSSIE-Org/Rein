@@ -73,7 +73,7 @@ What we expect:
 
 ### Prerequisites
 
-- [Node.js](https://nodejs.org/) (v18 or higher recommended)
+- [Node.js](https://nodejs.org/) (v22 or higher — `werift` requires `>=22` and `node-abi` requires `>=22.12`)
 - npm (comes with Node.js)
 - Access to Windows and Linux (either on bare metal or via VM) is expected for cross-platform validation.
 
