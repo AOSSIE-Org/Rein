@@ -150,8 +150,7 @@ describe("InputHandler motion throttling", () => {
 		await handler.handleMessage({ type: "move", dx: 5, dy: 6 })
 
 		expect(calls).toHaveLength(1)
-		vi.advanceTimersByTime(5)
-		await vi.runOnlyPendingTimersAsync()
+		await vi.advanceTimersByTimeAsync(5)
 		expect(calls).toEqual([
 			{ method: "move", args: [1, 2] },
 			{ method: "move", args: [5, 6] },
@@ -181,8 +180,7 @@ describe("InputHandler motion throttling", () => {
 		await handler.handleMessage({ type: "scroll", dx: 5, dy: 6 })
 
 		expect(calls).toHaveLength(1)
-		vi.advanceTimersByTime(5)
-		await vi.runOnlyPendingTimersAsync()
+		await vi.advanceTimersByTimeAsync(5)
 		expect(calls).toEqual([
 			{ method: "wheel", args: [1, 2] },
 			{ method: "wheel", args: [5, 6] },

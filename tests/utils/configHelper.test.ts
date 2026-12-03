@@ -98,15 +98,34 @@ describe("configHelper", () => {
 	it("writes config to the final file and removes its temporary file after saving", async () => {
 		const dataDir = path.join(tempDir, "data")
 		process.env.REIN_DATA_DIR = dataDir
+		fs.mkdirSync(dataDir, { recursive: true })
+		const configPath = path.join(dataDir, "server-config.json")
+		const original = JSON.stringify({ sensitivity: 1 })
+		fs.writeFileSync(configPath, original)
 		const config = await importConfigHelper()
+		const expected = JSON.stringify(
+			{ sensitivity: 1.5, invertScroll: true },
+			null,
+			2,
+		)
+		const rename = fs.renameSync.bind(fs)
+		const renameSpy = vi
+			.spyOn(fs, "renameSync")
+			.mockImplementation((temporaryPath, finalPath) => {
+				expect(temporaryPath).toBe(`${configPath}.tmp`)
+				expect(finalPath).toBe(configPath)
+				expect(fs.readFileSync(configPath, "utf-8")).toBe(original)
+				expect(fs.readFileSync(temporaryPath, "utf-8")).toBe(expected)
+				return rename(temporaryPath, finalPath)
+			})
 
 		config.saveServerConfig({ sensitivity: 1.5, invertScroll: true })
 
-		expect(
-			JSON.parse(
-				fs.readFileSync(path.join(dataDir, "server-config.json"), "utf-8"),
-			),
-		).toMatchObject({ sensitivity: 1.5, invertScroll: true })
+		expect(renameSpy).toHaveBeenCalledOnce()
+		expect(JSON.parse(fs.readFileSync(configPath, "utf-8"))).toMatchObject({
+			sensitivity: 1.5,
+			invertScroll: true,
+		})
 		expect(fs.readdirSync(dataDir)).toEqual(["server-config.json"])
 	})
 
