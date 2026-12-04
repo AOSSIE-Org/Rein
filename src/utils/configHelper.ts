@@ -42,8 +42,9 @@ function getErrnoCode(err: unknown): string | undefined {
 function normalizeForComparison(targetPath: string): string {
 	const resolved = path.resolve(targetPath)
 	const root = path.parse(resolved).root
+	const trailingSep = process.platform === "win32" ? /[\\/]+$/ : /\/+$/
 	const stripped =
-		resolved.length > root.length ? resolved.replace(/[\\/]+$/, "") : resolved
+		resolved.length > root.length ? resolved.replace(trailingSep, "") : resolved
 	return process.platform === "win32" ? stripped.toLowerCase() : stripped
 }
 
@@ -289,24 +290,33 @@ export function validateUploadDir(rawPath: string): UploadDirValidationResult {
 export function getUploadDir(): string {
 	const cfg = loadServerConfig()
 	const defaultDir = path.join(os.homedir(), "Downloads", "ReinShared")
-	const rawDir = cfg.uploadDir?.trim()
+	const persistedUploadDir: unknown = cfg.uploadDir
 
-	if (rawDir) {
-		const check = validateUploadDir(rawDir)
-		if (check.ok) {
-			try {
-				fs.mkdirSync(check.resolved, { recursive: true })
-				return check.resolved
-			} catch (err) {
-				console.warn(
-					`Failed to create configured upload directory ${check.resolved}:`,
-					err,
-				)
-			}
-		} else {
+	if (persistedUploadDir !== undefined && persistedUploadDir !== null) {
+		if (typeof persistedUploadDir !== "string") {
 			console.warn(
-				`Ignoring invalid configured upload directory ${rawDir}: ${check.error}`,
+				`Ignoring non-string configured upload directory (${typeof persistedUploadDir}); falling back to default`,
 			)
+		} else {
+			const rawDir = persistedUploadDir.trim()
+			if (rawDir) {
+				const check = validateUploadDir(rawDir)
+				if (check.ok) {
+					try {
+						fs.mkdirSync(check.resolved, { recursive: true })
+						return check.resolved
+					} catch (err) {
+						console.warn(
+							`Failed to create configured upload directory ${check.resolved}:`,
+							err,
+						)
+					}
+				} else {
+					console.warn(
+						`Ignoring invalid configured upload directory ${rawDir}: ${check.error}`,
+					)
+				}
+			}
 		}
 	}
 

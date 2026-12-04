@@ -210,4 +210,17 @@ describe("getUploadDir", () => {
 		expect(resolved).toBe(expectedDefault)
 		expect(warnSpy).toHaveBeenCalled()
 	})
+
+	it("falls back to default directory when persisted uploadDir is not a string", () => {
+		const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {})
+		const configFile = path.join(dataDir, "server-config.json")
+		fs.writeFileSync(configFile, JSON.stringify({ uploadDir: 123 }), "utf-8")
+
+		const resolved = getUploadDir()
+		const expectedDefault = path.resolve(
+			path.join(os.homedir(), "Downloads", "ReinShared"),
+		)
+		expect(resolved).toBe(expectedDefault)
+		expect(warnSpy).toHaveBeenCalled()
+	})
 })

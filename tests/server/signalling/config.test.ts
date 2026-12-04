@@ -91,9 +91,10 @@ describe("POST / GET /api/config uploadDir validation", () => {
 	function makeDeps() {
 		const updateConfig = vi.fn()
 		const restartServer = vi.fn(async () => {})
+		const manager = { updateConfig } as unknown as WebRTCManager
 		return {
 			deps: {
-				webrtcManager: { updateConfig } as unknown as WebRTCManager,
+				getWebrtcManager: () => manager,
 				restartServer,
 			},
 			updateConfig,
@@ -304,5 +305,46 @@ describe("POST / GET /api/config uploadDir validation", () => {
 		await nullRes.done
 		expect(nullRes.status).toBe(200)
 		expect(loadServerConfig().uploadDir).toBeUndefined()
+	})
+
+	it("applies live input updates to the latest WebRTC manager resolved after body parsing", async () => {
+		const staleUpdate = vi.fn()
+		const freshUpdate = vi.fn()
+		let activeManager = {
+			updateConfig: staleUpdate,
+		} as unknown as WebRTCManager
+
+		const req = new EventEmitter() as EventEmitter & {
+			method: string
+			url: string
+			headers: Record<string, string>
+			socket: { remoteAddress: string }
+			destroy: () => void
+		}
+		req.method = "POST"
+		req.url = "/api/config"
+		req.headers = { "content-type": "application/json" }
+		req.socket = { remoteAddress: "127.0.0.1" }
+		req.destroy = vi.fn()
+
+		const res = createMockRes()
+		handlePostConfig(
+			req as unknown as IncomingMessage,
+			res as unknown as ServerResponse,
+			{
+				getWebrtcManager: () => activeManager,
+				restartServer: vi.fn(async () => {}),
+			},
+		)
+
+		// Swap active manager while request body is still arriving
+		activeManager = { updateConfig: freshUpdate } as unknown as WebRTCManager
+		req.emit("data", Buffer.from(JSON.stringify({ sensitivity: 1.5 }), "utf-8"))
+		req.emit("end")
+		await res.done
+
+		expect(res.status).toBe(200)
+		expect(staleUpdate).not.toHaveBeenCalled()
+		expect(freshUpdate).toHaveBeenCalledWith({ sensitivity: 1.5 })
 	})
 })

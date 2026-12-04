@@ -16,7 +16,7 @@ import {
 import type { WebRTCManager } from "../webRTC.ts"
 
 export interface ConfigHandlerDeps {
-	webrtcManager: WebRTCManager | null
+	getWebrtcManager: () => WebRTCManager | null
 	restartServer: () => Promise<void>
 }
 
@@ -93,7 +93,7 @@ export function handlePostConfig(
 				}
 			}
 
-			deps.webrtcManager?.updateConfig(inputConfig)
+			deps.getWebrtcManager()?.updateConfig(inputConfig)
 
 			if ("framerate" in config) gstFields.framerate = framerate ?? null
 			if ("streamQuality" in config) {

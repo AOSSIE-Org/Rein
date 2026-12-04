@@ -397,7 +397,10 @@ export function attachSignalingRoutes(server: any): void {
 			}
 
 			if (pathname === "/api/config" && req.method === "POST") {
-				handlePostConfig(req, res, { webrtcManager, restartServer })
+				handlePostConfig(req, res, {
+					getWebrtcManager: () => webrtcManager,
+					restartServer,
+				})
 				return
 			}
 
