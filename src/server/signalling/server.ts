@@ -9,7 +9,6 @@ import {
 	probeInputInjector,
 	clearInputInjectorProbeCache,
 } from "../InputHandler.ts"
-import type { InputConfig } from "../types.ts"
 import { getLanIp, isLoopbackAddress } from "../../utils/net.ts"
 import {
 	requireAuth,
@@ -19,14 +18,10 @@ import {
 	PayloadTooLargeError,
 	parseRequestUrl,
 } from "./utils.ts"
-import {
-	loadServerConfig,
-	saveServerConfig,
-	type ServerConfig,
-} from "../../utils/configHelper.ts"
 import { getSystemClipboard, setSystemClipboard } from "../clipboard.ts"
 
 //routes
+import { handleGetConfig, handlePostConfig } from "./handlers/config.ts"
 import { handleSessions, handleLatency, handleLogs } from "./handlers/debug.ts"
 import {
 	handleOffer,
@@ -45,7 +40,6 @@ import {
 } from "./handlers/fileShare.ts"
 import type { DebugHandlerDeps } from "./handlers/debug.ts"
 import type { RtcHandlerDeps } from "./handlers/rtc.ts"
-import path from "node:path"
 
 let gstManager: GstManager | null = null
 let webrtcManager: WebRTCManager | null = null
@@ -396,94 +390,14 @@ export function attachSignalingRoutes(server: any): void {
 			}
 
 			// ------------------------------------------------------------------
-			// Config  POST /api/config
+			// Config  GET / POST /api/config
 			if (pathname === "/api/config" && req.method === "GET") {
-				if (!requireAuth(req, res)) return
-				const { framerate, streamQuality, frontendPort, uploadDir } =
-					loadServerConfig()
-				json(res, 200, {
-					ok: true,
-					config: {
-						framerate: framerate ?? null,
-						streamQuality: streamQuality ?? "performance",
-						frontendPort: frontendPort ?? null,
-						uploadDir: uploadDir ?? null,
-					},
-				})
+				handleGetConfig(req, res)
 				return
 			}
 
 			if (pathname === "/api/config" && req.method === "POST") {
-				if (!requireAuth(req, res)) return
-				parseJsonBody<
-					Partial<InputConfig> & {
-						framerate?: number | null
-						streamQuality?: string
-						frontendPort?: number
-						uploadDir?: string
-					}
-				>(req)
-					.then(async (config) => {
-						const {
-							framerate,
-							streamQuality,
-							frontendPort,
-							uploadDir,
-							...inputConfig
-						} = config
-						webrtcManager?.updateConfig(inputConfig)
-						// GStreamer and server fields are persisted to writable config and take effect on restart
-						const gstFields: Partial<ServerConfig> = {}
-						if ("framerate" in config) gstFields.framerate = framerate ?? null
-						if ("uploadDir" in config && typeof uploadDir === "string") {
-							const trimmedDir = uploadDir.trim()
-							if (trimmedDir && !trimmedDir.includes("\0")) {
-								gstFields.uploadDir = path.resolve(trimmedDir)
-							}
-						}
-						if ("streamQuality" in config) {
-							const q = streamQuality
-							if (
-								q === "performance" ||
-								q === "intermediate" ||
-								q === "quality"
-							) {
-								gstFields.streamQuality = q
-							}
-						}
-						const currentCfg = loadServerConfig()
-						const hasGstChange =
-							("framerate" in config &&
-								(framerate ?? null) !== (currentCfg.framerate ?? null)) ||
-							("streamQuality" in config &&
-								streamQuality !== undefined &&
-								streamQuality !== (currentCfg.streamQuality ?? "performance"))
-
-						if (Object.keys(gstFields).length > 0) {
-							saveServerConfig(gstFields)
-							if (hasGstChange) {
-								try {
-									await restartServer()
-									json(res, 200, { ok: true })
-									return
-								} catch (err) {
-									logger.error(
-										`Failed to restart server after config update: ${err}`,
-									)
-									json(res, 500, {
-										ok: false,
-										error: `Failed to restart server: ${String(err)}`,
-									})
-									return
-								}
-							}
-						}
-						json(res, 200, { ok: true })
-					})
-					.catch((err) => {
-						if (respondIfPayloadTooLarge(res, err)) return
-						json(res, 400, { ok: false, error: String(err) })
-					})
+				handlePostConfig(req, res, { webrtcManager, restartServer })
 				return
 			}
 
