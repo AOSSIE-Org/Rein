@@ -71,7 +71,7 @@ What we expect:
 
 ### Prerequisites
 
-- [Node.js](https://nodejs.org/) (v18 or higher recommended)
+- [Node.js](https://nodejs.org/) (v22.12.0 or later, required by the project dependencies)
 - npm (comes with Node.js)
 - Access to Windows and Linux (either on bare metal or via VM) is expected for full cross-platform validation; macOS testing is best-effort and sponsorship-dependent.
 
