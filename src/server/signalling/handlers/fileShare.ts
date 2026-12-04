@@ -5,6 +5,7 @@ import path from "node:path"
 import { json, parseRequestUrl, requireAuth } from "../utils.ts"
 import logger from "../../../utils/logger.ts"
 import { getUploadDir } from "../../../utils/configHelper.ts"
+import { isLoopbackAddress } from "../../../utils/net.ts"
 
 // ---------------------------------------------------------------------------
 // In-memory file store & directory browser types
@@ -181,13 +182,21 @@ function parseMultipart(
 // Public route handlers
 // ---------------------------------------------------------------------------
 
+/** Determine whether an upload originated from the host machine or a remote client. */
+export function resolveUploader(req: IncomingMessage): "host" | "remote" {
+	return isLoopbackAddress(req.socket?.remoteAddress) ? "host" : "remote"
+}
+
 /** POST /api/files/upload  — upload a file to host upload folder & broadcast notification */
 export async function handleFileUpload(
 	req: IncomingMessage,
 	res: ServerResponse,
-	uploadedBy: string,
+	uploadedBy?: string,
 ): Promise<void> {
 	if (!requireAuth(req, res)) return
+
+	// Capture uploader before streaming the request body in case the socket disconnects early
+	const uploader = uploadedBy?.trim() || resolveUploader(req)
 
 	try {
 		const { name, mimeType, data } = await parseMultipart(req)
@@ -214,12 +223,12 @@ export async function handleFileUpload(
 			mimeType,
 			size: data.length,
 			uploadedAt: Date.now(),
-			uploadedBy,
+			uploadedBy: uploader,
 			diskPath: filePath,
 		}
 		fileStore.set(id, file)
 		logger.info(
-			`File uploaded to ${filePath} (${data.length} bytes) by ${uploadedBy}`,
+			`File uploaded to ${filePath} (${data.length} bytes) by ${uploader}`,
 		)
 
 		// Notify all SSE subscribers
@@ -230,7 +239,7 @@ export async function handleFileUpload(
 			size: data.length,
 			mimeType,
 			uploadedAt: file.uploadedAt,
-			uploadedBy,
+			uploadedBy: uploader,
 		})
 
 		json(res, 200, { ok: true, fileId: id, path: filePath })
