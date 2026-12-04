@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { InputHandler } from "@/server/InputHandler.ts"
 import { MAX_COORD, MAX_TEXT_LENGTH } from "@/server/constants.ts"
-import type { PlatformInjector } from "@/server/types.ts"
+import type { InputMessage, PlatformInjector } from "@/server/types.ts"
 
 vi.mock("node:os", async (importOriginal) => {
 	const real = await importOriginal<typeof import("node:os")>()
@@ -67,35 +67,45 @@ describe("InputHandler unit tests", () => {
 		})
 
 		it("clamps coordinates exceeding MAX_COORD bounds", async () => {
-			await handler.handleMessage({
+			const msg: InputMessage = {
 				type: "move",
 				dx: MAX_COORD + 5000,
 				dy: -(MAX_COORD + 5000),
-			})
+			}
+			await handler.handleMessage(msg)
 
-			expect(mockInjector.injectMouseMove).toHaveBeenCalledWith(
-				expect.any(Number),
-				expect.any(Number),
-			)
+			expect(msg.dx).toBe(MAX_COORD)
+			expect(msg.dy).toBe(-MAX_COORD)
 		})
 
 		it("clamps absolute coordinates between 0 and 1", async () => {
-			await handler.handleMessage({
+			const msg: InputMessage = {
 				type: "absoluteClick",
 				x: 1.5,
 				y: -0.5,
 				button: "left",
 				press: true,
-			})
+			}
+			await handler.handleMessage(msg)
 
-			expect(mockInjector.injectMouseAbsolute).toHaveBeenCalledWith(
-				expect.any(Number),
-				0, // clamped from -0.5 to 0
-			)
+			expect(msg.x).toBe(1)
+			expect(msg.y).toBe(0)
 		})
 	})
 
 	describe("Mouse Button & Click handling", () => {
+		it("dispatches absoluteClick scaled to configured screen dimensions", async () => {
+			await handler.handleMessage({
+				type: "absoluteClick",
+				x: 1,
+				y: 0,
+				button: "left",
+				press: true,
+			})
+
+			expect(mockInjector.injectMouseAbsolute).toHaveBeenCalledWith(1920, 0)
+			expect(mockInjector.injectMouseButton).toHaveBeenCalledWith("left", true)
+		})
 		it("dispatches valid mouse clicks for left, right, and middle buttons", async () => {
 			await handler.handleMessage({
 				type: "click",

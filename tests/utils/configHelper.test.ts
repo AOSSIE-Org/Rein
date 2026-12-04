@@ -82,17 +82,48 @@ describe("configHelper utility", () => {
 			expect(updated.frontendPort).toBe(3000)
 		})
 
+		it("writes a temporary file in the destination directory and renames it", () => {
+			const configPath = getWritableConfigPath()
+			const tmpPath = `${configPath}.tmp`
+			const writeSpy = vi.spyOn(fs, "writeFileSync")
+			const renameSpy = vi.spyOn(fs, "renameSync")
+
+			saveServerConfig({ sensitivity: 1.8 })
+
+			expect(writeSpy).toHaveBeenCalledWith(
+				tmpPath,
+				expect.stringContaining('"sensitivity": 1.8'),
+				{ encoding: "utf-8", mode: 0o600 },
+			)
+			expect(renameSpy).toHaveBeenCalledWith(tmpPath, configPath)
+			expect(path.dirname(tmpPath)).toBe(path.dirname(configPath))
+		})
+
+		it("leaves the existing destination unchanged when rename fails", () => {
+			saveServerConfig({ sensitivity: 1.2, frontendPort: 3000 })
+			const configPath = getWritableConfigPath()
+			const originalContent = fs.readFileSync(configPath, "utf-8")
+			const expectedConfig = JSON.parse(originalContent)
+
+			vi.spyOn(fs, "renameSync").mockImplementationOnce(() => {
+				throw new Error("EXDEV: rename failed")
+			})
+
+			expect(() => saveServerConfig({ sensitivity: 9.9 })).toThrow(
+				"EXDEV: rename failed",
+			)
+			expect(fs.readFileSync(configPath, "utf-8")).toBe(originalContent)
+			expect(loadServerConfig()).toEqual(expectedConfig)
+		})
+
 		it("returns empty object gracefully if config file is corrupted or invalid JSON", () => {
 			const configPath = getWritableConfigPath()
-			fs.writeFileSync(configPath, "{ invalid json ...", "utf-8")
-
-			// Clear cache
+			// Clear in-memory cache via saveServerConfig before corrupting the file
 			saveServerConfig({})
 			fs.writeFileSync(configPath, "{ invalid json ...", "utf-8")
 
-			// Re-import or force cache reload
 			const reloaded = loadServerConfig()
-			expect(typeof reloaded).toBe("object")
+			expect(reloaded).toEqual({})
 		})
 	})
 
