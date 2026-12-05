@@ -19,7 +19,12 @@ import {
 	ZOOM_IDLE_RESET_MS,
 	ZOOM_SCALE,
 } from "./constants.ts"
-import type { InputConfig, InputMessage, PlatformInjector } from "./types.ts"
+import type {
+	InputConfig,
+	InputHealth,
+	InputMessage,
+	PlatformInjector,
+} from "./types.ts"
 
 const VALID_BUTTONS = ["left", "right", "middle"] as const
 type MouseButton = (typeof VALID_BUTTONS)[number]
@@ -456,7 +461,7 @@ function createStubInjector(): PlatformInjector {
 	}
 }
 
-let lastProbeResult: { ok: boolean; error?: string } | null = null
+let lastProbeResult: InputHealth | null = null
 let lastProbeTime = 0
 const PROBE_CACHE_TTL_MS = 10_000
 
@@ -469,10 +474,12 @@ export function clearInputInjectorProbeCache(): void {
  * Probes whether the host environment can successfully create virtual input devices.
  * Results are cached for 10 seconds to avoid device churn on Linux (/dev/uinput).
  */
-export function probeInputInjector(forceRefresh = false): {
-	ok: boolean
-	error?: string
-} {
+export function probeInputInjector(
+	forceRefresh = false,
+	// Overridable because tests cannot intercept this bundler-resolved require.
+	loadMacDriver: () => typeof import("./drivers/mac/index.ts") = () =>
+		require("./drivers/mac"),
+): InputHealth {
 	const now = Date.now()
 	if (
 		!forceRefresh &&
@@ -484,7 +491,7 @@ export function probeInputInjector(forceRefresh = false): {
 
 	const plat = os.platform()
 	try {
-		let result: { ok: boolean; error?: string }
+		let result: InputHealth
 		if (plat === "win32") {
 			const { WindowsInputInjector } = require("./drivers/windows")
 			const injector = new WindowsInputInjector()
@@ -496,10 +503,10 @@ export function probeInputInjector(forceRefresh = false): {
 			injector.destroy?.()
 			result = { ok: true }
 		} else if (plat === "darwin") {
-			const { MacInputInjector } = require("./drivers/mac")
+			const { MacInputInjector } = loadMacDriver()
 			const injector = new MacInputInjector()
-			injector.destroy?.()
-			result = { ok: true }
+			result = injector.getHealth()
+			injector.destroy()
 		} else {
 			result = { ok: false, error: `Unsupported platform: ${plat}` }
 		}

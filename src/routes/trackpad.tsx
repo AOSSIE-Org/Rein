@@ -1,7 +1,7 @@
 import { BufferBar } from "@/components/Trackpad/Buffer"
 import type { ModifierState } from "@/types"
 import { createFileRoute } from "@tanstack/react-router"
-import { useRef, useState, useEffect, useCallback } from "react"
+import { useRef, useState, useEffect, useCallback, useMemo } from "react"
 import { Keyboard } from "lucide-react"
 import { ControlBar } from "../components/Trackpad/ControlBar"
 import { ExtraKeys } from "../components/Trackpad/ExtraKeys"
@@ -11,6 +11,7 @@ import { useTrackpadGesture } from "../hooks/useTrackpadGesture"
 import { useMouseInput } from "../hooks/useMouseInput"
 import { ScreenMirror } from "../components/Trackpad/ScreenMirror"
 import { ErrorComponent } from "../components/Trackpad/ErrorComponent"
+import { InputWarningBanner } from "../components/Trackpad/InputWarningBanner"
 import { useWebRtcStream } from "../hooks/useWebRtcStream"
 import { useKeepAwake } from "../hooks/useKeepAwake"
 import {
@@ -104,9 +105,16 @@ function TrackpadPage() {
 		connecting,
 		reconnect,
 		activeSessionId,
+		inputWarnings: hostWarnings,
 	} = useWebRtcStream({
 		token,
 	})
+
+	// A missing virtual gamepad does not affect this page.
+	const inputWarnings = useMemo(
+		() => hostWarnings.filter((w) => w.capability === "input"),
+		[hostWarnings],
+	)
 
 	// Send input actions safely over WebRTC DataChannels
 	const broadcastMessage = useCallback(
@@ -420,6 +428,7 @@ function TrackpadPage() {
 								muted={audioMuted}
 							/>
 						)}
+						<InputWarningBanner warnings={inputWarnings} />
 						{scrollMode && (
 							<div className="absolute top-4 right-4 z-40 badge badge-info shadow-lg pointer-events-none select-none">
 								{t("trackpad", "scrollActive")}

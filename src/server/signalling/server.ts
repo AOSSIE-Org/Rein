@@ -93,10 +93,12 @@ class SseTransport extends winston.transports.Stream {
 logger.add(new SseTransport())
 
 function getHostDiagnostics() {
+	const input = probeInputInjector()
 	return {
 		gstRunning: gstManager?.isRunning() ?? false,
 		gstError: gstManager?.getLastError() ?? null,
-		inputError: probeInputInjector().error ?? null,
+		inputError: input.error ?? null,
+		inputWarnings: input.warnings ?? [],
 		hostStatus: getEffectiveHostStatus(),
 	}
 }
@@ -146,9 +148,12 @@ export function attachSignalingRoutes(server: any): void {
 	try {
 		// Run initial health probes to log any setup issues upfront
 		const inputProbe = probeInputInjector()
-		if (!inputProbe.ok) {
+		if (!inputProbe.ok || inputProbe.degraded) {
+			const reason =
+				inputProbe.error ??
+				inputProbe.warnings?.map((w) => w.message).join("; ")
 			logger.warn(
-				`[HealthCheck] Input device initialization warning: ${inputProbe.error}`,
+				`[HealthCheck] Input device initialization warning: ${reason}`,
 			)
 		}
 		const gstProbe = probeGstreamer()

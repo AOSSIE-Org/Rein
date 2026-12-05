@@ -5,6 +5,7 @@ import { useRemoteConnection } from "../hooks/useRemoteConnection"
 import { useWebRtcStream } from "../hooks/useWebRtcStream"
 import { ScreenMirror } from "../components/Trackpad/ScreenMirror"
 import { ErrorComponent } from "../components/Trackpad/ErrorComponent"
+import { InputWarningBanner } from "../components/Trackpad/InputWarningBanner"
 import { GamepadOverlay } from "../components/Gamepad/GamepadOverlay"
 import { useGamepadLayout } from "../components/Gamepad/GamepadLayoutSettings"
 import type { GamepadButtonId } from "../components/Gamepad/GamepadOverlay"
@@ -39,6 +40,7 @@ function GamepadPage() {
 		trackActive,
 		videoStream,
 		error,
+		inputWarnings,
 		errorHandle,
 		connecting,
 		reconnect,
@@ -183,6 +185,8 @@ function GamepadPage() {
 						muted={audioMuted}
 					/>
 				)}
+
+				<InputWarningBanner warnings={inputWarnings} />
 
 				{/* Xbox-layout gamepad buttons overlay */}
 				{!error && (

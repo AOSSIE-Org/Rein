@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from "react"
 import { useConnection } from "../contexts/ConnectionProvider"
 import { t } from "../utils/i18n"
+import type { InputWarning } from "../server/types"
 
 interface UseWebRtcStreamOptions {
 	token: string | null
@@ -92,6 +93,7 @@ export function useWebRtcStream({ token }: UseWebRtcStreamOptions) {
 	const [trackActive, setTrackActive] = useState(false)
 	const [videoStream, setVideoStream] = useState<MediaStream | null>(null)
 	const [error, setError] = useState<string | null>(null)
+	const [inputWarnings, setInputWarnings] = useState<InputWarning[]>([])
 	const [errorHandle, setErrorHandle] = useState<string | null>(null)
 	const [connecting, setConnecting] = useState(false)
 	const [reconnectAttempt, setReconnectAttempt] = useState(0)
@@ -224,6 +226,7 @@ export function useWebRtcStream({ token }: UseWebRtcStreamOptions) {
 		let isDisposed = false
 
 		setConnecting(true)
+		setInputWarnings([])
 
 		if (reconnectAttempt > 0) {
 			console.log(
@@ -387,6 +390,7 @@ export function useWebRtcStream({ token }: UseWebRtcStreamOptions) {
 						candidate?: RTCIceCandidateInit
 						errorType?: string
 						message?: string
+						warnings?: InputWarning[]
 					}
 					if (msg.type === "ice" && msg.candidate) {
 						// Server ICE candidate — add immediately or buffer if not ready
@@ -397,6 +401,8 @@ export function useWebRtcStream({ token }: UseWebRtcStreamOptions) {
 						} else {
 							remoteIceQueue.push(msg.candidate)
 						}
+					} else if (msg.type === "warning") {
+						setInputWarnings(msg.warnings ?? [])
 					} else if (msg.type === "error") {
 						// Error from the server — surface it in ErrorComponent
 						console.error("[WebRTC] Server error:", msg)
@@ -603,6 +609,7 @@ export function useWebRtcStream({ token }: UseWebRtcStreamOptions) {
 		trackActive,
 		videoStream,
 		error,
+		inputWarnings,
 		errorHandle,
 		connecting,
 		reconnect,

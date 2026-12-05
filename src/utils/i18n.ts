@@ -183,6 +183,13 @@ export const i18n = {
 			enterFullscreen: "Enter Fullscreen",
 			exitFullscreen: "Exit Fullscreen",
 		},
+		inputWarning: {
+			accessibility:
+				"Mouse, keyboard and touch input are unavailable. On the host Mac, allow Rein (or the terminal running it) in System Settings → Privacy & Security → Accessibility, then reconnect.",
+			inputMonitoring:
+				"The virtual gamepad is unavailable. On the host Mac, allow Rein (or the terminal running it) in System Settings → Privacy & Security → Input Monitoring, then restart Rein.",
+			dismiss: "Dismiss warning",
+		},
 		errorComponent: {
 			unknownError: "Unknown Error",
 			unexpectedNetworkError: "An unexpected network error occurred.",

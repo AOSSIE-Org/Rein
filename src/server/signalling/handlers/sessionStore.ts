@@ -3,10 +3,12 @@ import type { RTCPeerConnection } from "werift"
 import type { ServerResponse } from "node:http"
 import type { InputHandler } from "../../InputHandler.ts"
 import logger from "../../../utils/logger.ts"
+import type { InputWarning } from "../../types.ts"
 
 export type SessionSseEvent =
 	| { type: "ice"; candidate: RTCIceCandidateInit }
 	| { type: "error"; errorType: string; message: string }
+	| { type: "warning"; warnings: InputWarning[] }
 
 export interface ClientSession {
 	pc: RTCPeerConnection
@@ -33,6 +35,27 @@ export interface SessionSnapshot {
 	hasInputConnection: boolean
 	bytesRecv: number
 	bytesSent: number
+}
+
+/**
+ * Maps input diagnostics to a session event. Clients treat "error" as fatal, so
+ * permission warnings are sent separately to keep the screen mirror running.
+ */
+export function inputDiagnosticEvent(diag: {
+	inputError: string | null
+	inputWarnings?: InputWarning[]
+}): SessionSseEvent | null {
+	if (diag.inputWarnings?.length) {
+		return { type: "warning", warnings: diag.inputWarnings }
+	}
+	if (diag.inputError) {
+		return {
+			type: "error",
+			errorType: "Input Driver Error",
+			message: diag.inputError,
+		}
+	}
+	return null
 }
 
 // ---------------------------------------------------------------------------

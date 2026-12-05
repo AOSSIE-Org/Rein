@@ -8,7 +8,7 @@ import crypto from "node:crypto"
 import type { ServerResponse } from "node:http"
 import { InputHandler } from "../InputHandler.ts"
 import logger from "../../utils/logger.ts"
-import type { InputMessage, InputConfig } from "../types.ts"
+import type { InputMessage, InputConfig, InputWarning } from "../types.ts"
 import { isKnownToken } from "../tokenStore.ts"
 import { ICE_PORT_MAX, ICE_PORT_MIN } from "../constants.ts"
 import { loadServerConfig } from "../../utils/configHelper.ts"
@@ -22,6 +22,7 @@ import {
 	attachSessionSse,
 	cleanupSession,
 	snapshotSessions,
+	inputDiagnosticEvent,
 } from "./handlers/sessionStore.ts"
 
 function isAuthorized(
@@ -42,6 +43,7 @@ export interface HostDiagnostics {
 	gstRunning: boolean
 	gstError: string | null
 	inputError: string | null
+	inputWarnings?: InputWarning[]
 	hostStatus: string
 }
 
@@ -146,13 +148,8 @@ export class WebRTCManager {
 					message: "GStreamer capture engine is not running on the host.",
 				})
 			}
-			if (diag.inputError) {
-				preInitErrors.push({
-					type: "error",
-					errorType: "Input Driver Error",
-					message: diag.inputError,
-				})
-			}
+			const inputEvent = inputDiagnosticEvent(diag)
+			if (inputEvent) preInitErrors.push(inputEvent)
 		}
 
 		const inputHandler = new InputHandler(

@@ -34,7 +34,7 @@ let _IOHIDUserDeviceCreate: KoffiFunc | null = null
 let _IOHIDUserDeviceHandleReport: KoffiFunc | null = null
 
 function ensureFunctions(): boolean {
-	if (_iokit) return true
+	if (_IOHIDUserDeviceHandleReport) return true
 	try {
 		_cf = koffi.load(CF_PATH)
 		_iokit = koffi.load(IOKIT_PATH)
@@ -118,17 +118,23 @@ function buildDeviceProperties(): unknown {
 export class MacGamepad {
 	private device: unknown = null
 	private available = false
+	/** Why the virtual device is unavailable, or null when it was created. */
+	initError: string | null = null
+	/** True when the failure is the one Input Monitoring permission causes. */
+	needsInputMonitoring = false
 	private report = Buffer.alloc(9, 0)
 	private buttons = 0
 	constructor() {
-		if (!ensureFunctions()) return
+		if (!ensureFunctions()) {
+			this.initError = "Failed to load macOS IOKit/CoreFoundation functions"
+			return
+		}
 
 		try {
 			const props = buildDeviceProperties()
 			if (!props) {
-				console.warn(
-					"[MacGamepad] Failed to build device properties dictionary",
-				)
+				this.initError = "Failed to build device properties dictionary"
+				console.warn(`[MacGamepad] ${this.initError}`)
 				return
 			}
 
@@ -136,10 +142,10 @@ export class MacGamepad {
 			if (_CFRelease) _CFRelease(props)
 
 			if (!this.device) {
-				console.warn(
-					"[MacGamepad] IOHIDUserDeviceCreate() returned null — " +
-						"ensure the process has Input Monitoring permission",
-				)
+				this.needsInputMonitoring = true
+				this.initError =
+					"Input Monitoring permission required (IOHIDUserDeviceCreate returned null)"
+				console.warn(`[MacGamepad] ${this.initError}`)
 				return
 			}
 
@@ -152,8 +158,13 @@ export class MacGamepad {
 				"[MacGamepad] Virtual HID gamepad registered via IOHIDUserDevice",
 			)
 		} catch (err) {
+			this.initError = `Virtual gamepad initialization failed: ${err instanceof Error ? err.message : String(err)}`
 			console.warn("[MacGamepad] Initialization error:", err)
 		}
+	}
+
+	isAvailable(): boolean {
+		return this.available
 	}
 
 	injectGamepadButton(button: string, isDown: boolean): void {

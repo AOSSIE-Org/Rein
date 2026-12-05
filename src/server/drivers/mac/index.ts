@@ -27,7 +27,13 @@ import { WHEEL_SCALE } from "../../constants.ts"
 import { MacKeyboard } from "./keyboard.ts"
 import { MacTouch } from "./touch.ts"
 import { MacGamepad } from "./gamepad.ts"
-import type { InputConfig, TouchContact } from "../../types.ts"
+import { isAccessibilityTrusted } from "./accessibility.ts"
+import type {
+	InputConfig,
+	InputHealth,
+	InputWarning,
+	TouchContact,
+} from "../../types.ts"
 import { DEFAULT_CONFIG } from "../../constants.ts"
 
 if (process.platform !== "darwin") {
@@ -73,6 +79,38 @@ export class MacInputInjector {
 		// Seed cursor at screen centre so the first relative move is reasonable.
 		this.cursorX = this.config.screenWidth / 2
 		this.cursorY = this.config.screenHeight / 2
+	}
+
+	getHealth(): InputHealth {
+		const warnings: InputWarning[] = []
+		const trusted = isAccessibilityTrusted()
+
+		if (trusted === false) {
+			warnings.push({
+				capability: "input",
+				permission: "accessibility",
+				message:
+					"Accessibility permission required for mouse, keyboard and touch input (System Settings → Privacy & Security → Accessibility)",
+			})
+		}
+		if (!this.gamepad.isAvailable()) {
+			const reason = this.gamepad.initError ?? "Virtual gamepad unavailable"
+			warnings.push({
+				capability: "gamepad",
+				...(this.gamepad.needsInputMonitoring
+					? {
+							permission: "input-monitoring" as const,
+							message: `${reason} (System Settings → Privacy & Security → Input Monitoring)`,
+						}
+					: { message: reason }),
+			})
+		}
+
+		if (warnings.length === 0) return { ok: true }
+		const message = warnings.map((w) => w.message).join("; ")
+		return trusted === false
+			? { ok: false, error: message, warnings }
+			: { ok: true, degraded: true, warnings }
 	}
 
 	updateConfig(config: Partial<InputConfig>): void {

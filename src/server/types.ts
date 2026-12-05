@@ -88,3 +88,20 @@ export type PlatformInjector = {
 	injectGamepadAxis(axis: "ls" | "rs", ax: number, ay: number): void
 	destroy(): void
 }
+
+export interface InputWarning {
+	/** "input" covers mouse, keyboard and touch. */
+	capability: "input" | "gamepad"
+	/** Host OS permission that fixes the problem, when one is known. */
+	permission?: "accessibility" | "input-monitoring"
+	message: string
+}
+
+export interface InputHealth {
+	/** False when mouse, keyboard and touch injection cannot work. */
+	ok: boolean
+	/** True when basic input works but some capability does not. */
+	degraded?: boolean
+	error?: string
+	warnings?: InputWarning[]
+}
