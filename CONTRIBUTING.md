@@ -4,6 +4,8 @@
 
 We welcome contributions from everyone. By participating in this project, you agree to abide by our Code of Conduct.
 
+**Platform support:** Windows and Linux are the officially supported platforms. We are not accepting macOS-specific issues or pull requests until the maintainers have access to Mac hardware to independently test and validate changes. Contributions that benefit Windows and Linux remain welcome.
+
 ## 🚨 IMPORTANT: Discord Communication is Mandatory
 
 **All project communication MUST happen on Discord. We do not pay attention to GitHub notifications.**
@@ -73,7 +75,7 @@ What we expect:
 
 - [Node.js](https://nodejs.org/) (v18 or higher recommended)
 - npm (comes with Node.js)
-- Access to Windows and Linux (either on bare metal or via VM) is expected for full cross-platform validation; macOS testing is best-effort and sponsorship-dependent.
+- Access to Windows and Linux (either on bare metal or via VM) is expected for cross-platform validation. macOS validation is not currently required.
 
 ### Setup
 
