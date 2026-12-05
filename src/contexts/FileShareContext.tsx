@@ -100,6 +100,18 @@ export function FileShareProvider({ children }: { children: React.ReactNode }) {
 				headers: token ? { Authorization: `Bearer ${token}` } : {},
 			})
 			if (!res.ok) {
+				if (
+					dirPath &&
+					seq === reqSeqRef.current &&
+					[403, 404, 503].includes(res.status)
+				) {
+					currentPathRef.current = ""
+					setCurrentPath("")
+					setParentPath(null)
+					setDirectoryItems([])
+					void fetchDirectory()
+					return
+				}
 				throw new Error(`Directory browse failed with status ${res.status}`)
 			}
 			const data = (await res.json()) as {

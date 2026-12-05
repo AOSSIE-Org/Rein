@@ -80,6 +80,28 @@ clients share the host's existing desktop session.
   and download files to the client. The file list updates when files
   are added or removed. Uploaded files remain until removed manually.
 
+> [!IMPORTANT]
+> File sharing uses only the configured directory. If that directory is
+> unavailable, sharing fails closed rather than switching to another folder.
+> A configured directory symlink shares its canonical target.
+> Keep the shared directory and its parent protected from untrusted local
+> processes; portable Node.js path APIs cannot make uploads atomic relative to
+> a directory descriptor if another process replaces the directory mid-upload.
+> Browse checks the directory identity before and after listing and validates
+> each returned entry, but portable path-based `readdir` cannot be bound
+> atomically to the directory validated earlier. A local process able to replace
+> the shared directory or its ancestors during a request remains outside the
+> filesystem trust boundary.
+
+Rein's local-only administration checks rely on direct loopback connections.
+Common proxy-forwarding headers are rejected for local bypasses, and changing
+the shared directory requires a paired token plus a canonical same-origin
+loopback request whose scheme matches the direct connection, host, and port.
+The signaling listener serves HTTP directly; an HTTPS-terminating proxy is not
+trusted for this check. Reverse proxies and tunnels that alter or strip request
+metadata are not a supported security boundary; do not expose Rein through an
+untrusted proxy.
+
 ### Connecting and personalizing Rein
 
 - **Browser pairing:** Install Rein on the host, then connect a phone,

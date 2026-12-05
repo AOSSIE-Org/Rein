@@ -1,5 +1,7 @@
 import { EventEmitter } from "node:events"
 import fs from "node:fs"
+import os from "node:os"
+import path from "node:path"
 import type { IncomingMessage, ServerResponse } from "node:http"
 import { Readable } from "node:stream"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
@@ -10,8 +12,10 @@ import {
 	handleFileUpload,
 } from "@/server/signalling/handlers/fileShare.ts"
 
+const uploadDirectory = vi.hoisted(() => ({ path: "" }))
+
 vi.mock("@/utils/configHelper.ts", () => ({
-	getUploadDir: () => "/tmp/rein-test-uploads",
+	getUploadDir: () => uploadDirectory.path,
 }))
 
 vi.mock("@/utils/logger.ts", () => ({
@@ -22,14 +26,14 @@ function loopbackRequest(
 	url: string,
 	extra: Partial<IncomingMessage> = {},
 ): IncomingMessage {
-	const req = new Readable({ read() {} }) as unknown as IncomingMessage
+	const req = new Readable({ read() {} }) as Readable & Partial<IncomingMessage>
 	Object.assign(req, {
 		url,
 		headers: { host: "localhost" },
 		socket: { remoteAddress: "127.0.0.1" },
 		...extra,
 	})
-	return req
+	return req as unknown as IncomingMessage
 }
 
 function multipartUpload(name: string): IncomingMessage {
@@ -37,7 +41,7 @@ function multipartUpload(name: string): IncomingMessage {
 	const body = Buffer.from(
 		`--${boundary}\r\nContent-Disposition: form-data; name="file"; filename="${name}"\r\nContent-Type: text/plain\r\n\r\nhello\r\n--${boundary}--\r\n`,
 	)
-	const req = Readable.from([body]) as unknown as IncomingMessage
+	const req = Readable.from([body]) as Readable & Partial<IncomingMessage>
 	Object.assign(req, {
 		url: "/api/files/upload",
 		headers: {
@@ -46,29 +50,45 @@ function multipartUpload(name: string): IncomingMessage {
 		},
 		socket: { remoteAddress: "127.0.0.1" },
 	})
-	return req
+	return req as unknown as IncomingMessage
 }
 
 class FakeResponse extends EventEmitter {
 	statusCode = 0
+	headersSent = false
 	writes: string[] = []
 	ended = false
+	private readonly headers = new Map<string, string | number>()
 	/** Make writes of `data:` events throw, like a socket that has gone away. */
 	failDataWrites = false
-	writeHead(status: number) {
-		this.statusCode = status
+	/** Simulate Node's write() backpressure return value for data events. */
+	backpressureDataWrites = false
+	setHeader(name: string, value: string | number) {
+		this.headers.set(name.toLowerCase(), value)
 		return this
 	}
-	write(chunk: string) {
+	getHeader(name: string) {
+		return this.headers.get(name.toLowerCase())
+	}
+	writeHead(status: number, _headers?: Record<string, string | number>) {
+		this.statusCode = status
+		this.headersSent = true
+		return this
+	}
+	write(chunk: string | Uint8Array) {
 		if (this.failDataWrites && String(chunk).startsWith("data: ")) {
 			throw new Error("socket closed")
 		}
 		this.writes.push(String(chunk))
-		return true
+		return !(this.backpressureDataWrites && String(chunk).startsWith("data: "))
 	}
 	end(chunk?: string) {
 		this.ended = true
 		if (chunk) this.writes.push(String(chunk))
+	}
+	destroy(_error?: Error) {
+		this.end()
+		return this
 	}
 	/** The JSON `data:` events written to the stream, in order. */
 	events(): Array<Record<string, unknown>> {
@@ -78,7 +98,20 @@ class FakeResponse extends EventEmitter {
 	}
 }
 
-const asResponse = (r: FakeResponse) => r as unknown as ServerResponse
+interface FileShareResponseDouble {
+	statusCode: number
+	headersSent: boolean
+	setHeader(name: string, value: string | number): unknown
+	writeHead(status: number, headers?: Record<string, string | number>): unknown
+	write(chunk: string | Uint8Array): boolean
+	end(chunk?: string | Uint8Array): unknown
+	on: EventEmitter["on"]
+	destroy(error?: Error): this
+}
+
+function asResponse(response: FileShareResponseDouble): ServerResponse {
+	return response as unknown as ServerResponse
+}
 
 async function upload(name: string): Promise<string> {
 	const res = new FakeResponse()
@@ -86,9 +119,9 @@ async function upload(name: string): Promise<string> {
 	return JSON.parse(res.writes.join("")).fileId
 }
 
-function remove(fileId: string) {
+async function remove(fileId: string) {
 	const res = new FakeResponse()
-	handleFileDelete(
+	await handleFileDelete(
 		loopbackRequest(`/api/files?fileId=${fileId}`),
 		asResponse(res),
 	)
@@ -96,18 +129,22 @@ function remove(fileId: string) {
 
 describe("file share event stream", () => {
 	const streams: FakeResponse[] = []
+	let tempDir: string
 
-	function connect(): FakeResponse {
+	async function connect(): Promise<FakeResponse> {
 		const res = new FakeResponse()
 		streams.push(res)
-		handleFileEvents(loopbackRequest("/api/files/events"), asResponse(res))
+		await handleFileEvents(
+			loopbackRequest("/api/files/events"),
+			asResponse(res),
+		)
 		return res
 	}
 
 	beforeEach(() => {
+		tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "rein-file-events-"))
+		uploadDirectory.path = tempDir
 		vi.useFakeTimers()
-		vi.spyOn(fs.promises, "writeFile").mockResolvedValue(undefined)
-		vi.spyOn(fs.promises, "mkdir").mockResolvedValue(undefined)
 	})
 
 	afterEach(async () => {
@@ -115,13 +152,14 @@ describe("file share event stream", () => {
 		for (const res of streams.splice(0)) res.emit("close")
 		vi.useRealTimers()
 		vi.restoreAllMocks()
+		fs.rmSync(tempDir, { recursive: true, force: true })
 	})
 
 	it("sends the current files as one snapshot when a client connects", async () => {
 		const a = await upload("a.txt")
 		const b = await upload("b.txt")
 
-		const res = connect()
+		const res = await connect()
 		const events = res.events()
 
 		expect(events).toHaveLength(1)
@@ -146,14 +184,14 @@ describe("file share event stream", () => {
 		const kept = await upload("kept.txt")
 
 		// Client A is connected and then drops off (Wi-Fi loss, sleep).
-		const before = connect()
+		const before = await connect()
 		before.emit("close")
 
 		// While A is away, the file is deleted. A never sees file-deleted.
-		remove(gone)
+		await remove(gone)
 
 		// A reconnects.
-		const events = connect().events()
+		const events = (await connect()).events()
 		const ids = (events[0].files as Array<{ fileId: string }>).map(
 			(f) => f.fileId,
 		)
@@ -162,13 +200,71 @@ describe("file share event stream", () => {
 	})
 
 	it("keeps sending later changes as separate events after the snapshot", async () => {
-		const res = connect()
+		const res = await connect()
 		const added = await upload("late.txt")
-		remove(added)
+		await remove(added)
 
 		const types = res.events().map((e) => e.type)
 		expect(types).toEqual(["snapshot", "incoming-file", "file-deleted"])
 		expect(res.events()[1].fileId).toBe(added)
+	})
+
+	it("ends and unregisters a client when a live event write applies backpressure", async () => {
+		const res = await connect()
+		res.backpressureDataWrites = true
+
+		await upload("slow-client.txt")
+		expect(res.ended).toBe(true)
+		const eventsAfterDisconnect = res.events().length
+
+		await upload("after-disconnect.txt")
+		expect(res.events()).toHaveLength(eventsAfterDisconnect)
+	})
+
+	it("queues live file changes until the async snapshot has been sent", async () => {
+		await upload("before-snapshot.txt")
+		const realStat = fs.promises.stat.bind(fs.promises)
+		let enteredResolver = () => {}
+		let releaseResolver = () => {}
+		const entered = new Promise<void>((resolve) => {
+			enteredResolver = resolve
+		})
+		const blocked = new Promise<void>((resolve) => {
+			releaseResolver = resolve
+		})
+		let delayed = false
+		vi.spyOn(fs.promises, "stat").mockImplementation(
+			async (target, options) => {
+				if (
+					!delayed &&
+					typeof target === "string" &&
+					target.endsWith(`${path.sep}before-snapshot.txt`)
+				) {
+					delayed = true
+					enteredResolver()
+					await blocked
+				}
+				return realStat(target, options)
+			},
+		)
+
+		const res = new FakeResponse()
+		streams.push(res)
+		const snapshot = handleFileEvents(
+			loopbackRequest("/api/files/events"),
+			asResponse(res),
+		)
+		await entered
+		const duringSnapshot = await upload("during-snapshot.txt")
+		releaseResolver()
+		await snapshot
+
+		const events = res.events()
+		expect(events.map((event) => event.type)).toEqual([
+			"snapshot",
+			"incoming-file",
+		])
+		expect(events[1].fileId).toBe(duringSnapshot)
 	})
 
 	it("ends the stream when the snapshot cannot be written, so the client reconnects", async () => {
@@ -177,7 +273,10 @@ describe("file share event stream", () => {
 		res.failDataWrites = true
 		streams.push(res)
 
-		handleFileEvents(loopbackRequest("/api/files/events"), asResponse(res))
+		await handleFileEvents(
+			loopbackRequest("/api/files/events"),
+			asResponse(res),
+		)
 		expect(res.ended).toBe(true)
 
 		// It was not left subscribed: a later upload is not written to it.
@@ -187,52 +286,65 @@ describe("file share event stream", () => {
 	})
 	it("streams file from disk when downloaded by fileId", async () => {
 		const fileId = await upload("stream-test.txt")
-		vi.spyOn(fs, "statSync").mockReturnValue({
-			isFile: () => true,
-			size: 12,
-		} as unknown as fs.Stats)
-		const mockStream = Readable.from(["stream-bytes"])
-		const createStreamSpy = vi
-			.spyOn(fs, "createReadStream")
-			.mockReturnValue(mockStream as unknown as fs.ReadStream)
+		const open = fs.promises.open.bind(fs.promises)
+		const handleStreams: fs.ReadStream[] = []
+		let streamEnded: Promise<void> | null = null
+		const openSpy = vi
+			.spyOn(fs.promises, "open")
+			.mockImplementation(async (target, flags, mode) => {
+				const handle = await open(target, flags, mode)
+				const createStream = handle.createReadStream.bind(handle)
+				vi.spyOn(handle, "createReadStream").mockImplementation((options) => {
+					const stream = createStream(options)
+					handleStreams.push(stream)
+					streamEnded = new Promise<void>((resolve, reject) => {
+						stream.once("end", resolve)
+						stream.once("error", reject)
+					})
+					return stream
+				})
+				return handle
+			})
 
 		const res = new FakeResponse()
-		const streamEnded = new Promise((resolve) => mockStream.on("end", resolve))
-
-		handleFileDownload(
+		await handleFileDownload(
 			loopbackRequest(`/api/files/download?fileId=${fileId}`),
 			asResponse(res),
 		)
-
+		expect(handleStreams).toHaveLength(1)
+		if (!streamEnded) throw new Error("Download stream did not start")
 		await streamEnded
 
 		expect(res.statusCode).toBe(200)
-		expect(createStreamSpy).toHaveBeenCalledWith(
-			expect.stringContaining("stream-test.txt"),
-		)
-		expect(res.writes).toContain("stream-bytes")
+		expect(openSpy).toHaveBeenCalledOnce()
+		expect(handleStreams[0]).toBeInstanceOf(fs.ReadStream)
+		expect(res.writes).toContain("hello")
 	})
 
 	it("destroys the readStream when response closes before stream finishes", async () => {
 		const fileId = await upload("cancel-test.txt")
-		vi.spyOn(fs, "statSync").mockReturnValue({
-			isFile: () => true,
-			size: 100,
-		} as unknown as fs.Stats)
-		const hangingStream = new Readable({
-			read() {},
-		})
-		const destroySpy = vi.spyOn(hangingStream, "destroy")
-		vi.spyOn(fs, "createReadStream").mockReturnValue(
-			hangingStream as unknown as fs.ReadStream,
+		const open = fs.promises.open.bind(fs.promises)
+		const streams: fs.ReadStream[] = []
+		vi.spyOn(fs.promises, "open").mockImplementation(
+			async (target, flags, mode) => {
+				const handle = await open(target, flags, mode)
+				const createStream = handle.createReadStream.bind(handle)
+				vi.spyOn(handle, "createReadStream").mockImplementation((options) => {
+					const stream = createStream(options)
+					streams.push(stream)
+					return stream
+				})
+				return handle
+			},
 		)
 
 		const res = new FakeResponse()
-		handleFileDownload(
+		await handleFileDownload(
 			loopbackRequest(`/api/files/download?fileId=${fileId}`),
 			asResponse(res),
 		)
 
+		const destroySpy = vi.spyOn(streams[0], "destroy")
 		res.emit("close")
 
 		expect(destroySpy).toHaveBeenCalled()
@@ -240,12 +352,12 @@ describe("file share event stream", () => {
 
 	it("returns 404 when fileId does not exist on disk during download", async () => {
 		const fileId = await upload("missing.txt")
-		vi.spyOn(fs, "statSync").mockImplementation(() => {
-			throw new Error("ENOENT")
-		})
+		vi.spyOn(fs.promises, "open").mockRejectedValue(
+			Object.assign(new Error("ENOENT"), { code: "ENOENT" }),
+		)
 
 		const res = new FakeResponse()
-		handleFileDownload(
+		await handleFileDownload(
 			loopbackRequest(`/api/files/download?fileId=${fileId}`),
 			asResponse(res),
 		)
