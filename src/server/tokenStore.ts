@@ -89,7 +89,7 @@ async function save(force = false): Promise<void> {
 function purgeExpired(): void {
 	const now = Date.now()
 	const before = tokens.length
-	tokens = tokens.filter((t) => now - t.lastUsed < EXPIRY_MS)
+	tokens = tokens.filter((t) => now - t.createdAt < EXPIRY_MS)
 	if (tokens.length !== before) save(true)
 }
 
