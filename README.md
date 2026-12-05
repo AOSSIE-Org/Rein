@@ -8,9 +8,7 @@ Rein provides screen mirroring, mouse and keyboard control, touch gestures, a vi
 
 ## Platform Support
 
-* **Windows & Linux**: Officially supported and actively maintained platforms.
-* **macOS**: Active development and maintenance are suspended until the maintainers have access to Mac hardware to independently test and validate changes. Existing experimental functionality may remain available, but macOS-specific issues and pull requests are not currently accepted. Input injection requires Accessibility permissions (see [Testing Rein on Virtual Machines → macOS](#macos)).
-* **Sponsorship**: Community funding and hardware sponsorship are welcome to help establish reliable macOS testing and future platform support.
+Rein supports Windows and Linux as host operating systems. Clients can connect through compatible web browsers without installing a separate application.
 
 ## Features
 
@@ -25,8 +23,8 @@ clients share the host's existing desktop session.
 - **Desktop streaming:** View and control the host's existing desktop
   through a browser. Rein uses GStreamer for screen capture and H.264
   encoding, and WebRTC to deliver video to connected clients. Capture
-  support includes Windows (DXGI), Linux (X11 or PipeWire/XDG Desktop
-  Portal on Wayland), and experimental macOS support (AVFoundation).
+  support includes Windows (DXGI) and Linux (X11 or PipeWire/XDG Desktop
+  Portal on Wayland).
 - **Stream settings:** Choose Performance, Balanced, or Quality and set
   a target of 24, 30, 60, or 120 FPS, or leave the frame rate unlimited.
   These options are available in the host settings.
@@ -34,9 +32,7 @@ clients share the host's existing desktop session.
   mode, and mute or unmute playback without disabling remote input.
 - **Host audio:** On Windows and Linux, Rein can stream desktop audio
   alongside video using Opus. Browser playback initially starts muted
-  because of autoplay restrictions. On experimental macOS builds, the
-  default audio source is not a desktop loopback source, so capturing
-  system sound requires additional audio routing and configuration.
+  because of autoplay restrictions.
 
 > [!NOTE]
 > Rein currently mirrors the host's existing desktop. An independent
@@ -93,8 +89,6 @@ clients share the host's existing desktop session.
   depends on browser support.
 - **Host settings:** Change the server port, shared directory, stream
   quality, and frame-rate limit. Some changes require a host restart.
-  Windows and Linux are Rein's officially supported platforms. Active macOS
-  development and maintenance are suspended as described in [Platform Support](#platform-support).
 
 For installation requirements and connection steps, see
 [Development Setup](#development-setup),
@@ -199,10 +193,6 @@ Rein uses **WebRTC** for real-time communication instead of implementing a custo
 > **For Windows (Virtual Gamepad)**
 >
 > Virtual gamepad emulation requires the [ViGEmBus](https://github.com/nefarius/ViGEmBus/releases) kernel driver installed on the host machine. If ViGEmBus is not installed, virtual controller input injection will be disabled.
->
-> **For macOS**
->
-> Existing macOS functionality is experimental and is not actively maintained. See [Platform Support](#platform-support) for the current policy. Input injection requires Accessibility permissions granted to your terminal or IDE under **System Settings → Privacy & Security → Accessibility**.
 
 ### Prerequisites: GStreamer
 
@@ -265,20 +255,13 @@ Or use the provided `shell.nix` directly:
 nix-shell
 ```
 
-**macOS**
-
-```bash
-brew install gstreamer gst-plugins-base gst-plugins-good \
-             gst-plugins-bad gst-plugins-ugly gst-libav
-```
-
 **Windows**
 
 Download and run the official GStreamer MSVC runtime installer from the [GStreamer download page](https://gstreamer.freedesktop.org/download/). Install both the **runtime** and **development** packages. During installation, select the **Complete** install type to include all plugins.
 
 After installation, ensure `C:\gstreamer\1.0\msvc_x86_64\bin` (or your install path) is added to your system `PATH`.
 
-Verify the installation on any platform with:
+Verify the installation with:
 
 ```bash
 gst-launch-1.0 --version
@@ -361,12 +344,6 @@ When testing Rein inside a Virtual Machine (VirtualBox), the VM must allow other
 4. Select your active **Wi-Fi or Ethernet interface**.
 
 This allows devices on the same network to connect to the Rein server running inside the VM.
-
-### macOS
-
-Grant Accessibility permission to your terminal or IDE in:
-
-**System Settings → Privacy & Security → Accessibility**
 
 ---
 

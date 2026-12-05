@@ -4,7 +4,7 @@
 
 We welcome contributions from everyone. By participating in this project, you agree to abide by our Code of Conduct.
 
-**Platform support:** Windows and Linux are the officially supported platforms. We are not accepting macOS-specific issues or pull requests until the maintainers have access to Mac hardware to independently test and validate changes. Contributions that benefit Windows and Linux remain welcome.
+**Platform support:** Windows and Linux are the supported host platforms. Please limit issues and pull requests to supported host platforms and the browser client.
 
 ## 🚨 IMPORTANT: Discord Communication is Mandatory
 
@@ -75,7 +75,7 @@ What we expect:
 
 - [Node.js](https://nodejs.org/) (v18 or higher recommended)
 - npm (comes with Node.js)
-- Access to Windows and Linux (either on bare metal or via VM) is expected for cross-platform validation. macOS validation is not currently required.
+- Access to Windows and Linux (either on bare metal or via VM) is expected for cross-platform validation.
 
 ### Setup
 
@@ -273,10 +273,6 @@ When testing Rein inside a Virtual Machine (VirtualBox), the VM must allow devic
 4. Select your active **Wi-Fi or Ethernet interface**
 
 This allows devices on the same LAN to connect to the Rein server running inside the VM.
-
-### For MacOS
-
-Grant Accessibility permission to your terminal/IDE in System Settings → Privacy & Security → Accessibility.
 
 ## 🌟 Community Guidelines
 

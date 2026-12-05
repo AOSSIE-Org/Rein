@@ -5,11 +5,13 @@ This file is the project's rules and architecture guide. Read this before modify
 Project overview
 Rein is an open-source, cross-platform remote desktop input system and screen mirror built on WebRTC (GSoC 2026 under AOSSIE). It turns any phone, tablet, or browser into a trackpad, keyboard, and desktop screen mirror over local networks with sub-8ms latency and zero cloud dependency.
 
+Supported host platforms are Windows and Linux. Scope development, testing, packaging, and contributions to these hosts and the browser client. Leave legacy platform implementations untouched unless explicitly requested.
+
 Four moving parts:
 
 - `src/` — React 19 + TypeScript frontend UI (TanStack Start/Router, Vite 8, Tailwind CSS v4, DaisyUI, Lucide React)
 - `src/server` — Node.js HTTP server & `werift` WebRTC engine (`src/server/webRTC.ts`), WebSocket signaling (`/ws`), UDP socket listener (`127.0.0.1:5004`), Koffi FFI input drivers
-- `src/server/gstreamer` — GStreamer process manager (`gst-launch-1.0` with `x264enc` + `udpsink`) and platform capture providers (DXGI, X11, Wayland Portal via `dbus-next`, AVFoundation)
+- `src/server/gstreamer` — GStreamer process manager (`gst-launch-1.0` with `x264enc` + `udpsink`) and platform capture providers (DXGI, X11, Wayland Portal via `dbus-next`)
 - `electron` — Electron main process wrapper (`electron/main.cjs`), single-instance lock (`app.requestSingleInstanceLock()`), Nitro production server launcher
 
 Commands
@@ -39,7 +41,7 @@ Search before you create. Avoid creating duplicate components, drivers, or utili
 | Gesture / Touch Hook | `src/hooks/useTrackpadGesture.ts` |
 | WebRTC / Connection Hook | `src/hooks/useWebRtcStream.ts`, `src/contexts/ConnectionProvider.tsx` |
 | Debug & Log Context | `src/contexts/DebugContext.tsx`, `src/routes/debug.tsx` |
-| Platform Input Driver | `src/server/drivers/` (`linux/`, `mac/`, `windows/`) |
+| Platform Input Driver | `src/server/drivers/` (`linux/`, `windows/`) |
 | Key map translation | `src/server/drivers/keyMap.ts` |
 | Screen Capture Provider | `src/server/gstreamer/captureProvider.ts` |
 | HTTP Route Handler | `src/server/server.ts`, `src/server/api/apiHandlers.ts` |
@@ -63,7 +65,7 @@ These are the mistakes agents make most often in this repository:
 - Complete loopback checks: `isLoopbackAddress()` checks for IPv4 (`127.0.0.1`), IPv6 (`::1`), and IPv4-mapped IPv6 (`::ffff:127.0.0.1`). Sensitive administration endpoints (`POST /api/auth/token`) are restricted to localhost only and return `403` to remote callers.
 - Timing-safe token verification: All token lookups call `crypto.timingSafeEqual()`. Tokens persist to `tokens.json` with file permissions `0o600` (owner read/write only).
 - Mobile keyboard sentinel requirement: The hidden mobile keyboard `<input>` requires `defaultValue=" "` (space sentinel) to reliably detect backspaces (`deleteContentBackward`) on mobile WebViews.
-- Platform driver permissions: Linux uinput requires udev group permissions (`/etc/udev/rules.d/99-rein.rules`); macOS requires Accessibility permissions under System Settings.
+- Platform driver permissions: Linux uinput requires udev group permissions (`/etc/udev/rules.d/99-rein.rules`).
 
 Contribution workflow
 - Joining the AOSSIE Discord server (`Project -> Rein` channel) is mandatory before contributing.

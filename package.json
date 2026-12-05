@@ -19,6 +19,7 @@
 		"build": "vite build",
 		"electron": "npx electron .",
 		"electron-dev": "concurrently \"vite\" \"wait-on http://localhost:3000 && VITE_DEV_SERVER_URL=http://localhost:3000 electron .\"",
+		"predist": "node -e \"if (!['win32', 'linux'].includes(process.platform)) { console.error('Rein packaging is available for Windows and Linux only.'); process.exit(1) }\"",
 		"dist": "electron-builder",
 		"preview": "vite preview",
 		"test": "vitest run",
@@ -112,10 +113,6 @@
 		},
 		"win": {
 			"target": "nsis",
-			"icon": "brand/Media-Assets/Icons/Icon512.png"
-		},
-		"mac": {
-			"target": "dmg",
 			"icon": "brand/Media-Assets/Icons/Icon512.png"
 		}
 	},
