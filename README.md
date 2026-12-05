@@ -8,9 +8,9 @@ Rein provides screen mirroring, mouse and keyboard control, touch gestures, a vi
 
 ## Platform Support
 
-* **Windows & Linux** — First-party supported and prioritised platforms, reflecting the maintainers' primary usage and testing access.
-* **macOS** — Experimental and best-effort support. macOS is not currently a first-party priority, and compatibility or maintenance may be limited. Input injection requires Accessibility permissions (see [Testing Rein on Virtual Machines → macOS](#macos)).
-* **Sponsorship** — Community funding or hardware sponsorship for macOS is welcome to help provide dedicated testing devices, ongoing maintenance, and sustained platform support.
+* **Windows & Linux**: Officially supported and actively maintained platforms.
+* **macOS**: Active development and maintenance are suspended until the maintainers have access to Mac hardware to independently test and validate changes. Existing experimental functionality may remain available, but macOS-specific issues and pull requests are not currently accepted. Input injection requires Accessibility permissions (see [Testing Rein on Virtual Machines → macOS](#macos)).
+* **Sponsorship**: Community funding and hardware sponsorship are welcome to help establish reliable macOS testing and future platform support.
 
 ## Features
 
@@ -93,8 +93,8 @@ clients share the host's existing desktop session.
   depends on browser support.
 - **Host settings:** Change the server port, shared directory, stream
   quality, and frame-rate limit. Some changes require a host restart.
-  Windows and Linux are Rein's first-party priorities; macOS support
-  remains experimental and best-effort.
+  Windows and Linux are Rein's officially supported platforms. Active macOS
+  development and maintenance are suspended as described in [Platform Support](#platform-support).
 
 For installation requirements and connection steps, see
 [Development Setup](#development-setup),
@@ -202,7 +202,7 @@ Rein uses **WebRTC** for real-time communication instead of implementing a custo
 >
 > **For macOS**
 >
-> macOS support is experimental and best-effort, as it is not currently a first-party priority; sustained support and testing depend on community sponsorship. Input injection requires Accessibility permissions granted to your terminal or IDE under **System Settings → Privacy & Security → Accessibility**.
+> Existing macOS functionality is experimental and is not actively maintained. See [Platform Support](#platform-support) for the current policy. Input injection requires Accessibility permissions granted to your terminal or IDE under **System Settings → Privacy & Security → Accessibility**.
 
 ### Prerequisites: GStreamer
 
