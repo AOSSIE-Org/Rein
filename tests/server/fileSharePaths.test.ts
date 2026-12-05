@@ -9,6 +9,7 @@ import type { IncomingMessage, ServerResponse } from "node:http"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import {
 	handleFileBrowse,
+	handleFileDelete,
 	handleFileDownload,
 	handleFileEvents,
 	handleFileList,
@@ -35,12 +36,16 @@ function request(url: string): IncomingMessage {
 	return req as IncomingMessage
 }
 
-function uploadRequest(name: string, content: string): IncomingMessage {
+function uploadRequest(
+	name: string,
+	content: string,
+	mimeType = "text/plain",
+): IncomingMessage {
 	const boundary = "rein-test-boundary"
 	const body = [
 		`--${boundary}`,
 		`Content-Disposition: form-data; name="file"; filename="${name}"`,
-		"Content-Type: text/plain",
+		`Content-Type: ${mimeType}`,
 		"",
 		content,
 		`--${boundary}--`,
@@ -74,9 +79,12 @@ class MemoryResponse extends Writable {
 		return this.headers.get(name.toLowerCase())
 	}
 
-	writeHead(status: number) {
+	writeHead(status: number, headers?: Record<string, string | number>) {
 		this.statusCode = status
 		this.headersSent = true
+		for (const [name, value] of Object.entries(headers ?? {})) {
+			this.setHeader(name, value)
+		}
 		return this
 	}
 
@@ -240,6 +248,7 @@ describe("file share filesystem path boundaries", () => {
 		fs.mkdirSync(sibling)
 		const secretPath = path.join(outsideDir, "secret.txt")
 		fs.writeFileSync(secretPath, "secret")
+		fs.writeFileSync(path.join(sibling, "secret.txt"), "sibling secret")
 		for (const target of [
 			secretPath,
 			path.relative(process.cwd(), secretPath),
@@ -272,12 +281,37 @@ describe("file share filesystem path boundaries", () => {
 			} else {
 				expect([403, 404]).toContain(caseResponse.statusCode)
 			}
-
-			for (const target of [secretPath, `\\\\server\\share\\secret.txt`]) {
-				const response = await download(target)
-				expect(response.statusCode).toBe(403)
-				expect(response.body.toString()).not.toContain("secret")
+			const caseOnlySibling = path.join(tempDir, "Uploads")
+			try {
+				fs.mkdirSync(caseOnlySibling)
+			} catch (error) {
+				if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error
 			}
+			if (fs.realpathSync(caseOnlySibling) !== fs.realpathSync(uploadDir)) {
+				const siblingSecret = path.join(caseOnlySibling, "case-secret.txt")
+				fs.writeFileSync(siblingSecret, "case sibling secret")
+				const siblingResponse = await download(siblingSecret)
+				expect(siblingResponse.statusCode).toBe(403)
+				expect(siblingResponse.body.toString()).not.toContain(
+					"case sibling secret",
+				)
+			}
+
+			const outsideResponse = await download(secretPath)
+			expect(outsideResponse.statusCode).toBe(403)
+			expect(outsideResponse.body.toString()).not.toContain("secret")
+			const uncPath = `\\\\server\\share\\secret.txt`
+			const realpath = fs.promises.realpath.bind(fs.promises)
+			let attemptedUncLookup = false
+			vi.spyOn(fs.promises, "realpath").mockImplementation(
+				(target, options) => {
+					if (String(target) === uncPath) attemptedUncLookup = true
+					return realpath(target, options)
+				},
+			)
+			const uncResponse = await download(uncPath)
+			expect(uncResponse.statusCode).toBe(403)
+			expect(attemptedUncLookup).toBe(false)
 		},
 	)
 
@@ -306,6 +340,24 @@ describe("file share filesystem path boundaries", () => {
 			expect.objectContaining({ name: "external-dir" }),
 		)
 		expect((await download(externalFileLink)).statusCode).toBe(403)
+	})
+
+	it("rejects unsafe uploaded MIME types before they reach response headers", async () => {
+		const uploadResponse = new MemoryResponse()
+		await handleFileUpload(
+			uploadRequest("safe.txt", "payload", "text/plain\r\nX-Injected: yes"),
+			asResponse(uploadResponse),
+			"test-client",
+		)
+		const fileId = responseJson(uploadResponse).fileId
+		expect(typeof fileId).toBe("string")
+		if (typeof fileId !== "string") return
+
+		const downloadResponse = await downloadById(fileId)
+		expect(downloadResponse.statusCode).toBe(200)
+		expect(downloadResponse.getHeader("content-type")).toBe("text/plain")
+		expect(downloadResponse.getHeader("x-injected")).toBeUndefined()
+		expect(downloadResponse.body.toString()).toBe("payload")
 	})
 
 	it("drops entry metadata if a file is swapped to an outside symlink during stat", async () => {
@@ -528,15 +580,61 @@ describe("file share filesystem path boundaries", () => {
 		expect(downloadResponse.statusCode).toBe(403)
 
 		const listResponse = new MemoryResponse()
-		handleFileList(request("/api/files/list"), asResponse(listResponse))
+		await handleFileList(request("/api/files/list"), asResponse(listResponse))
 		expect(responseJson(listResponse).files).toEqual([])
 
 		const snapshotResponse = new MemoryResponse()
-		handleFileEvents(request("/api/files/events"), asResponse(snapshotResponse))
+		await handleFileEvents(
+			request("/api/files/events"),
+			asResponse(snapshotResponse),
+		)
 		expect(snapshotResponse.body.toString()).toContain(
 			'"type":"snapshot","files":[]',
 		)
 		snapshotResponse.emit("close")
+	})
+
+	it("deletes uploaded bytes with their retained file ID", async () => {
+		const uploadResponse = new MemoryResponse()
+		await handleFileUpload(
+			uploadRequest("delete-me.txt", "delete these bytes"),
+			asResponse(uploadResponse),
+			"test-client",
+		)
+		const { fileId, path: uploadedPath } = responseJson(uploadResponse)
+		expect(typeof fileId).toBe("string")
+		expect(typeof uploadedPath).toBe("string")
+		if (typeof fileId !== "string" || typeof uploadedPath !== "string") return
+
+		const deleteResponse = new MemoryResponse()
+		await handleFileDelete(
+			request(`/api/files?fileId=${encodeURIComponent(fileId)}`),
+			asResponse(deleteResponse),
+		)
+		expect(deleteResponse.statusCode).toBe(200)
+		expect(fs.existsSync(uploadedPath)).toBe(false)
+		expect((await download(uploadedPath)).statusCode).toBe(404)
+	})
+
+	it("does not delete a retained upload after its root is no longer shared", async () => {
+		const uploadResponse = new MemoryResponse()
+		await handleFileUpload(
+			uploadRequest("no-longer-shared.txt", "keep old-root bytes"),
+			asResponse(uploadResponse),
+			"test-client",
+		)
+		const { fileId, path: uploadedPath } = responseJson(uploadResponse)
+		if (typeof fileId !== "string" || typeof uploadedPath !== "string") return
+
+		uploadDirectory.path = outsideDir
+		const deleteResponse = new MemoryResponse()
+		await handleFileDelete(
+			request(`/api/files?fileId=${encodeURIComponent(fileId)}`),
+			asResponse(deleteResponse),
+		)
+
+		expect(deleteResponse.statusCode).toBe(200)
+		expect(fs.existsSync(uploadedPath)).toBe(true)
 	})
 
 	it("streams the already validated file descriptor", async () => {
@@ -575,6 +673,57 @@ describe("file share filesystem path boundaries", () => {
 			expect(openFlags & fs.constants.O_NONBLOCK).toBe(fs.constants.O_NONBLOCK)
 			expect(openFlags & fs.constants.O_NOFOLLOW).toBe(fs.constants.O_NOFOLLOW)
 		}
+	})
+
+	it("rechecks the configured root after opening a path download", async () => {
+		const filePath = path.join(uploadDir, "root-change.txt")
+		fs.writeFileSync(filePath, "must not stream")
+		const realOpen = fs.promises.open.bind(fs.promises)
+		vi.spyOn(fs.promises, "open").mockImplementation(
+			async (target, flags, mode) => {
+				const handle = await realOpen(target, flags, mode)
+				uploadDirectory.path = outsideDir
+				return handle
+			},
+		)
+		const response = new MemoryResponse()
+		const complete = finished(response)
+		await handleFileDownload(
+			request(downloadUrl(filePath)),
+			asResponse(response),
+		)
+		await complete
+
+		expect(response.statusCode).toBe(403)
+		expect(response.body.toString()).not.toContain("must not stream")
+	})
+
+	it("closes an opened descriptor when the client disconnects during setup", async () => {
+		const filePath = path.join(uploadDir, "disconnect.txt")
+		fs.writeFileSync(filePath, "do not send")
+		const realOpen = fs.promises.open.bind(fs.promises)
+		let closeCalled = false
+		const response = new MemoryResponse()
+		vi.spyOn(fs.promises, "open").mockImplementation(
+			async (target, flags, mode) => {
+				const handle = await realOpen(target, flags, mode)
+				const close = handle.close.bind(handle)
+				vi.spyOn(handle, "close").mockImplementation(async () => {
+					closeCalled = true
+					return close()
+				})
+				response.emit("close")
+				return handle
+			},
+		)
+
+		await handleFileDownload(
+			request(downloadUrl(filePath)),
+			asResponse(response),
+		)
+
+		expect(closeCalled).toBe(true)
+		expect(response.body.toString()).not.toContain("do not send")
 	})
 
 	it.skipIf(process.platform === "win32")(

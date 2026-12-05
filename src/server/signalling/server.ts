@@ -465,7 +465,12 @@ export function attachSignalingRoutes(server: any): void {
 			}
 
 			if (pathname === "/api/files/list" && req.method === "GET") {
-				handleFileList(req, res)
+				handleFileList(req, res).catch((err) => {
+					logger.error(`File list handler error: ${String(err)}`)
+					if (!res.headersSent) {
+						json(res, 500, { error: "Failed to list shared files" })
+					}
+				})
 				return
 			}
 
@@ -482,12 +487,23 @@ export function attachSignalingRoutes(server: any): void {
 			}
 
 			if (pathname === "/api/files" && req.method === "DELETE") {
-				handleFileDelete(req, res)
+				handleFileDelete(req, res).catch((err) => {
+					logger.error(`File delete handler error: ${String(err)}`)
+					if (!res.headersSent) {
+						json(res, 500, { error: "Failed to delete shared file" })
+					} else {
+						res.destroy()
+					}
+				})
 				return
 			}
 
 			if (pathname === "/api/files/events" && req.method === "GET") {
-				handleFileEvents(req, res)
+				handleFileEvents(req, res).catch((err) => {
+					logger.error(`File events handler error: ${String(err)}`)
+					if (res.headersSent) res.destroy()
+					else json(res, 500, { error: "Failed to load shared files" })
+				})
 				return
 			}
 

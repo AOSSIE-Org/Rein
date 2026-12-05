@@ -9,6 +9,10 @@ vi.mock("@/server/tokenStore.ts", () => ({
 	isKnownToken: (token: string) => token === "paired-token",
 }))
 
+vi.mock("@/utils/logger.ts", () => ({
+	default: { info: vi.fn(), error: vi.fn(), warn: vi.fn(), debug: vi.fn() },
+}))
+
 interface RequestOptions {
 	token?: string
 	origin?: string
@@ -94,6 +98,7 @@ describe("config upload directory access", () => {
 	})
 
 	afterEach(() => {
+		vi.restoreAllMocks()
 		if (previousDataDir === undefined) delete process.env.REIN_DATA_DIR
 		else process.env.REIN_DATA_DIR = previousDataDir
 		vi.resetModules()
@@ -155,6 +160,107 @@ describe("config upload directory access", () => {
 
 		expect(response.statusCode).toBe(200)
 		expect(loadServerConfig().uploadDir).toBe(target)
+		expect(fs.statSync(target).isDirectory()).toBe(true)
+	})
+
+	it("retains the current directory when a requested replacement is unusable", async () => {
+		const currentDir = loadServerConfig().uploadDir
+		const blockingFile = path.join(tempDir, "blocking-file")
+		fs.writeFileSync(blockingFile, "not a directory")
+		const { response, updateRuntimeConfig } = await runUpdate(
+			{ uploadDir: path.join(blockingFile, "share"), sensitivity: 0.4 },
+			"127.0.0.1",
+		)
+
+		expect(response.statusCode).toBe(400)
+		expect(loadServerConfig().uploadDir).toBe(currentDir)
+		expect(updateRuntimeConfig).not.toHaveBeenCalled()
+	})
+
+	it("rejects a directory the process cannot use", async () => {
+		const target = path.join(tempDir, "inaccessible-share")
+		fs.mkdirSync(target)
+		vi.spyOn(fs.promises, "access").mockRejectedValueOnce(
+			Object.assign(new Error("permission denied"), { code: "EACCES" }),
+		)
+		const currentDir = loadServerConfig().uploadDir
+		const { response, updateRuntimeConfig } = await runUpdate(
+			{ uploadDir: target, sensitivity: 0.4 },
+			"127.0.0.1",
+		)
+
+		expect(response.statusCode).toBe(400)
+		expect(loadServerConfig().uploadDir).toBe(currentDir)
+		expect(updateRuntimeConfig).not.toHaveBeenCalled()
+	})
+
+	it("does not update runtime settings when persistence fails", async () => {
+		const configModule = await import("@/utils/configHelper.ts")
+		vi.spyOn(configModule, "saveServerConfig").mockImplementationOnce(() => {
+			throw new Error("simulated persistence failure")
+		})
+		const { response, updateRuntimeConfig } = await runUpdate(
+			{ framerate: 60, sensitivity: 0.4 },
+			"127.0.0.1",
+		)
+
+		expect(response.statusCode).toBe(400)
+		expect(updateRuntimeConfig).not.toHaveBeenCalled()
+	})
+
+	it("allows an empty uploadDir when no directory is configured and saves other settings", async () => {
+		delete loadServerConfig().uploadDir
+		const { response, updateRuntimeConfig, restartServer } = await runUpdate(
+			{ uploadDir: "", sensitivity: 0.4 },
+			"127.0.0.1",
+		)
+
+		expect(response.statusCode).toBe(200)
+		expect(updateRuntimeConfig).toHaveBeenCalledWith({ sensitivity: 0.4 })
+		expect(restartServer).not.toHaveBeenCalled()
+		expect(loadServerConfig().uploadDir).toBeUndefined()
+	})
+
+	it("ignores unsupported stream quality without persisting or restarting", async () => {
+		const configuredQuality = loadServerConfig().streamQuality
+		const { response, restartServer } = await runUpdate(
+			{ streamQuality: "ultra" },
+			"127.0.0.1",
+		)
+
+		expect(response.statusCode).toBe(200)
+		expect(loadServerConfig().streamQuality).toBe(configuredQuality)
+		expect(restartServer).not.toHaveBeenCalled()
+	})
+
+	it.each([
+		{ sensitivity: "high" },
+		{ sensitivity: Number.NaN },
+		{ invertScroll: "yes" },
+		{ acceleration: null },
+		{ screenWidth: 0 },
+	])("rejects malformed runtime input settings: %o", async (settings) => {
+		const { response, updateRuntimeConfig } = await runUpdate(
+			settings,
+			"127.0.0.1",
+		)
+
+		expect(response.statusCode).toBe(400)
+		expect(updateRuntimeConfig).not.toHaveBeenCalled()
+	})
+
+	it("rejects a loopback origin whose port differs from Host without side effects", async () => {
+		const { response, updateRuntimeConfig } = await runUpdate(
+			{ sensitivity: 0.4 },
+			"127.0.0.1",
+			{
+				origin: "http://localhost:3000",
+				host: "localhost:3001",
+			},
+		)
+
+		expect(response.statusCode).toBe(401)
+		expect(updateRuntimeConfig).not.toHaveBeenCalled()
 	})
 
 	it.each([null, 42, "", "   ", "bad\0path"])(

@@ -61,6 +61,8 @@ class FakeResponse extends EventEmitter {
 	private readonly headers = new Map<string, string | number>()
 	/** Make writes of `data:` events throw, like a socket that has gone away. */
 	failDataWrites = false
+	/** Simulate Node's write() backpressure return value for data events. */
+	backpressureDataWrites = false
 	setHeader(name: string, value: string | number) {
 		this.headers.set(name.toLowerCase(), value)
 		return this
@@ -78,7 +80,7 @@ class FakeResponse extends EventEmitter {
 			throw new Error("socket closed")
 		}
 		this.writes.push(String(chunk))
-		return true
+		return !(this.backpressureDataWrites && String(chunk).startsWith("data: "))
 	}
 	end(chunk?: string) {
 		this.ended = true
@@ -117,9 +119,9 @@ async function upload(name: string): Promise<string> {
 	return JSON.parse(res.writes.join("")).fileId
 }
 
-function remove(fileId: string) {
+async function remove(fileId: string) {
 	const res = new FakeResponse()
-	handleFileDelete(
+	await handleFileDelete(
 		loopbackRequest(`/api/files?fileId=${fileId}`),
 		asResponse(res),
 	)
@@ -129,10 +131,13 @@ describe("file share event stream", () => {
 	const streams: FakeResponse[] = []
 	let tempDir: string
 
-	function connect(): FakeResponse {
+	async function connect(): Promise<FakeResponse> {
 		const res = new FakeResponse()
 		streams.push(res)
-		handleFileEvents(loopbackRequest("/api/files/events"), asResponse(res))
+		await handleFileEvents(
+			loopbackRequest("/api/files/events"),
+			asResponse(res),
+		)
 		return res
 	}
 
@@ -154,7 +159,7 @@ describe("file share event stream", () => {
 		const a = await upload("a.txt")
 		const b = await upload("b.txt")
 
-		const res = connect()
+		const res = await connect()
 		const events = res.events()
 
 		expect(events).toHaveLength(1)
@@ -179,14 +184,14 @@ describe("file share event stream", () => {
 		const kept = await upload("kept.txt")
 
 		// Client A is connected and then drops off (Wi-Fi loss, sleep).
-		const before = connect()
+		const before = await connect()
 		before.emit("close")
 
 		// While A is away, the file is deleted. A never sees file-deleted.
-		remove(gone)
+		await remove(gone)
 
 		// A reconnects.
-		const events = connect().events()
+		const events = (await connect()).events()
 		const ids = (events[0].files as Array<{ fileId: string }>).map(
 			(f) => f.fileId,
 		)
@@ -195,13 +200,71 @@ describe("file share event stream", () => {
 	})
 
 	it("keeps sending later changes as separate events after the snapshot", async () => {
-		const res = connect()
+		const res = await connect()
 		const added = await upload("late.txt")
-		remove(added)
+		await remove(added)
 
 		const types = res.events().map((e) => e.type)
 		expect(types).toEqual(["snapshot", "incoming-file", "file-deleted"])
 		expect(res.events()[1].fileId).toBe(added)
+	})
+
+	it("ends and unregisters a client when a live event write applies backpressure", async () => {
+		const res = await connect()
+		res.backpressureDataWrites = true
+
+		await upload("slow-client.txt")
+		expect(res.ended).toBe(true)
+		const eventsAfterDisconnect = res.events().length
+
+		await upload("after-disconnect.txt")
+		expect(res.events()).toHaveLength(eventsAfterDisconnect)
+	})
+
+	it("queues live file changes until the async snapshot has been sent", async () => {
+		await upload("before-snapshot.txt")
+		const realStat = fs.promises.stat.bind(fs.promises)
+		let enteredResolver = () => {}
+		let releaseResolver = () => {}
+		const entered = new Promise<void>((resolve) => {
+			enteredResolver = resolve
+		})
+		const blocked = new Promise<void>((resolve) => {
+			releaseResolver = resolve
+		})
+		let delayed = false
+		vi.spyOn(fs.promises, "stat").mockImplementation(
+			async (target, options) => {
+				if (
+					!delayed &&
+					typeof target === "string" &&
+					target.endsWith(`${path.sep}before-snapshot.txt`)
+				) {
+					delayed = true
+					enteredResolver()
+					await blocked
+				}
+				return realStat(target, options)
+			},
+		)
+
+		const res = new FakeResponse()
+		streams.push(res)
+		const snapshot = handleFileEvents(
+			loopbackRequest("/api/files/events"),
+			asResponse(res),
+		)
+		await entered
+		const duringSnapshot = await upload("during-snapshot.txt")
+		releaseResolver()
+		await snapshot
+
+		const events = res.events()
+		expect(events.map((event) => event.type)).toEqual([
+			"snapshot",
+			"incoming-file",
+		])
+		expect(events[1].fileId).toBe(duringSnapshot)
 	})
 
 	it("ends the stream when the snapshot cannot be written, so the client reconnects", async () => {
@@ -210,7 +273,10 @@ describe("file share event stream", () => {
 		res.failDataWrites = true
 		streams.push(res)
 
-		handleFileEvents(loopbackRequest("/api/files/events"), asResponse(res))
+		await handleFileEvents(
+			loopbackRequest("/api/files/events"),
+			asResponse(res),
+		)
 		expect(res.ended).toBe(true)
 
 		// It was not left subscribed: a later upload is not written to it.
