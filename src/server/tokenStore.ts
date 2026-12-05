@@ -84,14 +84,14 @@ function purgeExpired(): void {
 	if (tokens.length !== before) save(true)
 }
 
-/** Constant-time string comparison to prevent timing attacks. */
+/**
+ * Constant-time string comparison via fixed-size SHA-256 digests so
+ * mismatched lengths and UTF-16/UTF-8 encoding differences do not short-circuit.
+ */
 function timingSafeEqual(a: string, b: string): boolean {
-	if (a.length !== b.length) return false
-	try {
-		return crypto.timingSafeEqual(Buffer.from(a), Buffer.from(b))
-	} catch {
-		return false
-	}
+	const digestA = crypto.createHash("sha256").update(a, "utf8").digest()
+	const digestB = crypto.createHash("sha256").update(b, "utf8").digest()
+	return crypto.timingSafeEqual(digestA, digestB)
 }
 
 /**
