@@ -18,6 +18,7 @@ import {
 	json,
 	respondIfPayloadTooLarge,
 	PayloadTooLargeError,
+	parseRequestUrl,
 } from "./utils.ts"
 import { loadServerConfig } from "../../utils/configHelper.ts"
 import { getSystemClipboard, setSystemClipboard } from "../clipboard.ts"
@@ -177,10 +178,11 @@ export function attachSignalingRoutes(server: any): void {
 			res: ServerResponse,
 			next?: () => void,
 		) => {
-			const url = new URL(
-				req.url ?? "",
-				`http://${req.headers.host ?? "localhost"}`,
-			)
+			const url = parseRequestUrl(req)
+			if (!url) {
+				json(res, 400, { error: "Invalid request URL" })
+				return
+			}
 			const { pathname } = url
 
 			if (!pathname.startsWith("/api/")) {

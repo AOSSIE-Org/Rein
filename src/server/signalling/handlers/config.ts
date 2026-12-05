@@ -50,6 +50,15 @@ export async function handleConfigUpdate(
 	const currentConfig = loadServerConfig()
 	const isLocalRequest = isDirectLoopbackRequest(req)
 	const trimmedUploadDir = typeof uploadDir === "string" ? uploadDir.trim() : ""
+	if (
+		"uploadDir" in config &&
+		(typeof uploadDir !== "string" ||
+			trimmedUploadDir.length === 0 ||
+			trimmedUploadDir.includes("\0"))
+	) {
+		json(res, 400, { ok: false, error: "Invalid shared directory" })
+		return
+	}
 	const resolvedUploadDir =
 		trimmedUploadDir && !trimmedUploadDir.includes("\0")
 			? path.resolve(trimmedUploadDir)

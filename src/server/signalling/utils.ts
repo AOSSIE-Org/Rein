@@ -133,6 +133,14 @@ export function json(res: ServerResponse, status: number, body: unknown): void {
 	res.end(payload)
 }
 
+export function parseRequestUrl(req: IncomingMessage): URL | null {
+	try {
+		return new URL(req.url ?? "", "http://localhost")
+	} catch {
+		return null
+	}
+}
+
 /** Writes 413 when `err` is a body-size failure. Returns false for every other error. */
 export function respondIfPayloadTooLarge(
 	res: ServerResponse,

@@ -157,6 +157,22 @@ describe("config upload directory access", () => {
 		expect(loadServerConfig().uploadDir).toBe(target)
 	})
 
+	it.each([null, 42, "", "   ", "bad\0path"])(
+		"rejects an invalid uploadDir value (%s) before updating runtime settings",
+		async (uploadDir) => {
+			const { response, updateRuntimeConfig } = await runUpdate(
+				{ uploadDir },
+				"127.0.0.1",
+			)
+
+			expect(response.statusCode).toBe(400)
+			expect(updateRuntimeConfig).not.toHaveBeenCalled()
+			expect(loadServerConfig().uploadDir).toBe(
+				path.join(tempDir, "initial-share"),
+			)
+		},
+	)
+
 	it("allows same-origin local browser requests without a token for other settings", async () => {
 		const { response, updateRuntimeConfig } = await runUpdate(
 			{ sensitivity: 0.4 },

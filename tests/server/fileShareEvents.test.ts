@@ -7,6 +7,7 @@ import { Readable } from "node:stream"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import {
 	handleFileDelete,
+	handleFileDownload,
 	handleFileEvents,
 	handleFileUpload,
 } from "@/server/signalling/handlers/fileShare.ts"
@@ -25,14 +26,14 @@ function loopbackRequest(
 	url: string,
 	extra: Partial<IncomingMessage> = {},
 ): IncomingMessage {
-	const req = new Readable({ read() {} }) as unknown as IncomingMessage
+	const req = new Readable({ read() {} }) as Readable & Partial<IncomingMessage>
 	Object.assign(req, {
 		url,
 		headers: { host: "localhost" },
 		socket: { remoteAddress: "127.0.0.1" },
 		...extra,
 	})
-	return req
+	return req as unknown as IncomingMessage
 }
 
 function multipartUpload(name: string): IncomingMessage {
@@ -40,7 +41,7 @@ function multipartUpload(name: string): IncomingMessage {
 	const body = Buffer.from(
 		`--${boundary}\r\nContent-Disposition: form-data; name="file"; filename="${name}"\r\nContent-Type: text/plain\r\n\r\nhello\r\n--${boundary}--\r\n`,
 	)
-	const req = Readable.from([body]) as unknown as IncomingMessage
+	const req = Readable.from([body]) as Readable & Partial<IncomingMessage>
 	Object.assign(req, {
 		url: "/api/files/upload",
 		headers: {
@@ -49,20 +50,30 @@ function multipartUpload(name: string): IncomingMessage {
 		},
 		socket: { remoteAddress: "127.0.0.1" },
 	})
-	return req
+	return req as unknown as IncomingMessage
 }
 
 class FakeResponse extends EventEmitter {
 	statusCode = 0
+	headersSent = false
 	writes: string[] = []
 	ended = false
+	private readonly headers = new Map<string, string | number>()
 	/** Make writes of `data:` events throw, like a socket that has gone away. */
 	failDataWrites = false
-	writeHead(status: number) {
-		this.statusCode = status
+	setHeader(name: string, value: string | number) {
+		this.headers.set(name.toLowerCase(), value)
 		return this
 	}
-	write(chunk: string) {
+	getHeader(name: string) {
+		return this.headers.get(name.toLowerCase())
+	}
+	writeHead(status: number, _headers?: Record<string, string | number>) {
+		this.statusCode = status
+		this.headersSent = true
+		return this
+	}
+	write(chunk: string | Uint8Array) {
 		if (this.failDataWrites && String(chunk).startsWith("data: ")) {
 			throw new Error("socket closed")
 		}
@@ -73,6 +84,10 @@ class FakeResponse extends EventEmitter {
 		this.ended = true
 		if (chunk) this.writes.push(String(chunk))
 	}
+	destroy(_error?: Error) {
+		this.end()
+		return this
+	}
 	/** The JSON `data:` events written to the stream, in order. */
 	events(): Array<Record<string, unknown>> {
 		return this.writes
@@ -81,7 +96,20 @@ class FakeResponse extends EventEmitter {
 	}
 }
 
-const asResponse = (r: FakeResponse) => r as unknown as ServerResponse
+interface FileShareResponseDouble {
+	statusCode: number
+	headersSent: boolean
+	setHeader(name: string, value: string | number): unknown
+	writeHead(status: number, headers?: Record<string, string | number>): unknown
+	write(chunk: string | Uint8Array): boolean
+	end(chunk?: string | Uint8Array): unknown
+	on: EventEmitter["on"]
+	destroy(error?: Error): this
+}
+
+function asResponse(response: FileShareResponseDouble): ServerResponse {
+	return response as unknown as ServerResponse
+}
 
 async function upload(name: string): Promise<string> {
 	const res = new FakeResponse()
@@ -189,5 +217,88 @@ describe("file share event stream", () => {
 		res.failDataWrites = false
 		await upload("y.txt")
 		expect(res.events()).toEqual([])
+	})
+	it("streams file from disk when downloaded by fileId", async () => {
+		const fileId = await upload("stream-test.txt")
+		const open = fs.promises.open.bind(fs.promises)
+		const handleStreams: fs.ReadStream[] = []
+		let streamEnded: Promise<void> | null = null
+		const openSpy = vi
+			.spyOn(fs.promises, "open")
+			.mockImplementation(async (target, flags, mode) => {
+				const handle = await open(target, flags, mode)
+				const createStream = handle.createReadStream.bind(handle)
+				vi.spyOn(handle, "createReadStream").mockImplementation((options) => {
+					const stream = createStream(options)
+					handleStreams.push(stream)
+					streamEnded = new Promise<void>((resolve, reject) => {
+						stream.once("end", resolve)
+						stream.once("error", reject)
+					})
+					return stream
+				})
+				return handle
+			})
+
+		const res = new FakeResponse()
+		await handleFileDownload(
+			loopbackRequest(`/api/files/download?fileId=${fileId}`),
+			asResponse(res),
+		)
+		expect(handleStreams).toHaveLength(1)
+		if (!streamEnded) throw new Error("Download stream did not start")
+		await streamEnded
+
+		expect(res.statusCode).toBe(200)
+		expect(openSpy).toHaveBeenCalledOnce()
+		expect(handleStreams[0]).toBeInstanceOf(fs.ReadStream)
+		expect(res.writes).toContain("hello")
+	})
+
+	it("destroys the readStream when response closes before stream finishes", async () => {
+		const fileId = await upload("cancel-test.txt")
+		const open = fs.promises.open.bind(fs.promises)
+		const streams: fs.ReadStream[] = []
+		vi.spyOn(fs.promises, "open").mockImplementation(
+			async (target, flags, mode) => {
+				const handle = await open(target, flags, mode)
+				const createStream = handle.createReadStream.bind(handle)
+				vi.spyOn(handle, "createReadStream").mockImplementation((options) => {
+					const stream = createStream(options)
+					streams.push(stream)
+					return stream
+				})
+				return handle
+			},
+		)
+
+		const res = new FakeResponse()
+		await handleFileDownload(
+			loopbackRequest(`/api/files/download?fileId=${fileId}`),
+			asResponse(res),
+		)
+
+		const destroySpy = vi.spyOn(streams[0], "destroy")
+		res.emit("close")
+
+		expect(destroySpy).toHaveBeenCalled()
+	})
+
+	it("returns 404 when fileId does not exist on disk during download", async () => {
+		const fileId = await upload("missing.txt")
+		vi.spyOn(fs.promises, "open").mockRejectedValue(
+			Object.assign(new Error("ENOENT"), { code: "ENOENT" }),
+		)
+
+		const res = new FakeResponse()
+		await handleFileDownload(
+			loopbackRequest(`/api/files/download?fileId=${fileId}`),
+			asResponse(res),
+		)
+
+		expect(res.statusCode).toBe(404)
+		expect(JSON.parse(res.writes.join(""))).toEqual({
+			error: "File not found on disk",
+		})
 	})
 })

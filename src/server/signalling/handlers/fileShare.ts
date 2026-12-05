@@ -2,7 +2,7 @@ import type { IncomingMessage, ServerResponse } from "node:http"
 import { randomUUID } from "node:crypto"
 import fs from "node:fs"
 import path from "node:path"
-import { json, requireAuth } from "../utils.ts"
+import { json, parseRequestUrl, requireAuth } from "../utils.ts"
 import logger from "../../../utils/logger.ts"
 import { getUploadDir } from "../../../utils/configHelper.ts"
 
@@ -17,7 +17,7 @@ export interface SharedFile {
 	mimeType: string
 	uploadedAt: number
 	uploadedBy: string
-	data: Buffer
+	diskPath: string
 }
 
 export interface DirectoryItem {
@@ -93,9 +93,7 @@ function getMimeType(fileName: string): string {
 }
 
 function isWithinDirectory(root: string, candidate: string): boolean {
-	const normalizeCase = (value: string) =>
-		process.platform === "win32" ? value.toLowerCase() : value
-	const relative = path.relative(normalizeCase(root), normalizeCase(candidate))
+	const relative = path.relative(root, candidate)
 	return (
 		relative === "" ||
 		(relative !== ".." &&
@@ -121,21 +119,17 @@ function resolveAllowedPath(
 	roots: AllowedPathRoot[],
 ): AllowedPathResolution {
 	const resolvedPath = path.resolve(requestedPath)
-	if (
-		!roots.some(
-			(root) =>
-				isWithinDirectory(root.path, resolvedPath) ||
-				isWithinDirectory(root.realPath, resolvedPath),
-		)
-	) {
-		return { kind: "outside" }
-	}
-
 	let realPath: string
 	try {
 		realPath = fs.realpathSync(resolvedPath)
 	} catch {
-		return { kind: "missing" }
+		return roots.some(
+			(root) =>
+				isWithinDirectory(root.path, resolvedPath) ||
+				isWithinDirectory(root.realPath, resolvedPath),
+		)
+			? { kind: "missing" }
+			: { kind: "outside" }
 	}
 	if (!roots.some((root) => isWithinDirectory(root.realPath, realPath))) {
 		return { kind: "outside" }
@@ -274,21 +268,23 @@ export async function handleFileUpload(
 			return
 		}
 
-		const filePath = path.join(realUploadDir, safeName)
-		const temporaryPath = path.join(realUploadDir, `.${randomUUID()}.upload`)
+		const id = randomUUID()
+		const targetDir = path.join(realUploadDir, id)
+		await fs.promises.mkdir(targetDir, { mode: 0o700 })
+		const filePath = path.join(targetDir, safeName)
+		const temporaryPath = path.join(targetDir, `.${randomUUID()}.upload`)
 		try {
-			// Path-based rename is used because Node has no portable renameat API.
-			// The share directory and its parent must not be replaceable by an
-			// untrusted local process while this operation is in progress.
-			// Rename replaces a destination symlink itself instead of following it.
-			await fs.promises.writeFile(temporaryPath, data, { flag: "wx" })
+			// Exclusive temporary creation plus rename keeps each upload isolated.
+			await fs.promises.writeFile(temporaryPath, data, {
+				flag: "wx",
+				mode: 0o600,
+			})
 			await fs.promises.rename(temporaryPath, filePath)
 		} catch (err) {
 			await fs.promises.rm(temporaryPath, { force: true }).catch(() => {})
+			await fs.promises.rmdir(targetDir).catch(() => {})
 			throw err
 		}
-
-		const id = randomUUID()
 		const file: SharedFile = {
 			id,
 			name: safeName,
@@ -296,7 +292,7 @@ export async function handleFileUpload(
 			size: data.length,
 			uploadedAt: Date.now(),
 			uploadedBy,
-			data,
+			diskPath: filePath,
 		}
 		fileStore.set(id, file)
 		logger.info(
@@ -330,14 +326,22 @@ export async function handleFileBrowse(
 	req: IncomingMessage,
 	res: ServerResponse,
 ): Promise<void> {
+	const url = parseRequestUrl(req)
+	if (!url) {
+		json(res, 400, { error: "Invalid request URL" })
+		return
+	}
 	if (!requireAuth(req, res)) return
 
-	const url = new URL(req.url ?? "", `http://${req.headers.host}`)
 	const reqPath = url.searchParams.get("path")
 	const defaultDir = getUploadDir()
 	const allowedRoots = getAllowedPathRoots()
+	if (allowedRoots.length === 0) {
+		json(res, 503, { error: "Shared directory is unavailable" })
+		return
+	}
 
-	const requestedPath = reqPath || defaultDir
+	const requestedPath = reqPath === null ? defaultDir : reqPath
 	const requestedResolution = resolveAllowedPath(requestedPath, allowedRoots)
 	const defaultResolution = resolveAllowedPath(defaultDir, allowedRoots)
 	let requestedIsDirectory = false
@@ -345,6 +349,16 @@ export async function handleFileBrowse(
 		try {
 			requestedIsDirectory = fs.statSync(requestedResolution.path).isDirectory()
 		} catch {}
+	}
+	if (reqPath !== null && requestedResolution.kind !== "allowed") {
+		json(res, requestedResolution.kind === "outside" ? 403 : 404, {
+			error: "Directory is unavailable",
+		})
+		return
+	}
+	if (reqPath !== null && !requestedIsDirectory) {
+		json(res, 404, { error: "Directory is unavailable" })
+		return
 	}
 	let targetPath =
 		requestedResolution.kind === "allowed" && requestedIsDirectory
@@ -452,14 +466,25 @@ export function handleFileList(
 	res: ServerResponse,
 ): void {
 	if (!requireAuth(req, res)) return
-	const list = [...fileStore.values()].map((f) => ({
-		id: f.id,
-		name: f.name,
-		size: f.size,
-		mimeType: f.mimeType,
-		uploadedAt: f.uploadedAt,
-		uploadedBy: f.uploadedBy,
-	}))
+	const roots = getAllowedPathRoots()
+	const list = [...fileStore.values()]
+		.filter((file) => {
+			const resolved = resolveAllowedPath(file.diskPath, roots)
+			if (resolved.kind !== "allowed") return false
+			try {
+				return fs.statSync(resolved.path).isFile()
+			} catch {
+				return false
+			}
+		})
+		.map((f) => ({
+			id: f.id,
+			name: f.name,
+			size: f.size,
+			mimeType: f.mimeType,
+			uploadedAt: f.uploadedAt,
+			uploadedBy: f.uploadedBy,
+		}))
 	json(res, 200, { files: list })
 }
 
@@ -468,8 +493,12 @@ export async function handleFileDownload(
 	req: IncomingMessage,
 	res: ServerResponse,
 ): Promise<void> {
+	const url = parseRequestUrl(req)
+	if (!url) {
+		json(res, 400, { error: "Invalid request URL" })
+		return
+	}
 	if (!requireAuth(req, res)) return
-	const url = new URL(req.url ?? "", `http://${req.headers.host}`)
 	const filePathParam = url.searchParams.get("path")
 	const fileId = url.searchParams.get("fileId")
 
@@ -547,6 +576,7 @@ export async function handleFileDownload(
 			"Content-Length": stat.size,
 			"Content-Disposition": `attachment; filename="${encodeURIComponent(fileName)}"; filename*=UTF-8''${encodeURIComponent(fileName)}`,
 		})
+		res.on("close", () => readStream.destroy())
 		readStream.on("error", (err) => {
 			logger.error(`Download stream error for ${targetPath}: ${err}`)
 			if (!res.headersSent) {
@@ -569,12 +599,81 @@ export async function handleFileDownload(
 		json(res, 404, { error: "File not found" })
 		return
 	}
+
+	const roots = getAllowedPathRoots()
+	if (roots.length === 0) {
+		json(res, 503, { error: "Shared directory is unavailable" })
+		return
+	}
+	const resolution = resolveAllowedPath(file.diskPath, roots)
+	if (resolution.kind !== "allowed") {
+		json(res, resolution.kind === "outside" ? 403 : 404, {
+			error: "File not found",
+		})
+		return
+	}
+	let fileHandle: Awaited<ReturnType<typeof fs.promises.open>>
+	try {
+		const before = await fs.promises.stat(resolution.path)
+		if (!before.isFile()) throw new Error("Not a regular file")
+		fileHandle = await fs.promises.open(
+			resolution.path,
+			getNonblockingReadFlags(),
+		)
+	} catch {
+		json(res, 404, { error: "File not found on disk" })
+		return
+	}
+	let stat: fs.Stats
+	try {
+		stat = await fileHandle.stat()
+	} catch {
+		await fileHandle.close().catch(() => {})
+		json(res, 404, { error: "File not found on disk" })
+		return
+	}
+	const currentPath = resolveAllowedPath(resolution.path, roots)
+	let currentStat: fs.Stats | null = null
+	if (currentPath.kind === "allowed") {
+		try {
+			currentStat = await fs.promises.stat(currentPath.path)
+		} catch {}
+	}
+	if (
+		!stat.isFile() ||
+		currentPath.kind !== "allowed" ||
+		!currentStat?.isFile() ||
+		stat.dev !== currentStat.dev ||
+		stat.ino !== currentStat.ino
+	) {
+		await fileHandle.close().catch(() => {})
+		json(res, 404, { error: "File not found on disk" })
+		return
+	}
+	let readStream: fs.ReadStream
+	try {
+		readStream = fileHandle.createReadStream({ autoClose: true })
+	} catch {
+		await fileHandle.close().catch(() => {})
+		json(res, 500, { error: "Failed to stream file" })
+		return
+	}
+
 	res.writeHead(200, {
 		"Content-Type": file.mimeType,
-		"Content-Length": file.data.length,
-		"Content-Disposition": `attachment; filename="${encodeURIComponent(file.name)}"`,
+		"Content-Length": stat.size,
+		"Content-Disposition": `attachment; filename="${encodeURIComponent(file.name)}"; filename*=UTF-8''${encodeURIComponent(file.name)}`,
 	})
-	res.end(file.data)
+	res.on("close", () => readStream.destroy())
+	readStream.on("error", (err) => {
+		logger.error(`Download stream error for fileId ${fileId}: ${err}`)
+		if (!res.headersSent) {
+			json(res, 500, { error: "Failed to stream file" })
+		} else {
+			res.destroy()
+		}
+	})
+	readStream.pipe(res)
 	logger.info(`File downloaded: ${file.name} (${file.id})`)
 }
 
@@ -583,8 +682,12 @@ export function handleFileDelete(
 	req: IncomingMessage,
 	res: ServerResponse,
 ): void {
+	const url = parseRequestUrl(req)
+	if (!url) {
+		json(res, 400, { error: "Invalid request URL" })
+		return
+	}
 	if (!requireAuth(req, res)) return
-	const url = new URL(req.url ?? "", `http://${req.headers.host}`)
 	const fileId = url.searchParams.get("fileId")
 	if (!fileId) {
 		json(res, 400, { error: "Missing fileId" })
@@ -616,14 +719,25 @@ export function handleFileEvents(
 
 	// One snapshot of the whole list, so a client that reconnects replaces its
 	// list instead of keeping files deleted or lost while it was away.
-	const files = [...fileStore.values()].map((f) => ({
-		fileId: f.id,
-		name: f.name,
-		size: f.size,
-		mimeType: f.mimeType,
-		uploadedAt: f.uploadedAt,
-		uploadedBy: f.uploadedBy,
-	}))
+	const roots = getAllowedPathRoots()
+	const files = [...fileStore.values()]
+		.filter((file) => {
+			const resolved = resolveAllowedPath(file.diskPath, roots)
+			if (resolved.kind !== "allowed") return false
+			try {
+				return fs.statSync(resolved.path).isFile()
+			} catch {
+				return false
+			}
+		})
+		.map((f) => ({
+			fileId: f.id,
+			name: f.name,
+			size: f.size,
+			mimeType: f.mimeType,
+			uploadedAt: f.uploadedAt,
+			uploadedBy: f.uploadedBy,
+		}))
 	try {
 		res.write(`data: ${JSON.stringify({ type: "snapshot", files })}\n\n`)
 	} catch {

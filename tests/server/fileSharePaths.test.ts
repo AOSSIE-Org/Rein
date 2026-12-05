@@ -10,6 +10,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import {
 	handleFileBrowse,
 	handleFileDownload,
+	handleFileEvents,
+	handleFileList,
 	handleFileUpload,
 } from "@/server/signalling/handlers/fileShare.ts"
 
@@ -60,7 +62,17 @@ function uploadRequest(name: string, content: string): IncomingMessage {
 class MemoryResponse extends Writable {
 	statusCode = 0
 	headersSent = false
+	private readonly headers = new Map<string, string | number>()
 	private readonly chunks: Buffer[] = []
+
+	setHeader(name: string, value: string | number): this {
+		this.headers.set(name.toLowerCase(), value)
+		return this
+	}
+
+	getHeader(name: string): string | number | undefined {
+		return this.headers.get(name.toLowerCase())
+	}
 
 	writeHead(status: number) {
 		this.statusCode = status
@@ -82,7 +94,19 @@ class MemoryResponse extends Writable {
 	}
 }
 
-function asResponse(response: MemoryResponse): ServerResponse {
+interface HandlerResponseDouble {
+	statusCode: number
+	headersSent: boolean
+	setHeader(name: string, value: string | number): unknown
+	writeHead(status: number, headers?: Record<string, string | number>): unknown
+	write(chunk: string | Uint8Array): boolean
+	end(chunk?: string | Uint8Array): unknown
+	on(event: string, listener: (...args: never[]) => void): this
+	destroy(error?: Error): this
+}
+
+// Keep the test double's supported Node response surface explicit at this boundary.
+function asResponse(response: HandlerResponseDouble): ServerResponse {
 	return response as unknown as ServerResponse
 }
 
@@ -101,7 +125,18 @@ function downloadUrl(target: string): string {
 async function download(target: string): Promise<MemoryResponse> {
 	const response = new MemoryResponse()
 	const complete = finished(response)
-	handleFileDownload(request(downloadUrl(target)), asResponse(response))
+	await handleFileDownload(request(downloadUrl(target)), asResponse(response))
+	await complete
+	return response
+}
+
+async function downloadById(fileId: string): Promise<MemoryResponse> {
+	const response = new MemoryResponse()
+	const complete = finished(response)
+	await handleFileDownload(
+		request(`/api/files/download?fileId=${encodeURIComponent(fileId)}`),
+		asResponse(response),
+	)
 	await complete
 	return response
 }
@@ -187,7 +222,7 @@ describe("file share filesystem path boundaries", () => {
 		)
 	})
 
-	it("uses the configured share root as the safe fallback for outside browse paths", async () => {
+	it("rejects outside browse paths without switching to another directory", async () => {
 		fs.writeFileSync(path.join(outsideDir, "secret.txt"), "secret")
 		fs.writeFileSync(path.join(uploadDir, "shared.txt"), "shared")
 		const response = new MemoryResponse()
@@ -195,15 +230,9 @@ describe("file share filesystem path boundaries", () => {
 		await handleFileBrowse(request(browseUrl(outsideDir)), asResponse(response))
 
 		const body = responseJson(response)
-		expect(response.statusCode).toBe(200)
-		expect(body.currentPath).toBe(fs.realpathSync(uploadDir))
-		expect(body.parentPath).toBeNull()
-		expect(body.items).toContainEqual(
-			expect.objectContaining({ name: "shared.txt" }),
-		)
-		expect(body.items).not.toContainEqual(
-			expect.objectContaining({ name: "secret.txt" }),
-		)
+		expect(response.statusCode).toBe(403)
+		expect(JSON.stringify(body)).not.toContain("secret.txt")
+		expect(JSON.stringify(body)).not.toContain("shared.txt")
 	})
 
 	it("rejects sibling-prefix, absolute, and parent-traversal paths", async () => {
@@ -214,7 +243,7 @@ describe("file share filesystem path boundaries", () => {
 		for (const target of [
 			secretPath,
 			path.relative(process.cwd(), secretPath),
-			path.join(uploadDir, "..", "outside", "secret.txt"),
+			`${uploadDir}/../outside/secret.txt`,
 			path.join(sibling, "secret.txt"),
 		]) {
 			const response = await download(target)
@@ -235,9 +264,14 @@ describe("file share filesystem path boundaries", () => {
 				uploadDir.toUpperCase(),
 				"VISIBLE.TXT",
 			)
+			const alternateCaseExists = fs.existsSync(caseVariant)
 			const caseResponse = await download(caseVariant)
-			expect(caseResponse.statusCode).toBe(200)
-			expect(caseResponse.body.toString()).toBe("visible")
+			if (alternateCaseExists) {
+				expect(caseResponse.statusCode).toBe(200)
+				expect(caseResponse.body.toString()).toBe("visible")
+			} else {
+				expect([403, 404]).toContain(caseResponse.statusCode)
+			}
 
 			for (const target of [secretPath, `\\\\server\\share\\secret.txt`]) {
 				const response = await download(target)
@@ -282,6 +316,7 @@ describe("file share filesystem path boundaries", () => {
 		const canonicalEntryPath = fs.realpathSync(entryPath)
 		const stat = fs.promises.stat.bind(fs.promises)
 		let swapped = false
+		let observedOutsideSubstitution = false
 		vi.spyOn(fs.promises, "stat").mockImplementation(
 			async (target, options) => {
 				if (target === canonicalEntryPath && !swapped) {
@@ -289,6 +324,9 @@ describe("file share filesystem path boundaries", () => {
 					fs.unlinkSync(entryPath)
 					fs.symlinkSync(secretPath, entryPath)
 					const outsideStat = await stat(target, options)
+					observedOutsideSubstitution =
+						outsideStat.size ===
+						Buffer.byteLength("outside-content-with-different-size")
 					fs.unlinkSync(entryPath)
 					fs.writeFileSync(entryPath, "safe replacement")
 					return outsideStat
@@ -301,6 +339,7 @@ describe("file share filesystem path boundaries", () => {
 		await handleFileBrowse(request(browseUrl(uploadDir)), asResponse(response))
 
 		expect(swapped).toBe(true)
+		expect(observedOutsideSubstitution).toBe(true)
 		expect(responseJson(response).items).not.toContainEqual(
 			expect.objectContaining({ name: "changing.txt" }),
 		)
@@ -311,15 +350,23 @@ describe("file share filesystem path boundaries", () => {
 		async () => {
 			const outsideEntry = path.join(outsideDir, "outside-only-name.txt")
 			const movedUploadDir = path.join(tempDir, "uploads-original")
+			const validatedUploadPath = fs.realpathSync(uploadDir)
 			fs.writeFileSync(outsideEntry, "must not be listed")
 			const readdir = fs.promises.readdir.bind(fs.promises)
+			let injectedListing: string[] = []
 			vi.spyOn(fs.promises, "readdir").mockImplementation(
 				async (target, options) => {
-					if (target === fs.realpathSync(uploadDir)) {
+					if (target === validatedUploadPath) {
 						fs.renameSync(uploadDir, movedUploadDir)
 						fs.symlinkSync(outsideDir, uploadDir, "dir")
 					}
-					return readdir(target, options)
+					const result = await readdir(target, options)
+					if (target === validatedUploadPath && Array.isArray(result)) {
+						injectedListing = result.map((entry) =>
+							typeof entry === "string" ? entry : entry.name.toString(),
+						)
+					}
+					return result
 				},
 			)
 			const response = new MemoryResponse()
@@ -330,12 +377,13 @@ describe("file share filesystem path boundaries", () => {
 			)
 
 			expect(response.statusCode).toBe(500)
+			expect(injectedListing).toContain("outside-only-name.txt")
 			expect(response.body.toString()).not.toContain("outside-only-name.txt")
 			expect(response.body.toString()).not.toContain(tempDir)
 		},
 	)
 
-	it("replaces an uploaded filename symlink without writing through it", async (context) => {
+	it("stores an upload separately without writing through a same-name symlink", async (context) => {
 		const secretPath = path.join(outsideDir, "secret.txt")
 		const symlinkPath = path.join(uploadDir, "incoming.txt")
 		fs.writeFileSync(secretPath, "keep secret")
@@ -355,14 +403,20 @@ describe("file share filesystem path boundaries", () => {
 
 		expect(response.statusCode).toBe(200)
 		expect(fs.readFileSync(secretPath, "utf8")).toBe("keep secret")
-		expect(fs.lstatSync(symlinkPath).isSymbolicLink()).toBe(false)
-		expect(fs.readFileSync(symlinkPath, "utf8")).toBe("uploaded safely")
+		expect(fs.lstatSync(symlinkPath).isSymbolicLink()).toBe(true)
+		const uploadedPath = responseJson(response).path
+		expect(typeof uploadedPath).toBe("string")
+		if (typeof uploadedPath !== "string") return
+		expect(
+			path.relative(fs.realpathSync(uploadDir), uploadedPath).startsWith(".."),
+		).toBe(false)
+		expect(fs.readFileSync(uploadedPath, "utf8")).toBe("uploaded safely")
 	})
 
 	it("does not return host paths when an upload fails", async () => {
-		const destinationDir = path.join(uploadDir, "occupied-name")
-		fs.mkdirSync(destinationDir)
-		fs.writeFileSync(path.join(destinationDir, "child.txt"), "existing")
+		const rename = vi
+			.spyOn(fs.promises, "rename")
+			.mockRejectedValue(new Error("disk full"))
 		const response = new MemoryResponse()
 
 		await handleFileUpload(
@@ -374,6 +428,8 @@ describe("file share filesystem path boundaries", () => {
 		expect(response.statusCode).toBe(400)
 		expect(responseJson(response).error).toBe("Failed to upload file")
 		expect(response.body.toString()).not.toContain(tempDir)
+		expect(rename).toHaveBeenCalledOnce()
+		expect(fs.readdirSync(uploadDir)).toEqual([])
 	})
 
 	it("rejects symlink loops and does not expose paths in browse errors", async (context) => {
@@ -425,8 +481,18 @@ describe("file share filesystem path boundaries", () => {
 		const privateDefault = path.join(homeDir, "Downloads", "ReinShared")
 		fs.mkdirSync(privateDefault, { recursive: true })
 		fs.writeFileSync(path.join(privateDefault, "must-not-list.txt"), "private")
-		vi.spyOn(fs.promises, "readdir").mockRejectedValue(
-			Object.assign(new Error("permission denied"), { code: "EACCES" }),
+		const realReaddir = fs.promises.readdir.bind(fs.promises)
+		const readdirTargets: string[] = []
+		vi.spyOn(fs.promises, "readdir").mockImplementation(
+			async (target, options) => {
+				readdirTargets.push(String(target))
+				if (target === fs.realpathSync(uploadDir)) {
+					throw Object.assign(new Error("permission denied"), {
+						code: "EACCES",
+					})
+				}
+				return realReaddir(target, options)
+			},
 		)
 		const response = new MemoryResponse()
 
@@ -435,6 +501,7 @@ describe("file share filesystem path boundaries", () => {
 		expect(response.statusCode).toBe(500)
 		expect(responseJson(response).error).toBe("Failed to read shared directory")
 		expect(response.body.toString()).not.toContain("must-not-list.txt")
+		expect(readdirTargets).toEqual([fs.realpathSync(uploadDir)])
 	})
 
 	it("rejects downloading a directory", async () => {
@@ -445,10 +512,53 @@ describe("file share filesystem path boundaries", () => {
 		expect(responseJson(response).error).toBe("File not found")
 	})
 
+	it("invalidates retained upload IDs when the configured share root changes", async () => {
+		const uploadResponse = new MemoryResponse()
+		await handleFileUpload(
+			uploadRequest("retained.txt", "retained bytes"),
+			asResponse(uploadResponse),
+			"test-client",
+		)
+		const fileId = responseJson(uploadResponse).fileId
+		expect(typeof fileId).toBe("string")
+		if (typeof fileId !== "string") return
+
+		uploadDirectory.path = outsideDir
+		const downloadResponse = await downloadById(fileId)
+		expect(downloadResponse.statusCode).toBe(403)
+
+		const listResponse = new MemoryResponse()
+		handleFileList(request("/api/files/list"), asResponse(listResponse))
+		expect(responseJson(listResponse).files).toEqual([])
+
+		const snapshotResponse = new MemoryResponse()
+		handleFileEvents(request("/api/files/events"), asResponse(snapshotResponse))
+		expect(snapshotResponse.body.toString()).toContain(
+			'"type":"snapshot","files":[]',
+		)
+		snapshotResponse.emit("close")
+	})
+
 	it("streams the already validated file descriptor", async () => {
 		const filePath = path.join(uploadDir, "stable.txt")
 		fs.writeFileSync(filePath, "descriptor content")
-		const openFile = vi.spyOn(fs.promises, "open")
+		const realOpen = fs.promises.open.bind(fs.promises)
+		let openFlags: number | string | undefined
+		const handleStreams: Readable[] = []
+		const openFile = vi
+			.spyOn(fs.promises, "open")
+			.mockImplementation(async (target, flags, mode) => {
+				openFlags = flags
+				const handle = await realOpen(target, flags, mode)
+				const createHandleStream = handle.createReadStream.bind(handle)
+				vi.spyOn(handle, "createReadStream").mockImplementation((options) => {
+					const stream = createHandleStream(options)
+					handleStreams.push(stream)
+					return stream
+				})
+				return handle
+			})
+		const pathStream = vi.spyOn(fs, "createReadStream")
 		const response = await download(filePath)
 
 		expect(response.statusCode).toBe(200)
@@ -457,11 +567,13 @@ describe("file share filesystem path boundaries", () => {
 			fs.realpathSync(filePath),
 			expect.any(Number),
 		)
+		expect(handleStreams).toHaveLength(1)
+		expect(pathStream).not.toHaveBeenCalled()
 		if (process.platform !== "win32") {
-			const openFlags = openFile.mock.calls[0][1]
 			expect(typeof openFlags).toBe("number")
 			if (typeof openFlags !== "number") return
 			expect(openFlags & fs.constants.O_NONBLOCK).toBe(fs.constants.O_NONBLOCK)
+			expect(openFlags & fs.constants.O_NOFOLLOW).toBe(fs.constants.O_NOFOLLOW)
 		}
 	})
 
@@ -502,9 +614,10 @@ describe("file share filesystem path boundaries", () => {
 					(resolve, reject) => {
 						const received: Array<Record<string, unknown>> = []
 						let stdoutBuffer = ""
-						const timeout = setTimeout(
-							() => reject(new Error("FIFO request blocked the worker")),
-							1500,
+						let requestTimeout: ReturnType<typeof setTimeout> | undefined
+						const startupTimeout = setTimeout(
+							() => reject(new Error("FIFO worker did not become ready")),
+							4000,
 						)
 						child.stdout?.on("data", (chunk: Buffer) => {
 							stdoutBuffer += chunk.toString()
@@ -512,23 +625,37 @@ describe("file share filesystem path boundaries", () => {
 							stdoutBuffer = lines.pop() ?? ""
 							for (const line of lines) {
 								if (!line) continue
-								received.push(JSON.parse(line) as Record<string, unknown>)
+								const message = JSON.parse(line) as Record<string, unknown>
+								received.push(message)
+								if (message.type === "ready") {
+									clearTimeout(startupTimeout)
+									requestTimeout = setTimeout(
+										() =>
+											reject(
+												new Error("FIFO download request blocked the worker"),
+											),
+										1500,
+									)
+								}
 							}
 							if (
 								received.some((item) => item.type === "response") &&
 								received.some((item) => item.type === "event-loop-responsive")
 							) {
-								clearTimeout(timeout)
+								clearTimeout(startupTimeout)
+								if (requestTimeout) clearTimeout(requestTimeout)
 								resolve(received)
 							}
 						})
 						child.once("error", (error) => {
-							clearTimeout(timeout)
+							clearTimeout(startupTimeout)
+							if (requestTimeout) clearTimeout(requestTimeout)
 							reject(error)
 						})
-						child.once("exit", (code) => {
-							clearTimeout(timeout)
-							reject(new Error(`FIFO child exited early (${code})`))
+						child.once("close", (code) => {
+							clearTimeout(startupTimeout)
+							if (requestTimeout) clearTimeout(requestTimeout)
+							reject(new Error(`FIFO child closed early (${code})`))
 						})
 					},
 				)
@@ -537,7 +664,7 @@ describe("file share filesystem path boundaries", () => {
 			} finally {
 				if (child.exitCode === null && child.signalCode === null) {
 					child.kill("SIGKILL")
-					await new Promise((resolve) => child.once("exit", resolve))
+					await new Promise((resolve) => child.once("close", resolve))
 				}
 			}
 		},

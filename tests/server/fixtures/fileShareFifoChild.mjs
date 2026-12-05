@@ -30,6 +30,8 @@ req.url = `/api/files/download?path=${encodeURIComponent(process.env.REIN_FIFO_P
 req.headers = { host: "localhost" }
 req.socket = { remoteAddress: "127.0.0.1" }
 
+process.stdout.write(`${JSON.stringify({ type: "ready" })}\n`)
+
 handleFileDownload(req, new ChildResponse()).then(() => {
 	setImmediate(() => {
 		process.stdout.write(
