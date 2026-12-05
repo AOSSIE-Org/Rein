@@ -23,7 +23,8 @@ let cachedConfig: ServerConfig | null = null
 export function getUploadDir(): string {
 	const cfg = loadServerConfig()
 	const defaultDir = path.join(os.homedir(), "Downloads", "ReinShared")
-	const rawDir = cfg.uploadDir?.trim() || defaultDir
+	const configuredDir = cfg.uploadDir?.trim()
+	const rawDir = configuredDir || defaultDir
 	const resolved = path.resolve(rawDir)
 
 	try {
@@ -31,16 +32,12 @@ export function getUploadDir(): string {
 		return resolved
 	} catch (err) {
 		console.warn(
-			`Failed to create configured upload directory ${resolved}:`,
+			`Failed to create ${configuredDir ? "configured" : "default"} upload directory ${resolved}:`,
 			err,
 		)
-		try {
-			const fallbackResolved = path.resolve(defaultDir)
-			fs.mkdirSync(fallbackResolved, { recursive: true })
-			return fallbackResolved
-		} catch {
-			return resolved
-		}
+		// Keep the requested root authoritative. File-sharing handlers validate
+		// that it exists and is a directory, then fail closed if it is unusable.
+		return resolved
 	}
 }
 
