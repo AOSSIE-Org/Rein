@@ -49,7 +49,7 @@ Feature suggestions are welcome! Please:
 ### Contributing Code
 
 1. **Submit an Issue First**: For features, bugs, or enhancements, create an issue first
-2. **Get Assigned**: Wait to be assigned before starting work(preferable)
+2. **Get Assigned**: Wait to be assigned before starting work (preferably)
 3. **Submit Your PR**: Once assigned, create a PR addressing the issue
 4. **Unrelated PRs**: Pull requests unrelated to issues may be closed or take longer to review
 
@@ -300,7 +300,7 @@ Grant Accessibility permission to your terminal/IDE in System Settings → Priva
 
 ## 🎯 Issue Assignment
 
-- One contributor per issue, unless labeled `Opem to All` or specified otherwise.
+- One contributor per issue, unless labeled `Open to All` or specified otherwise.
 - Do not ask for assignment. If an issue has no PR activity for 2+ days, and you have the clarity to handle it, share your approach under the issue and begin.
 - Author can immediately start working on the issues they open.
 - Avoid working on issues which are assigned to someone, even if they are inactive
