@@ -71,35 +71,50 @@ export class ImplementDbus {
 		await this.negotiateScreenCastPortal()
 	}
 
-	private async waitForPortalResponse(
+	private async requestPortal(
 		requestPath: string,
+		invoke: () => Promise<unknown>,
 	): Promise<Record<string, DBus.Variant>> {
-		return Promise.race([
-			new Promise<Record<string, DBus.Variant>>((resolve, reject) => {
-				if (!this.dbusConnection) return
-				const handler = (msg: Message) => {
-					if (msg.path !== requestPath) return
-					if (msg.interface !== "org.freedesktop.portal.Request") return
-					if (msg.member !== "Response") return
-					this.dbusConnection?.removeListener("message", handler)
-
-					const [responseCode, results] = msg.body
-					if (responseCode === 0) resolve(results)
-					else if (responseCode === 1)
-						reject(new Error("User cancelled the Wayland screen cast prompt"))
-					else
-						reject(
-							new Error(
-								`Portal request failed with response code: ${responseCode}`,
-							),
-						)
-				}
-				this.dbusConnection.on("message", handler)
-			}),
-			new Promise<Record<string, DBus.Variant>>((_, reject) =>
-				setTimeout(() => reject(new Error("Portal request timeout")), 30000),
-			),
-		])
+		const connection = this.dbusConnection
+		if (!connection)
+			throw new Error("Wayland D-Bus connection is not available")
+		let handler: ((msg: Message) => void) | undefined
+		let timeout: ReturnType<typeof setTimeout> | undefined
+		try {
+			const response = new Promise<Record<string, DBus.Variant>>(
+				(resolve, reject) => {
+					handler = (msg: Message) => {
+						if (msg.path !== requestPath) return
+						if (msg.interface !== "org.freedesktop.portal.Request") return
+						if (msg.member !== "Response") return
+						const [responseCode, results] = msg.body
+						if (responseCode === 0) resolve(results)
+						else if (responseCode === 1)
+							reject(new Error("User cancelled the Wayland screen cast prompt"))
+						else
+							reject(
+								new Error(
+									`Portal request failed with response code: ${responseCode}`,
+								),
+							)
+					}
+					connection.on("message", handler)
+					timeout = setTimeout(
+						() => reject(new Error("Portal request timeout")),
+						30000,
+					)
+				},
+			)
+			// Attach both rejection handlers before invoking a method that may respond immediately.
+			const [results] = await Promise.all([
+				response,
+				Promise.resolve().then(invoke),
+			])
+			return results
+		} finally {
+			if (handler) connection.removeListener("message", handler)
+			clearTimeout(timeout)
+		}
 	}
 	private getDbusId(): string | null {
 		if (!this.dbusConnection) return null
@@ -110,26 +125,21 @@ export class ImplementDbus {
 
 	private async negotiateScreenCastPortal(): Promise<void> {
 		if (!this.dbusConnection || !this.dbusModule) return
+		const { Variant } = this.dbusModule
 		const portalDest = "org.freedesktop.portal.Desktop"
 		const portalPath = "/org/freedesktop/portal/desktop"
 		const obj = await this.dbusConnection.getProxyObject(portalDest, portalPath)
 		const screenCast = obj.getInterface("org.freedesktop.portal.ScreenCast")
 		// 1. Create Session
 		const token = generateToken().replaceAll("-", "_")
-		const sessionResponsePromise = this.waitForPortalResponse(
+		const sessionResults = await this.requestPortal(
 			`/org/freedesktop/portal/desktop/request/${this.getDbusId()}/rein_create_req_${token}`,
+			() =>
+				screenCast.CreateSession({
+					session_handle_token: new Variant("s", `rein_session_${token}`),
+					handle_token: new Variant("s", `rein_create_req_${token}`),
+				}),
 		)
-		await screenCast.CreateSession({
-			session_handle_token: new this.dbusModule.Variant(
-				"s",
-				`rein_session_${token}`,
-			),
-			handle_token: new this.dbusModule.Variant(
-				"s",
-				`rein_create_req_${token}`,
-			),
-		})
-		const sessionResults = await sessionResponsePromise
 		this.sessionPath = sessionResults.session_handle.value
 
 		if (!this.sessionPath) {
@@ -182,7 +192,8 @@ export class ImplementDbus {
 		}
 
 		const selectToken = "rein_select_req"
-		const selectResponsePromise = this.waitForPortalResponse(
+		const requestSelectSources = this.requestPortal.bind(
+			this,
 			`/org/freedesktop/portal/desktop/request/${this.getDbusId()}/${selectToken}`,
 		)
 		const selectOptions: Record<string, unknown> = {
@@ -193,19 +204,19 @@ export class ImplementDbus {
 		if (supportsEmbeddedCursor) {
 			selectOptions.cursor_mode = new this.dbusModule.Variant("u", 2)
 		}
-		await screenCast.SelectSources(this.sessionPath, selectOptions)
-		await selectResponsePromise
+		await requestSelectSources(() =>
+			screenCast.SelectSources(this.sessionPath, selectOptions),
+		)
 
 		// 3. Start Session
 		const startToken = "rein_start_req"
-		const startResponsePromise = this.waitForPortalResponse(
+		const startResults = await this.requestPortal(
 			`/org/freedesktop/portal/desktop/request/${this.getDbusId()}/${startToken}`,
+			() =>
+				screenCast.Start(this.sessionPath, "", {
+					handle_token: new Variant("s", startToken),
+				}),
 		)
-		await screenCast.Start(this.sessionPath, "", {
-			// <-- "" is the parent window handle
-			handle_token: new this.dbusModule.Variant("s", startToken),
-		})
-		const startResults = await startResponsePromise
 
 		const streamsVariant = startResults.streams
 		if (streamsVariant?.value && streamsVariant?.value.length > 0) {
