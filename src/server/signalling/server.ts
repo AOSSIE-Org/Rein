@@ -151,10 +151,17 @@ export function attachSignalingRoutes(server: any): void {
 				`[HealthCheck] Input device initialization warning: ${inputProbe.error}`,
 			)
 		}
-		const gstProbe = probeGstreamer()
-		if (!gstProbe.ok) {
-			logger.warn(`[HealthCheck] GStreamer binary warning: ${gstProbe.error}`)
-		}
+		probeGstreamer()
+			.then((gstProbe) => {
+				if (!gstProbe.ok) {
+					logger.warn(
+						`[HealthCheck] GStreamer binary warning: ${gstProbe.error}`,
+					)
+				}
+			})
+			.catch((err) => {
+				logger.error(`[HealthCheck] GStreamer probe failed: ${err}`)
+			})
 
 		if (!webrtcManager) {
 			webrtcManager = new WebRTCManager(getHostDiagnostics)
@@ -257,28 +264,36 @@ export function attachSignalingRoutes(server: any): void {
 			if (pathname === "/api/host/status" && req.method === "GET") {
 				if (!requireAuth(req, res)) return
 				const inputHealth = probeInputInjector()
-				const gstProbe = probeGstreamer()
-				const gstError = gstManager?.getLastError() ?? null
-				const isGstRunning = gstManager?.isRunning() ?? false
-				const gstOk =
-					gstProbe.ok &&
-					!gstError &&
-					hostStatus !== "error" &&
-					(hostStatus !== "running" || isGstRunning)
-				const udpOk = webrtcManager ? !webrtcManager.hasError() : true
+				probeGstreamer()
+					.then((gstProbe) => {
+						const gstError = gstManager?.getLastError() ?? null
+						const isGstRunning = gstManager?.isRunning() ?? false
+						const gstOk =
+							gstProbe.ok &&
+							!gstError &&
+							hostStatus !== "error" &&
+							(hostStatus !== "running" || isGstRunning)
+						const udpOk = webrtcManager ? !webrtcManager.hasError() : true
 
-				json(res, 200, {
-					status: getEffectiveHostStatus(),
-					healthy: inputHealth.ok && gstOk && udpOk,
-					checks: {
-						inputDevice: inputHealth,
-						gstreamer: {
-							ok: gstOk,
-							error: gstError || gstProbe.error,
-						},
-						udpRelay: { ok: udpOk },
-					},
-				})
+						json(res, 200, {
+							status: getEffectiveHostStatus(),
+							healthy: inputHealth.ok && gstOk && udpOk,
+							checks: {
+								inputDevice: inputHealth,
+								gstreamer: {
+									ok: gstOk,
+									error: gstError || gstProbe.error,
+								},
+								udpRelay: { ok: udpOk },
+							},
+						})
+					})
+					.catch((err) => {
+						logger.error(`Error handling /api/host/status: ${err}`)
+						if (!res.headersSent) {
+							json(res, 500, { error: "Failed to read host status" })
+						}
+					})
 				return
 			}
 

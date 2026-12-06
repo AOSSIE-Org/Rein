@@ -1,9 +1,4 @@
-import {
-	execSync,
-	spawn,
-	spawnSync,
-	type ChildProcess,
-} from "node:child_process"
+import { execSync, spawn, type ChildProcess } from "node:child_process"
 import os from "node:os"
 import fs from "node:fs"
 import path from "node:path"
@@ -21,30 +16,95 @@ import {
 const GST_LAUNCH =
 	os.platform() === "win32" ? "gst-launch-1.0.exe" : "gst-launch-1.0"
 
-export function probeGstreamer(): { ok: boolean; error?: string } {
-	const platform = os.platform()
-	const binary = platform === "win32" ? "gst-launch-1.0.exe" : "gst-launch-1.0"
-	try {
-		const res = spawnSync(binary, ["--version"], { stdio: "ignore" })
-		if (res.error) {
-			return {
+type GstProbeResult = { ok: boolean; error?: string }
+
+const GST_PROBE_CACHE_TTL_MS = 10_000
+const GST_PROBE_TIMEOUT_MS = 5_000
+
+let lastGstProbeResult: GstProbeResult | null = null
+let lastGstProbeTime = 0
+let inFlightGstProbe: Promise<GstProbeResult> | null = null
+
+export function clearGstreamerProbeCache(): void {
+	lastGstProbeResult = null
+	lastGstProbeTime = 0
+	inFlightGstProbe = null
+}
+
+function runGstreamerProbe(): Promise<GstProbeResult> {
+	const binary =
+		os.platform() === "win32" ? "gst-launch-1.0.exe" : "gst-launch-1.0"
+	const notFound = `GStreamer binary '${binary}' not found on system PATH. Please install GStreamer.`
+
+	return new Promise((resolve) => {
+		let settled = false
+		let timer: NodeJS.Timeout | undefined
+		const finish = (result: GstProbeResult) => {
+			if (settled) return
+			settled = true
+			if (timer) clearTimeout(timer)
+			resolve(result)
+		}
+
+		let child: ChildProcess
+		try {
+			child = spawn(binary, ["--version"], { stdio: "ignore" })
+		} catch {
+			finish({ ok: false, error: notFound })
+			return
+		}
+
+		timer = setTimeout(() => {
+			child.kill()
+			finish({
 				ok: false,
-				error: `GStreamer binary '${binary}' not found on system PATH. Please install GStreamer.`,
+				error: `GStreamer binary '${binary}' did not respond within ${GST_PROBE_TIMEOUT_MS}ms.`,
+			})
+		}, GST_PROBE_TIMEOUT_MS)
+
+		child.once("error", () => finish({ ok: false, error: notFound }))
+		child.once("close", (code) => {
+			if (code === 0) {
+				finish({ ok: true })
+			} else {
+				finish({
+					ok: false,
+					error: `GStreamer binary '${binary}' exited with code ${code}.`,
+				})
 			}
-		}
-		if (res.status !== 0) {
-			return {
-				ok: false,
-				error: `GStreamer binary '${binary}' exited with code ${res.status}.`,
-			}
-		}
-		return { ok: true }
-	} catch {
-		return {
-			ok: false,
-			error: `GStreamer binary '${binary}' not found on system PATH. Please install GStreamer.`,
-		}
+		})
+	})
+}
+
+/**
+ * Probes whether GStreamer is installed. Non-blocking: spawns asynchronously,
+ * caches the result for 10 seconds and shares one in-flight probe between
+ * concurrent callers.
+ */
+export function probeGstreamer(forceRefresh = false): Promise<GstProbeResult> {
+	if (
+		!forceRefresh &&
+		lastGstProbeResult &&
+		Date.now() - lastGstProbeTime < GST_PROBE_CACHE_TTL_MS
+	) {
+		return Promise.resolve(lastGstProbeResult)
 	}
+	if (inFlightGstProbe) return inFlightGstProbe
+
+	const probe = runGstreamerProbe()
+		.then((result) => {
+			// Skip if the cache was cleared while this probe was running.
+			if (inFlightGstProbe === probe) {
+				lastGstProbeResult = result
+				lastGstProbeTime = Date.now()
+			}
+			return result
+		})
+		.finally(() => {
+			if (inFlightGstProbe === probe) inFlightGstProbe = null
+		})
+	inFlightGstProbe = probe
+	return probe
 }
 
 function formatGstSpawnError(err: NodeJS.ErrnoException | Error): string {

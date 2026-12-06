@@ -1,7 +1,17 @@
-import { execSync, spawnSync } from "node:child_process"
+import {
+	type ChildProcess,
+	execSync,
+	spawn,
+	spawnSync,
+} from "node:child_process"
+import { EventEmitter } from "node:events"
 import os from "node:os"
-import { beforeEach, describe, expect, it, vi } from "vitest"
-import { GstManager, probeGstreamer } from "@/server/gstreamer/gstManager.ts"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import {
+	clearGstreamerProbeCache,
+	GstManager,
+	probeGstreamer,
+} from "@/server/gstreamer/gstManager.ts"
 
 vi.mock("node:child_process", () => ({
 	spawn: vi.fn(),
@@ -26,48 +36,162 @@ interface GstManagerPrivate {
 	getAudioSourceBlocks: (cfg: Record<string, unknown>) => string[]
 }
 
-function spawnResult(
-	status: number | null,
-	error?: Error,
-): ReturnType<typeof spawnSync> {
-	return {
-		pid: 0,
-		output: [],
-		stdout: Buffer.alloc(0),
-		stderr: Buffer.alloc(0),
-		status,
-		signal: null,
-		error,
-	}
+class FakeChild extends EventEmitter {
+	kill = vi.fn()
+}
+
+function nextChild(): FakeChild {
+	const child = new FakeChild()
+	vi.mocked(spawn).mockReturnValueOnce(child as unknown as ChildProcess)
+	return child
 }
 
 describe("probeGstreamer", () => {
+	let platformSpy: ReturnType<typeof vi.spyOn>
+
 	beforeEach(() => {
-		vi.clearAllMocks()
+		vi.useFakeTimers()
+		vi.mocked(spawn).mockReset()
+		vi.mocked(spawnSync).mockReset()
+		platformSpy = vi.spyOn(os, "platform").mockReturnValue("linux")
+		clearGstreamerProbeCache()
 	})
 
-	it("returns ok: true when gst-launch-1.0 exits with 0", () => {
-		vi.mocked(spawnSync).mockReturnValue(spawnResult(0))
-
-		const result = probeGstreamer()
-		expect(result.ok).toBe(true)
-		expect(result.error).toBeUndefined()
+	afterEach(() => {
+		platformSpy.mockRestore()
+		vi.useRealTimers()
 	})
 
-	it("returns ok: false when binary is not found", () => {
-		vi.mocked(spawnSync).mockReturnValue(spawnResult(null, new Error("ENOENT")))
+	it("resolves ok when the binary exits with code 0", async () => {
+		const child = nextChild()
+		const p = probeGstreamer()
+		child.emit("close", 0)
+		await expect(p).resolves.toEqual({ ok: true })
+		expect(vi.mocked(spawn)).toHaveBeenCalledWith(
+			"gst-launch-1.0",
+			["--version"],
+			{
+				stdio: "ignore",
+			},
+		)
+	})
 
-		const result = probeGstreamer()
+	it("reports a missing binary on spawn error", async () => {
+		const child = nextChild()
+		const p = probeGstreamer()
+		child.emit("error", Object.assign(new Error("spawn"), { code: "ENOENT" }))
+		const result = await p
 		expect(result.ok).toBe(false)
-		expect(result.error).toContain("not found on system PATH")
+		expect(result.error).toContain("gst-launch-1.0")
+		expect(result.error).toContain("not found")
 	})
 
-	it("returns ok: false when binary exits with non-zero code", () => {
-		vi.mocked(spawnSync).mockReturnValue(spawnResult(1))
+	it("reports a synchronous spawn throw as a missing binary", async () => {
+		vi.mocked(spawn).mockImplementationOnce(() => {
+			throw new Error("boom")
+		})
+		const result = await probeGstreamer()
+		expect(result.ok).toBe(false)
+		expect(result.error).toContain("not found")
+	})
 
-		const result = probeGstreamer()
+	it("reports the exit code on non-zero exit", async () => {
+		const child = nextChild()
+		const p = probeGstreamer()
+		child.emit("close", 1)
+		const result = await p
 		expect(result.ok).toBe(false)
 		expect(result.error).toContain("exited with code 1")
+	})
+
+	it("kills a hung process and resolves with a timeout error", async () => {
+		const child = nextChild()
+		const p = probeGstreamer()
+		await vi.advanceTimersByTimeAsync(5_000)
+		const result = await p
+		expect(child.kill).toHaveBeenCalledTimes(1)
+		expect(result.ok).toBe(false)
+		expect(result.error).toContain("did not respond")
+		// A late close after the timeout must not change anything.
+		child.emit("close", 0)
+	})
+
+	it("clears the timeout timer once the process closes", async () => {
+		const child = nextChild()
+		const p = probeGstreamer()
+		child.emit("close", 0)
+		await p
+		expect(vi.getTimerCount()).toBe(0)
+		expect(child.kill).not.toHaveBeenCalled()
+	})
+
+	it("ignores a close event after an error event", async () => {
+		const child = nextChild()
+		const p = probeGstreamer()
+		child.emit("error", new Error("x"))
+		child.emit("close", 0)
+		expect((await p).ok).toBe(false)
+	})
+
+	it("serves repeat calls from cache and refreshes after the TTL or when forced", async () => {
+		const first = nextChild()
+		const p1 = probeGstreamer()
+		first.emit("close", 0)
+		await p1
+
+		await expect(probeGstreamer()).resolves.toEqual({ ok: true })
+		expect(vi.mocked(spawn)).toHaveBeenCalledTimes(1)
+
+		vi.advanceTimersByTime(10_001)
+		const second = nextChild()
+		const p2 = probeGstreamer()
+		second.emit("close", 0)
+		await p2
+		expect(vi.mocked(spawn)).toHaveBeenCalledTimes(2)
+
+		const third = nextChild()
+		const p3 = probeGstreamer(true)
+		third.emit("close", 0)
+		await p3
+		expect(vi.mocked(spawn)).toHaveBeenCalledTimes(3)
+	})
+
+	it("shares one spawn between concurrent callers", async () => {
+		const child = nextChild()
+		const a = probeGstreamer()
+		const b = probeGstreamer()
+		expect(vi.mocked(spawn)).toHaveBeenCalledTimes(1)
+		child.emit("close", 0)
+		const [ra, rb] = await Promise.all([a, b])
+		expect(ra).toEqual(rb)
+		expect(ra.ok).toBe(true)
+		expect(vi.mocked(spawn)).toHaveBeenCalledTimes(1)
+	})
+
+	it("spawns gst-launch-1.0.exe on Windows", async () => {
+		platformSpy.mockReturnValue("win32")
+		const child = nextChild()
+		const p = probeGstreamer()
+		child.emit("close", 0)
+		await p
+		expect(vi.mocked(spawn).mock.calls[0]?.[0]).toBe("gst-launch-1.0.exe")
+	})
+
+	it("never uses spawnSync and yields to the event loop while waiting", async () => {
+		const child = nextChild()
+		let ticked = false
+		const p = probeGstreamer()
+		// Runs only if probeGstreamer returned control instead of blocking.
+		setImmediate(() => {
+			ticked = true
+			child.emit("close", 0)
+		})
+		expect(ticked).toBe(false)
+		await vi.advanceTimersByTimeAsync(0)
+		vi.useRealTimers()
+		await p
+		expect(ticked).toBe(true)
+		expect(spawnSync).not.toHaveBeenCalled()
 	})
 })
 
