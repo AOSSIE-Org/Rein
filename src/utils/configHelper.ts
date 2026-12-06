@@ -107,6 +107,37 @@ function isDirectoryWritable(dirPath: string): boolean {
 	}
 }
 
+function canCreateWritableSubdirectory(ancestorDir: string): boolean {
+	try {
+		fs.accessSync(
+			ancestorDir,
+			fs.constants.R_OK | fs.constants.W_OK | fs.constants.X_OK,
+		)
+	} catch {
+		return false
+	}
+
+	// Probe subdirectory creation and file write (Windows separates FILE_ADD_SUBDIRECTORY from FILE_ADD_FILE)
+	const probeDir = path.join(
+		ancestorDir,
+		`.rein-dir-probe-${crypto.randomUUID()}`,
+	)
+	let created = false
+	try {
+		fs.mkdirSync(probeDir, { mode: 0o700 })
+		created = true
+		return isDirectoryWritable(probeDir)
+	} catch {
+		return false
+	} finally {
+		if (created) {
+			try {
+				fs.rmSync(probeDir, { recursive: true, force: true })
+			} catch {}
+		}
+	}
+}
+
 export function validateUploadDir(rawPath: string): UploadDirValidationResult {
 	const trimmed = rawPath.trim()
 	if (!trimmed) {
@@ -276,7 +307,7 @@ export function validateUploadDir(rawPath: string): UploadDirValidationResult {
 			}
 		}
 
-		if (!isDirectoryWritable(realAncestor)) {
+		if (!canCreateWritableSubdirectory(realAncestor)) {
 			return {
 				ok: false,
 				error: "Upload directory is not writable",

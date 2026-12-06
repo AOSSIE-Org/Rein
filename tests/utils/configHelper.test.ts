@@ -130,6 +130,25 @@ describe("validateUploadDir", () => {
 		}
 	})
 
+	it("rejects a non-existent directory when parent denies subdirectory creation", () => {
+		const parentDir = path.join(tempRoot, "no-mkdir-parent")
+		fs.mkdirSync(parentDir)
+
+		const origMkdir = fs.mkdirSync
+		vi.spyOn(fs, "mkdirSync").mockImplementation((target, options) => {
+			if (String(target).startsWith(fs.realpathSync(parentDir))) {
+				throw Object.assign(new Error("EACCES"), { code: "EACCES" })
+			}
+			return origMkdir(target, options)
+		})
+
+		const res = validateUploadDir(path.join(parentDir, "new-uploads"))
+		expect(res.ok).toBe(false)
+		if (!res.ok) {
+			expect(res.error.toLowerCase()).toContain("writable")
+		}
+	})
+
 	it("rejects symlinks resolving to root, home, or broken targets", () => {
 		const linkToRoot = path.join(tempRoot, "link-root")
 		const linkToHome = path.join(tempRoot, "link-home")

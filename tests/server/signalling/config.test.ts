@@ -91,7 +91,7 @@ describe("POST / GET /api/config uploadDir validation", () => {
 	function makeDeps() {
 		const updateConfig = vi.fn()
 		const restartServer = vi.fn(async () => {})
-		const manager = { updateConfig } as unknown as WebRTCManager
+		const manager: Pick<WebRTCManager, "updateConfig"> = { updateConfig }
 		return {
 			deps: {
 				getWebrtcManager: () => manager,
@@ -310,9 +310,9 @@ describe("POST / GET /api/config uploadDir validation", () => {
 	it("applies live input updates to the latest WebRTC manager resolved after body parsing", async () => {
 		const staleUpdate = vi.fn()
 		const freshUpdate = vi.fn()
-		let activeManager = {
+		let activeManager: Pick<WebRTCManager, "updateConfig"> = {
 			updateConfig: staleUpdate,
-		} as unknown as WebRTCManager
+		}
 
 		const req = new EventEmitter() as EventEmitter & {
 			method: string
@@ -338,7 +338,7 @@ describe("POST / GET /api/config uploadDir validation", () => {
 		)
 
 		// Swap active manager while request body is still arriving
-		activeManager = { updateConfig: freshUpdate } as unknown as WebRTCManager
+		activeManager = { updateConfig: freshUpdate }
 		req.emit("data", Buffer.from(JSON.stringify({ sensitivity: 1.5 }), "utf-8"))
 		req.emit("end")
 		await res.done

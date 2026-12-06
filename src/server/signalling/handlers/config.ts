@@ -16,7 +16,7 @@ import {
 import type { WebRTCManager } from "../webRTC.ts"
 
 export interface ConfigHandlerDeps {
-	getWebrtcManager: () => WebRTCManager | null
+	getWebrtcManager: () => Pick<WebRTCManager, "updateConfig"> | null
 	restartServer: () => Promise<void>
 }
 
