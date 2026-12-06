@@ -429,7 +429,20 @@ export function attachSignalingRoutes(server: any): void {
 							const dm = config.displayMode
 							if (dm === "duplicate" || dm === "extended") {
 								gstFields.displayMode = dm
-								gstFields.monitorIndex = dm === "extended" ? 1 : 0
+								if (
+									dm === "extended" &&
+									"monitorIndex" in config &&
+									typeof monitorIndex === "number" &&
+									Number.isFinite(monitorIndex) &&
+									monitorIndex > 0
+								) {
+									gstFields.monitorIndex = Math.min(
+										10,
+										Math.floor(monitorIndex),
+									)
+								} else {
+									gstFields.monitorIndex = dm === "extended" ? 1 : 0
+								}
 							}
 						} else if (
 							"monitorIndex" in config &&

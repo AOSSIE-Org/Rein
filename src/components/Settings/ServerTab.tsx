@@ -121,7 +121,7 @@ export function ServerTab({ ip, setIp, authToken }: ServerTabProps) {
 					}
 
 					if (typeof data.config.monitorIndex === "number") {
-						const idx = data.config.monitorIndex > 0 ? 1 : 0
+						const idx = Math.max(0, Math.floor(data.config.monitorIndex))
 						setMonitorIndex(idx)
 						setLoadedMonitorIndex(idx)
 					}
@@ -158,7 +158,7 @@ export function ServerTab({ ip, setIp, authToken }: ServerTabProps) {
 				streamQuality,
 				framerate,
 				uploadDir,
-				displayMode: monitorIndex === 1 ? "extended" : "duplicate",
+				displayMode: monitorIndex > 0 ? "extended" : "duplicate",
 				monitorIndex,
 			}),
 		})
@@ -214,7 +214,9 @@ export function ServerTab({ ip, setIp, authToken }: ServerTabProps) {
 							className={[
 								"flex items-start gap-3 p-3 rounded-lg border-2",
 								"cursor-pointer transition-all",
-								monitorIndex === opt.value
+								(
+									opt.value === 0 ? monitorIndex === 0 : monitorIndex > 0
+								)
 									? "border-primary bg-primary/10"
 									: "border-base-300 hover:border-primary/50",
 							].join(" ")}
@@ -225,7 +227,9 @@ export function ServerTab({ ip, setIp, authToken }: ServerTabProps) {
 								name="display-mode"
 								className="radio radio-primary mt-0.5 shrink-0"
 								value={opt.value}
-								checked={monitorIndex === opt.value}
+								checked={
+									opt.value === 0 ? monitorIndex === 0 : monitorIndex > 0
+								}
 								onChange={() => setMonitorIndex(opt.value)}
 							/>
 							<div className="flex-1 min-w-0">
@@ -239,7 +243,7 @@ export function ServerTab({ ip, setIp, authToken }: ServerTabProps) {
 						</label>
 					))}
 				</div>
-				{monitorIndex === 1 && (
+				{monitorIndex > 0 && (
 					<div
 						className={[
 							"alert alert-info text-xs mt-2 p-3 shadow-sm",

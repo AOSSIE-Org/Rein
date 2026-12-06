@@ -5,10 +5,14 @@
  * Portal for Linux, AVFoundation for macOS) and supplies the GStreamer source pipeline blocks.
  */
 
-import { execSync } from "node:child_process"
+import { execFile } from "node:child_process"
 import os from "node:os"
+import { promisify } from "node:util"
 import logger from "../../utils/logger.ts"
 import { ImplementDbus } from "./utils.ts"
+
+const execFileAsync = promisify(execFile)
+const COMPOSITOR_TIMEOUT_MS = 2000
 
 export interface CaptureProvider {
 	initialize(onFailure?: (err: Error) => void): Promise<void>
@@ -21,19 +25,53 @@ export interface HeadlessDisplayHandle {
 	outputName: string
 }
 
-export function setupLinuxHeadlessDisplay(): HeadlessDisplayHandle | null {
+async function listCompositorOutputs(
+	type: "hyprland" | "sway",
+): Promise<Set<string>> {
+	try {
+		const [cmd, args] =
+			type === "hyprland"
+				? ["hyprctl", ["monitors", "-j"]]
+				: ["swaymsg", ["-t", "get_outputs"]]
+		const { stdout } = await execFileAsync(cmd, args, {
+			encoding: "utf-8",
+			timeout: COMPOSITOR_TIMEOUT_MS,
+		})
+		const parsed = JSON.parse(stdout) as Array<{ name?: string }>
+		return new Set(
+			parsed
+				.map((entry) => entry.name)
+				.filter((name): name is string => typeof name === "string"),
+		)
+	} catch {
+		return new Set()
+	}
+}
+
+export async function setupLinuxHeadlessDisplay(): Promise<HeadlessDisplayHandle | null> {
 	if (os.platform() !== "linux") return null
 
 	// Hyprland compositor
 	if (process.env.HYPRLAND_INSTANCE_SIGNATURE) {
 		try {
-			const res = execSync("hyprctl output create headless", {
-				encoding: "utf-8",
-				stdio: ["ignore", "pipe", "ignore"],
-				timeout: 2000,
-			}).trim()
-			const match = res.match(/HEADLESS-\d+/i)
-			const outputName = match ? match[0] : "HEADLESS-1"
+			const before = await listCompositorOutputs("hyprland")
+			const { stdout } = await execFileAsync(
+				"hyprctl",
+				["output", "create", "headless"],
+				{ encoding: "utf-8", timeout: COMPOSITOR_TIMEOUT_MS },
+			)
+			const match = stdout.trim().match(/HEADLESS-\d+/i)
+			let outputName: string | undefined = match?.[0]
+			if (!outputName) {
+				const after = await listCompositorOutputs("hyprland")
+				outputName = [...after].find(
+					(name) => !before.has(name) && /^HEADLESS-\d+$/i.test(name),
+				)
+			}
+			if (!outputName) {
+				logger.warn("Hyprland created headless output but name could not be determined")
+				return null
+			}
 			logger.info(`Auto-created Hyprland headless output: ${outputName}`)
 			return { type: "hyprland", outputName }
 		} catch (err) {
@@ -44,13 +82,24 @@ export function setupLinuxHeadlessDisplay(): HeadlessDisplayHandle | null {
 	// Sway / wlroots compositor
 	if (process.env.SWAYSOCK) {
 		try {
-			const res = execSync("swaymsg create_output", {
-				encoding: "utf-8",
-				stdio: ["ignore", "pipe", "ignore"],
-				timeout: 2000,
-			}).trim()
-			const match = res.match(/HEADLESS-\d+/i)
-			const outputName = match ? match[0] : "HEADLESS-1"
+			const before = await listCompositorOutputs("sway")
+			const { stdout } = await execFileAsync(
+				"swaymsg",
+				["create_output"],
+				{ encoding: "utf-8", timeout: COMPOSITOR_TIMEOUT_MS },
+			)
+			const match = stdout.trim().match(/HEADLESS-\d+/i)
+			let outputName: string | undefined = match?.[0]
+			if (!outputName) {
+				const after = await listCompositorOutputs("sway")
+				outputName = [...after].find(
+					(name) => !before.has(name) && /^HEADLESS-\d+$/i.test(name),
+				)
+			}
+			if (!outputName) {
+				logger.warn("Sway created headless output but name could not be determined")
+				return null
+			}
 			logger.info(`Auto-created Sway headless output: ${outputName}`)
 			return { type: "sway", outputName }
 		} catch (err) {
@@ -61,22 +110,24 @@ export function setupLinuxHeadlessDisplay(): HeadlessDisplayHandle | null {
 	return null
 }
 
-export function teardownLinuxHeadlessDisplay(
+export async function teardownLinuxHeadlessDisplay(
 	handle: HeadlessDisplayHandle | null,
-): void {
+): Promise<void> {
 	if (!handle) return
 	try {
 		if (handle.type === "hyprland") {
-			execSync(`hyprctl output remove ${handle.outputName}`, {
-				stdio: "ignore",
-				timeout: 2000,
-			})
+			await execFileAsync(
+				"hyprctl",
+				["output", "remove", handle.outputName],
+				{ timeout: COMPOSITOR_TIMEOUT_MS },
+			)
 			logger.info(`Removed Hyprland headless output: ${handle.outputName}`)
 		} else if (handle.type === "sway") {
-			execSync(`swaymsg "output ${handle.outputName} unplug"`, {
-				stdio: "ignore",
-				timeout: 2000,
-			})
+			await execFileAsync(
+				"swaymsg",
+				["output", handle.outputName, "unplug"],
+				{ timeout: COMPOSITOR_TIMEOUT_MS },
+			)
 			logger.info(`Removed Sway headless output: ${handle.outputName}`)
 		}
 	} catch (err) {
@@ -164,7 +215,10 @@ export class LinuxWaylandPortalCaptureProvider implements CaptureProvider {
 	public async initialize(onFailure?: (err: Error) => void): Promise<void> {
 		logger.info("Initializing Wayland Portal capture")
 		if (this.displayMode === "extended") {
-			this.headlessHandle = setupLinuxHeadlessDisplay()
+			this.headlessHandle = await setupLinuxHeadlessDisplay()
+			logger.warn(
+				"Wayland extended mode uses relative pointer movement; absolute pointer input is not mapped to headless output geometry.",
+			)
 		}
 		if (onFailure) {
 			this.dbus.onFailure = (err) => {
@@ -179,7 +233,7 @@ export class LinuxWaylandPortalCaptureProvider implements CaptureProvider {
 		} catch (error) {
 			const msg = error instanceof Error ? error.message : String(error)
 			logger.error(`Wayland portal initialization failed: ${msg}`)
-			teardownLinuxHeadlessDisplay(this.headlessHandle)
+			await teardownLinuxHeadlessDisplay(this.headlessHandle)
 			this.headlessHandle = null
 			throw error
 		}
@@ -198,7 +252,7 @@ export class LinuxWaylandPortalCaptureProvider implements CaptureProvider {
 
 	public async dispose(): Promise<void> {
 		await this.dbus.dispose()
-		teardownLinuxHeadlessDisplay(this.headlessHandle)
+		await teardownLinuxHeadlessDisplay(this.headlessHandle)
 		this.headlessHandle = null
 		logger.info("Wayland portal disposed")
 	}

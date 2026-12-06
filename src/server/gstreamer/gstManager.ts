@@ -85,6 +85,16 @@ export class GstManager {
 	private currentMonitorIndex = 0
 	private fallbackAttempted = false
 	private fallbackInProgress = false
+	private stopGeneration = 0
+
+	private async handleProviderFailure(err: Error): Promise<void> {
+		const errMsg = `Capture provider failed after startup: ${err.message}`
+		logger.error(errMsg)
+		this.lastError = errMsg
+		setActiveDisplayState(null)
+		this.onErrorCallback?.(errMsg)
+		await this.stop()
+	}
 
 	public setOnError(cb: (errorMsg: string) => void): void {
 		this.onErrorCallback = cb
@@ -254,14 +264,28 @@ export class GstManager {
 				this.currentMonitorIndex,
 				displayMode,
 			)
-			await this.provider.initialize(async (err) => {
-				const errMsg = `Capture provider failed after startup: ${err.message}`
-				logger.error(errMsg)
-				this.lastError = errMsg
-				setActiveDisplayState(null)
-				this.onErrorCallback?.(errMsg)
-				await this.stop()
-			})
+			try {
+				await this.provider.initialize((err) => this.handleProviderFailure(err))
+			} catch (initErr) {
+				const initMsg =
+					initErr instanceof Error ? initErr.message : String(initErr)
+				const isUserCancel = /cancel|rejected by user|denied/i.test(initMsg)
+				if (displayMode === "extended" && !isUserCancel) {
+					logger.warn(
+						`Extended capture initialization failed (${initMsg}). Falling back to primary display (0).`,
+					)
+					this.fallbackAttempted = true
+					this.currentMonitorIndex = 0
+					setActiveDisplayState({ displayMode: "duplicate", monitorIndex: 0 })
+					await this.cleanup()
+					this.provider = createCaptureProvider(0, "duplicate")
+					await this.provider.initialize((err) =>
+						this.handleProviderFailure(err),
+					)
+				} else {
+					throw initErr
+				}
+			}
 			const sourceBlocks = await this.provider.getGStreamerSource()
 			const pipelineArgs = this.buildPipelineArgs(sourceBlocks)
 			this.executePipeline(pipelineArgs)
@@ -343,6 +367,7 @@ export class GstManager {
 					)
 					this.fallbackAttempted = true
 					this.fallbackInProgress = true
+					const gen = this.stopGeneration
 					this.currentMonitorIndex = 0
 					setActiveDisplayState({ displayMode: "duplicate", monitorIndex: 0 })
 					this.process = null
@@ -350,22 +375,24 @@ export class GstManager {
 					// 300ms pause ensures OS releases bound UDP sockets (5004/5005)
 					// and DXGI handles
 					await new Promise((resolve) => setTimeout(resolve, 300))
-					if (this.stopping) {
+					if (this.stopping || this.stopGeneration !== gen) {
 						this.fallbackInProgress = false
 						setActiveDisplayState(null)
 						return
 					}
 					try {
 						this.provider = createCaptureProvider(0, "duplicate")
-						await this.provider.initialize()
-						if (this.stopping) {
+						await this.provider.initialize((err) =>
+							this.handleProviderFailure(err),
+						)
+						if (this.stopping || this.stopGeneration !== gen) {
 							this.fallbackInProgress = false
 							setActiveDisplayState(null)
 							await this.cleanup()
 							return
 						}
 						const sourceBlocks = await this.provider.getGStreamerSource()
-						if (this.stopping) {
+						if (this.stopping || this.stopGeneration !== gen) {
 							this.fallbackInProgress = false
 							setActiveDisplayState(null)
 							await this.cleanup()
@@ -398,6 +425,7 @@ export class GstManager {
 	}
 
 	public async stop(): Promise<void> {
+		this.stopGeneration++
 		this.stopping = true
 		this.fallbackInProgress = false
 		setActiveDisplayState(null)

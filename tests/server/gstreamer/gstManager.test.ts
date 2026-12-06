@@ -329,4 +329,25 @@ describe("GstManager - Fallback Input Synchronization", () => {
 
 		await gst.stop()
 	})
+
+	it("aborts fallback if stop() is called during the fallback wait", async () => {
+		vi.useFakeTimers()
+		const { spawn } = await import("node:child_process")
+		vi.mocked(spawn).mockClear()
+
+		const gst = new GstManager()
+		await gst.start()
+		expect(spawn).toHaveBeenCalledTimes(1)
+
+		// Emit nonzero exit to enter the 300ms fallback wait
+		mocks.spawnedProcs[0].exitCode = 1
+		mocks.spawnedProcs[0].emit("close", 1)
+
+		// Stop before the 300ms timer fires
+		await gst.stop()
+		await vi.advanceTimersByTimeAsync(400)
+
+		expect(spawn).toHaveBeenCalledTimes(1)
+		expect(getActiveDisplayState()).toBeNull()
+	})
 })
