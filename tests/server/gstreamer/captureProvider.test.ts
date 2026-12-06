@@ -5,7 +5,6 @@ import {
 	createCaptureProvider,
 	LinuxWaylandPortalCaptureProvider,
 	LinuxX11CaptureProvider,
-	MacOSCaptureProvider,
 	WindowsCaptureProvider,
 	setupLinuxHeadlessDisplay,
 	teardownLinuxHeadlessDisplay,
@@ -55,20 +54,6 @@ describe("CaptureProvider - Monitor selection", () => {
 		expect(source).toContain("monitor-index=1")
 	})
 
-	it("MacOSCaptureProvider uses device-index 0 by default", async () => {
-		const provider = new MacOSCaptureProvider()
-		const source = await provider.getGStreamerSource()
-		expect(source).toContain("avfvideosrc")
-		expect(source).toContain("device-index=0")
-	})
-
-	it("MacOSCaptureProvider uses custom device-index", async () => {
-		const provider = new MacOSCaptureProvider(2)
-		const source = await provider.getGStreamerSource()
-		expect(source).toContain("avfvideosrc")
-		expect(source).toContain("device-index=2")
-	})
-
 	describe("createCaptureProvider factory", () => {
 		const originalPlatform = os.platform
 		const originalSession = process.env.XDG_SESSION_TYPE
@@ -94,14 +79,6 @@ describe("CaptureProvider - Monitor selection", () => {
 			expect(provider).toBeInstanceOf(WindowsCaptureProvider)
 			const source = await provider.getGStreamerSource()
 			expect(source).toContain("monitor-index=1")
-		})
-
-		it("instantiates MacOSCaptureProvider with monitorIndex", async () => {
-			os.platform = () => "darwin"
-			const provider = createCaptureProvider(1)
-			expect(provider).toBeInstanceOf(MacOSCaptureProvider)
-			const source = await provider.getGStreamerSource()
-			expect(source).toContain("device-index=1")
 		})
 
 		it("instantiates LinuxWaylandPortalCaptureProvider", () => {

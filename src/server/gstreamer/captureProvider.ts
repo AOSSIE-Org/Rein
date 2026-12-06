@@ -141,21 +141,12 @@ export class LinuxX11CaptureProvider implements CaptureProvider {
 }
 
 export class MacOSCaptureProvider implements CaptureProvider {
-	constructor(private monitorIndex = 0) {}
-
 	public async initialize(_onFailure?: (err: Error) => void): Promise<void> {
-		logger.info(
-			`Initialized AVFoundation capture on monitor ${this.monitorIndex}`,
-		)
+		logger.info("Initialized AVFoundation capture")
 	}
 
 	public async getGStreamerSource(): Promise<string[]> {
-		return [
-			"avfvideosrc",
-			"capture-screen=true",
-			`device-index=${this.monitorIndex}`,
-			"capture-screen-cursor=true",
-		]
+		return ["avfvideosrc", "capture-screen=true", "capture-screen-cursor=true"]
 	}
 
 	public async dispose(): Promise<void> {}
@@ -224,7 +215,7 @@ export function createCaptureProvider(
 	}
 
 	if (platform === "darwin") {
-		return new MacOSCaptureProvider(monitorIndex)
+		return new MacOSCaptureProvider()
 	}
 
 	if (platform === "linux") {
