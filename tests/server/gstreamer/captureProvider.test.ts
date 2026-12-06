@@ -44,9 +44,7 @@ type ExecFileCallback = (
 	res?: { stdout: string; stderr: string },
 ) => void
 
-function mockExecFileSequence(
-	responses: Array<string | Error>,
-): void {
+function mockExecFileSequence(responses: Array<string | Error>): void {
 	let idx = 0
 	vi.mocked(execFile).mockImplementation(((
 		_cmd: string,

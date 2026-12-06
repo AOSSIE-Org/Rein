@@ -69,7 +69,9 @@ export async function setupLinuxHeadlessDisplay(): Promise<HeadlessDisplayHandle
 				)
 			}
 			if (!outputName) {
-				logger.warn("Hyprland created headless output but name could not be determined")
+				logger.warn(
+					"Hyprland created headless output but name could not be determined",
+				)
 				return null
 			}
 			logger.info(`Auto-created Hyprland headless output: ${outputName}`)
@@ -97,7 +99,9 @@ export async function setupLinuxHeadlessDisplay(): Promise<HeadlessDisplayHandle
 				)
 			}
 			if (!outputName) {
-				logger.warn("Sway created headless output but name could not be determined")
+				logger.warn(
+					"Sway created headless output but name could not be determined",
+				)
 				return null
 			}
 			logger.info(`Auto-created Sway headless output: ${outputName}`)
@@ -116,18 +120,14 @@ export async function teardownLinuxHeadlessDisplay(
 	if (!handle) return
 	try {
 		if (handle.type === "hyprland") {
-			await execFileAsync(
-				"hyprctl",
-				["output", "remove", handle.outputName],
-				{ timeout: COMPOSITOR_TIMEOUT_MS },
-			)
+			await execFileAsync("hyprctl", ["output", "remove", handle.outputName], {
+				timeout: COMPOSITOR_TIMEOUT_MS,
+			})
 			logger.info(`Removed Hyprland headless output: ${handle.outputName}`)
 		} else if (handle.type === "sway") {
-			await execFileAsync(
-				"swaymsg",
-				["output", handle.outputName, "unplug"],
-				{ timeout: COMPOSITOR_TIMEOUT_MS },
-			)
+			await execFileAsync("swaymsg", ["output", handle.outputName, "unplug"], {
+				timeout: COMPOSITOR_TIMEOUT_MS,
+			})
 			logger.info(`Removed Sway headless output: ${handle.outputName}`)
 		}
 	} catch (err) {
