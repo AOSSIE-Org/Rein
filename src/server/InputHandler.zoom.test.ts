@@ -11,7 +11,7 @@ vi.mock("node:os", async (importOriginal) => {
 
 /**
  * Fake injector that applies `invertScroll` to the wheel exactly like the real
- * drivers do in `injectMouseWheel` (linux, mac and windows), and records both
+ * drivers do in `injectMouseWheel` (Linux and Windows), and records both
  * the raw call and the direction the OS finally receives.
  */
 function setup(invertScroll: boolean) {

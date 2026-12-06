@@ -10,7 +10,7 @@ Fixes #(issue number)
 <!-- If applicable, add screenshots or recordings to demonstrate the changes -->
 
 ## Functional Verification
-- Please check off the behaviors verified with this change.
+- Please check off the behaviors verified with this change on supported Windows and Linux hosts or in the browser client.
 
 ### Screen Mirror
 

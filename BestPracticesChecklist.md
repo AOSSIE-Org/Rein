@@ -145,7 +145,7 @@
   - *Evidence URL:* Standard `npm run test` using Vitest test runner.
 
 - [x] 🔵 **test_most** — The test suite covers most code branches, input fields, and functionality. *(SUGGESTED)*
-  - *Estimated coverage %:* ~85% of critical server subsystems, including FFI input injectors (Linux uinput, Windows synthetic pointer, macOS CoreGraphics), clipboard bridges, gamepad translation, and network utilities (`src/**/*.test.ts`).
+  - *Estimated coverage %:* ~85% of critical server subsystems, including FFI input injectors (Linux uinput, Windows synthetic pointer), clipboard bridges, gamepad translation, and network utilities (`src/**/*.test.ts`).
 
 ### New Functionality Testing Policy
 
@@ -242,14 +242,14 @@
 - Architecture consists of four moving parts:
   1. `src/` — React 19 + TypeScript frontend UI (TanStack Start/Router, Vite, Tailwind CSS v4, DaisyUI)
   2. `src/server` — Node.js HTTP server, `werift` WebRTC engine, WebSocket signaling (`/ws`), UDP socket listener (`127.0.0.1:5004`), and Koffi FFI input drivers
-  3. `src/server/gstreamer` — GStreamer process manager (`gst-launch-1.0` with `x264enc` + `udpsink`) and platform capture providers (DXGI, X11, Wayland Portal via `dbus-next`, AVFoundation)
+  3. `src/server/gstreamer` — GStreamer process manager (`gst-launch-1.0` with `x264enc` + `udpsink`) and platform capture providers (DXGI, X11, Wayland Portal via `dbus-next`)
   4. `electron` — Electron desktop application wrapper with single-instance lock
 - Zero cloud dependency: All WebRTC signaling and media relays run over local area networks with sub-8ms latency.
 
 ### Security, Auth & Input Safety
 - **Timing-Safe Verification:** Token lookups utilize `crypto.timingSafeEqual()` to mitigate side-channel timing attacks.
 - **Loopback Enforcement:** Sensitive administration endpoints (such as `POST /api/auth/token`) are restricted to loopback interfaces (`127.0.0.1`, `::1`, `::ffff:127.0.0.1`) and return HTTP 403 Forbidden to remote network callers.
-- **FFI Bounds Protection:** Coordinates (`clampFinite`, `MAX_COORD`) and key strings (`MAX_KEY_LENGTH`) are validated before being forwarded to platform FFI injectors (Windows `SendInput`, Linux `/dev/uinput`, macOS CoreGraphics).
+- **FFI Bounds Protection:** Coordinates (`clampFinite`, `MAX_COORD`) and key strings (`MAX_KEY_LENGTH`) are validated before being forwarded to platform FFI injectors (Windows `SendInput`, Linux `/dev/uinput`).
 
 ---
 
