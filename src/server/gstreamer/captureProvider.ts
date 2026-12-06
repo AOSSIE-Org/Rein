@@ -85,11 +85,10 @@ export async function setupLinuxHeadlessDisplay(): Promise<HeadlessDisplayHandle
 	if (process.env.SWAYSOCK) {
 		try {
 			const before = await listCompositorOutputs("sway")
-			const { stdout } = await execFileAsync(
-				"swaymsg",
-				["create_output"],
-				{ encoding: "utf-8", timeout: COMPOSITOR_TIMEOUT_MS },
-			)
+			const { stdout } = await execFileAsync("swaymsg", ["create_output"], {
+				encoding: "utf-8",
+				timeout: COMPOSITOR_TIMEOUT_MS,
+			})
 			const match = stdout.trim().match(/HEADLESS-\d+/i)
 			let outputName: string | undefined = match?.[0]
 			if (!outputName) {

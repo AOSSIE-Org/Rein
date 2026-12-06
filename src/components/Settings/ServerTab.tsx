@@ -214,9 +214,7 @@ export function ServerTab({ ip, setIp, authToken }: ServerTabProps) {
 							className={[
 								"flex items-start gap-3 p-3 rounded-lg border-2",
 								"cursor-pointer transition-all",
-								(
-									opt.value === 0 ? monitorIndex === 0 : monitorIndex > 0
-								)
+								(opt.value === 0 ? monitorIndex === 0 : monitorIndex > 0)
 									? "border-primary bg-primary/10"
 									: "border-base-300 hover:border-primary/50",
 							].join(" ")}
