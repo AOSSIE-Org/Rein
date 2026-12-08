@@ -9,7 +9,10 @@ import {
 	requireAuth,
 } from "../utils.ts"
 import logger from "../../../utils/logger.ts"
-import { getUploadDir } from "../../../utils/configHelper.ts"
+import {
+	getUploadDir,
+	withServerConfigLock,
+} from "../../../utils/configHelper.ts"
 
 // ---------------------------------------------------------------------------
 // In-memory file store & directory browser types
@@ -41,6 +44,7 @@ interface FileEventClient {
 	pendingSnapshot: boolean
 	queuedEvents: string[]
 	keepAlive: ReturnType<typeof setInterval> | null
+	drainWaiter: ((drained: boolean) => void) | null
 }
 
 const notifyClients = new Map<ServerResponse, FileEventClient>()
@@ -339,10 +343,7 @@ function isWithinDirectory(root: string, candidate: string): boolean {
 		return false
 	}
 	const components = (value: string, rootPath: string) =>
-		value
-			.slice(rootPath.length)
-			.split(/[\\/]+/)
-			.filter(Boolean)
+		value.slice(rootPath.length).split(path.sep).filter(Boolean)
 	const rootComponents = components(resolvedRoot, rootParts.root)
 	const candidateComponents = components(resolvedCandidate, candidateParts.root)
 	return (
@@ -421,7 +422,13 @@ async function getVisibleUploadedFiles(): Promise<SharedFile[]> {
 				if (resolved.kind !== "allowed") continue
 				try {
 					const stat = await fs.promises.stat(resolved.path)
-					if (stat.isFile()) visible[index] = file
+					if (
+						stat.isFile() &&
+						stat.dev === file.device &&
+						stat.ino === file.inode
+					) {
+						visible[index] = file
+					}
 				} catch {}
 			}
 		}),
@@ -459,20 +466,13 @@ function broadcastFileEvent(event: unknown): void {
 	const payload = `data: ${JSON.stringify(event)}\n\n`
 	for (const [res, client] of notifyClients) {
 		if (client.pendingSnapshot) {
-			if (client.queuedEvents.length >= MAX_QUEUED_FILE_EVENTS) {
-				try {
-					res.end()
-				} catch {}
-				removeFileEventClient(res, client)
-				continue
-			}
-			client.queuedEvents.push(payload)
+			queueFileEvent(res, client, payload)
 			continue
 		}
 		try {
 			if (!res.write(payload)) {
-				res.end()
-				removeFileEventClient(res, client)
+				client.pendingSnapshot = true
+				void flushQueuedFileEvents(res, client, true)
 			}
 		} catch {
 			removeFileEventClient(res, client)
@@ -486,7 +486,79 @@ function removeFileEventClient(
 ): void {
 	if (client.keepAlive) clearInterval(client.keepAlive)
 	client.keepAlive = null
+	client.drainWaiter?.(false)
 	notifyClients.delete(res)
+}
+
+function waitForFileEventDrain(
+	res: ServerResponse,
+	client: FileEventClient,
+): Promise<boolean> {
+	return new Promise((resolve) => {
+		const finish = (drained: boolean) => {
+			res.removeListener("drain", onDrain)
+			res.removeListener("close", onClose)
+			res.removeListener("error", onError)
+			if (client.drainWaiter === finish) client.drainWaiter = null
+			resolve(drained)
+		}
+		const onDrain = () => finish(true)
+		const onClose = () => {
+			removeFileEventClient(res, client)
+			finish(false)
+		}
+		const onError = () => {
+			removeFileEventClient(res, client)
+			finish(false)
+		}
+		client.drainWaiter = finish
+		res.once("drain", onDrain)
+		res.once("close", onClose)
+		res.once("error", onError)
+	})
+}
+
+function queueFileEvent(
+	res: ServerResponse,
+	client: FileEventClient,
+	payload: string,
+): boolean {
+	if (client.queuedEvents.length >= MAX_QUEUED_FILE_EVENTS) {
+		try {
+			res.end()
+		} catch {}
+		removeFileEventClient(res, client)
+		return false
+	}
+	client.queuedEvents.push(payload)
+	return true
+}
+
+async function flushQueuedFileEvents(
+	res: ServerResponse,
+	client: FileEventClient,
+	waitForInitialDrain: boolean,
+): Promise<void> {
+	try {
+		if (waitForInitialDrain) {
+			if (!(await waitForFileEventDrain(res, client))) return
+		}
+		while (notifyClients.has(res) && !res.destroyed && !res.writableEnded) {
+			const event = client.queuedEvents.shift()
+			if (event === undefined) {
+				client.pendingSnapshot = false
+				return
+			}
+			if (!res.write(event)) {
+				if (!(await waitForFileEventDrain(res, client))) return
+			}
+		}
+	} catch {
+		try {
+			res.end()
+		} catch {}
+		removeFileEventClient(res, client)
+	}
 }
 
 function getMultipartBoundary(
@@ -560,6 +632,34 @@ class MultipartReader {
 		return consumed
 	}
 
+	private async closingDelimiterLineEnd(
+		startIndex: number,
+	): Promise<number | null> {
+		let cursor = startIndex
+		while (true) {
+			await this.fill(cursor + 1)
+			if (this.pending.length <= cursor) {
+				return this.ended ? cursor : null
+			}
+			const character = this.pending[cursor]
+			if (character === 0x20 || character === 0x09) {
+				cursor += 1
+				if (cursor - startIndex > MAX_MULTIPART_HEADER_BYTES) return null
+				continue
+			}
+			if (character === 0x0d) {
+				await this.fill(cursor + 2)
+				if (
+					this.pending.length >= cursor + 2 &&
+					this.pending[cursor + 1] === 0x0a
+				) {
+					return cursor + 2
+				}
+			}
+			return null
+		}
+	}
+
 	async expect(value: Buffer): Promise<void> {
 		await this.fill(value.length)
 		if (
@@ -621,14 +721,17 @@ class MultipartReader {
 						markerIndex + marker.length,
 						markerIndex + marker.length + 2,
 					)
-					if (
-						suffix.equals(Buffer.from("--")) ||
-						suffix.equals(Buffer.from("\r\n"))
-					) {
+					const isNextPart = suffix.equals(Buffer.from("\r\n"))
+					const closingLineEnd = suffix.equals(Buffer.from("--"))
+						? await this.closingDelimiterLineEnd(
+								markerIndex + marker.length + 2,
+							)
+						: null
+					if (isNextPart || closingLineEnd !== null) {
 						await writeBytes(this.pending.subarray(0, markerIndex))
-						this.consume(markerIndex + marker.length + 2)
+						this.consume(closingLineEnd ?? markerIndex + marker.length + 2)
 						return {
-							kind: suffix.equals(Buffer.from("--")) ? "closing" : "next-part",
+							kind: isNextPart ? "next-part" : "closing",
 							size,
 						}
 					}
@@ -896,8 +999,17 @@ export async function handleFileUpload(
 			device: uploadedStat.dev,
 			inode: uploadedStat.ino,
 		}
-		fileStore.set(id, file)
-		published = true
+		await withServerConfigLock(() => {
+			let currentRoot: string
+			try {
+				currentRoot = fs.realpathSync(getUploadDir())
+			} catch {
+				throw new UploadRootChangedError()
+			}
+			if (currentRoot !== resolvedUploadRoot) throw new UploadRootChangedError()
+			fileStore.set(id, file)
+			published = true
+		})
 		logger.info(`File uploaded to ${filePath} (${size} bytes) by ${uploadedBy}`)
 
 		// Notify all SSE subscribers
@@ -1130,6 +1242,7 @@ async function streamValidatedFile(
 	fileName: string,
 	mimeType: string,
 	res: ServerResponse,
+	expectedIdentity?: Pick<SharedFile, "device" | "inode">,
 ): Promise<void> {
 	if (res.destroyed || res.writableEnded) return
 
@@ -1187,6 +1300,9 @@ async function streamValidatedFile(
 		}
 		if (
 			!openedStat.isFile() ||
+			(expectedIdentity !== undefined &&
+				(openedStat.dev !== expectedIdentity.device ||
+					openedStat.ino !== expectedIdentity.inode)) ||
 			currentPath.kind !== "allowed" ||
 			!currentStat?.isFile() ||
 			openedStat.dev !== currentStat.dev ||
@@ -1302,7 +1418,13 @@ export async function handleFileDownload(
 		})
 		return
 	}
-	await streamValidatedFile(resolution.path, file.name, file.mimeType, res)
+	await streamValidatedFile(
+		resolution.path,
+		file.name,
+		file.mimeType,
+		res,
+		file,
+	)
 }
 
 /** DELETE /api/files?fileId=<id>  — remove a file */
@@ -1357,11 +1479,20 @@ export async function handleFileDelete(
 			}
 		}
 		try {
-			if (accountingRoot) {
+			await withServerConfigLock(async () => {
+				if (!accountingRoot) return
+				const currentRoots = await getAllowedPathRoots()
+				if (
+					!currentRoots.some(
+						(root) =>
+							root.realPath === accountingRoot &&
+							isWithinDirectory(root.realPath, file.diskPath),
+					)
+				) {
+					return
+				}
 				await withUploadQuotaLock(accountingRoot, removeUploadedFile)
-			} else {
-				await removeUploadedFile()
-			}
+			})
 		} catch {
 			json(res, 500, { error: "Failed to delete shared file" })
 			return
@@ -1390,6 +1521,7 @@ export async function handleFileEvents(
 		pendingSnapshot: true,
 		queuedEvents: [],
 		keepAlive: null,
+		drainWaiter: null,
 	}
 	notifyClients.set(res, client)
 	const cleanup = () => {
@@ -1398,10 +1530,11 @@ export async function handleFileEvents(
 	res.on("close", cleanup)
 	res.on("error", cleanup)
 	client.keepAlive = setInterval(() => {
+		if (client.pendingSnapshot || client.drainWaiter) return
 		try {
 			if (!res.write(": keep-alive\n\n")) {
-				res.end()
-				cleanup()
+				client.pendingSnapshot = true
+				void flushQueuedFileEvents(res, client, true)
 			}
 		} catch {
 			cleanup()
@@ -1419,11 +1552,11 @@ export async function handleFileEvents(
 	}))
 	if (!notifyClients.has(res) || res.destroyed || res.writableEnded) return
 	try {
-		if (
-			!res.write(`data: ${JSON.stringify({ type: "snapshot", files })}\n\n`)
-		) {
-			res.end()
-			cleanup()
+		const snapshotWritten = res.write(
+			`data: ${JSON.stringify({ type: "snapshot", files })}\n\n`,
+		)
+		if (!snapshotWritten) {
+			await flushQueuedFileEvents(res, client, true)
 			return
 		}
 	} catch {
@@ -1433,18 +1566,5 @@ export async function handleFileEvents(
 		cleanup()
 		return
 	}
-	client.pendingSnapshot = false
-	for (const event of client.queuedEvents) {
-		try {
-			if (!res.write(event)) {
-				res.end()
-				cleanup()
-				return
-			}
-		} catch {
-			cleanup()
-			return
-		}
-	}
-	client.queuedEvents = []
+	await flushQueuedFileEvents(res, client, false)
 }

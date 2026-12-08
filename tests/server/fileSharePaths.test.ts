@@ -20,6 +20,8 @@ const uploadDirectory = vi.hoisted(() => ({ path: "" }))
 
 vi.mock("@/utils/configHelper.ts", () => ({
 	getUploadDir: () => uploadDirectory.path,
+	withServerConfigLock: <T>(operation: () => T | Promise<T>) =>
+		Promise.resolve(operation()),
 }))
 
 vi.mock("@/utils/logger.ts", () => ({
@@ -315,6 +317,29 @@ describe("file share filesystem path boundaries", () => {
 		const response = new MemoryResponse()
 		await handleFileUpload(
 			chunkedUploadRequest(chunks),
+			asResponse(response),
+			"test-client",
+		)
+
+		expect(response.statusCode).toBe(200)
+		const fileId = responseJson(response).fileId
+		expect(typeof fileId).toBe("string")
+		if (typeof fileId !== "string") return
+		expect((await downloadById(fileId)).body).toEqual(payload)
+	})
+
+	it("preserves a closing-boundary prefix followed by ordinary file bytes", async () => {
+		const payload = Buffer.from(
+			"before\r\n--rein-test-boundary--ordinary bytes after",
+		)
+		const response = new MemoryResponse()
+		await handleFileUpload(
+			chunkedUploadRequest([
+				multipartPartHeader(),
+				payload.subarray(0, 31),
+				payload.subarray(31),
+				"\r\n--rein-test-boundary--\r\n",
+			]),
 			asResponse(response),
 			"test-client",
 		)
@@ -1089,6 +1114,20 @@ describe("file share filesystem path boundaries", () => {
 		}
 	})
 
+	it.skipIf(process.platform === "win32")(
+		"treats backslashes as filename characters on POSIX path containment checks",
+		async () => {
+			const backslashSibling = path.join(tempDir, "uploads\\sibling")
+			fs.mkdirSync(backslashSibling)
+			const secretPath = path.join(backslashSibling, "secret.txt")
+			fs.writeFileSync(secretPath, "backslash sibling secret")
+
+			const response = await download(secretPath)
+			expect(response.statusCode).toBe(403)
+			expect(response.body.toString()).not.toContain("backslash sibling secret")
+		},
+	)
+
 	it.skipIf(process.platform !== "win32")(
 		"handles Windows case differences and rejects drive and UNC escapes",
 		async () => {
@@ -1170,10 +1209,10 @@ describe("file share filesystem path boundaries", () => {
 		expect((await download(externalFileLink)).statusCode).toBe(403)
 	})
 
-	it("rejects unsafe uploaded MIME types before they reach response headers", async () => {
+	it("falls back to the filename MIME type for an invalid uploaded MIME value", async () => {
 		const uploadResponse = new MemoryResponse()
 		await handleFileUpload(
-			uploadRequest("safe.txt", "payload", "text/plain\r\nX-Injected: yes"),
+			uploadRequest("safe.json", "payload", "text/html<script>"),
 			asResponse(uploadResponse),
 			"test-client",
 		)
@@ -1183,8 +1222,10 @@ describe("file share filesystem path boundaries", () => {
 
 		const downloadResponse = await downloadById(fileId)
 		expect(downloadResponse.statusCode).toBe(200)
-		expect(downloadResponse.getHeader("content-type")).toBe("text/plain")
-		expect(downloadResponse.getHeader("x-injected")).toBeUndefined()
+		expect(downloadResponse.getHeader("content-type")).toBe("application/json")
+		expect(downloadResponse.getHeader("content-type")).not.toBe(
+			"text/html<script>",
+		)
 		expect(downloadResponse.body.toString()).toBe("payload")
 	})
 
@@ -1310,6 +1351,62 @@ describe("file share filesystem path boundaries", () => {
 		expect(response.body.toString()).not.toContain(tempDir)
 		expect(rename).toHaveBeenCalledOnce()
 		expect(fs.readdirSync(uploadDir)).toEqual([])
+	})
+
+	it("cleans up an uploaded file if the share root changes before registry publication", async () => {
+		const realStat = fs.promises.stat.bind(fs.promises)
+		vi.spyOn(fs.promises, "stat").mockImplementation(
+			async (target, options) => {
+				const stats = await realStat(target, options)
+				if (
+					typeof target === "string" &&
+					path.basename(target) === "finalize-root-change.txt"
+				) {
+					uploadDirectory.path = outsideDir
+				}
+				return stats
+			},
+		)
+		const response = new MemoryResponse()
+
+		await handleFileUpload(
+			uploadRequest("finalize-root-change.txt", "must be removed"),
+			asResponse(response),
+			"test-client",
+		)
+
+		expect(response.statusCode).toBe(409)
+		expect(fs.readdirSync(uploadDir)).toEqual([])
+	})
+
+	it("checks retained device and inode for file-ID downloads and visibility", async () => {
+		const uploadResponse = new MemoryResponse()
+		await handleFileUpload(
+			uploadRequest("replace-identity.txt", "original"),
+			asResponse(uploadResponse),
+			"test-client",
+		)
+		const { fileId, path: uploadedPath } = responseJson(uploadResponse)
+		expect(typeof fileId).toBe("string")
+		expect(typeof uploadedPath).toBe("string")
+		if (typeof fileId !== "string" || typeof uploadedPath !== "string") return
+
+		const displacedPath = `${uploadedPath}.displaced`
+		fs.renameSync(uploadedPath, displacedPath)
+		fs.writeFileSync(uploadedPath, "replacement")
+
+		const listResponse = new MemoryResponse()
+		await handleFileList(request("/api/files"), asResponse(listResponse))
+		const files = responseJson(listResponse).files
+		expect(Array.isArray(files)).toBe(true)
+		if (!Array.isArray(files)) return
+		expect(files).not.toContainEqual(expect.objectContaining({ id: fileId }))
+
+		const retainedDownload = await downloadById(fileId)
+		expect(retainedDownload.statusCode).toBe(404)
+		const pathDownload = await download(uploadedPath)
+		expect(pathDownload.statusCode).toBe(200)
+		expect(pathDownload.body.toString()).toBe("replacement")
 	})
 
 	it("rejects symlink loops and does not expose paths in browse errors", async (context) => {

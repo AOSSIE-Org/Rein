@@ -16,6 +16,8 @@ const uploadDirectory = vi.hoisted(() => ({ path: "" }))
 
 vi.mock("@/utils/configHelper.ts", () => ({
 	getUploadDir: () => uploadDirectory.path,
+	withServerConfigLock: <T>(operation: () => T | Promise<T>) =>
+		Promise.resolve(operation()),
 }))
 
 vi.mock("@/utils/logger.ts", () => ({
@@ -209,16 +211,26 @@ describe("file share event stream", () => {
 		expect(res.events()[1].fileId).toBe(added)
 	})
 
-	it("ends and unregisters a client when a live event write applies backpressure", async () => {
+	it("waits for drain and queues later events when a live write applies backpressure", async () => {
 		const res = await connect()
 		res.backpressureDataWrites = true
 
-		await upload("slow-client.txt")
-		expect(res.ended).toBe(true)
-		const eventsAfterDisconnect = res.events().length
+		const first = await upload("slow-client.txt")
+		const eventsAfterFirstWrite = res.events().length
+		expect(res.ended).toBe(false)
+		const second = await upload("queued-while-backpressured.txt")
+		expect(res.events()).toHaveLength(eventsAfterFirstWrite)
 
-		await upload("after-disconnect.txt")
-		expect(res.events()).toHaveLength(eventsAfterDisconnect)
+		res.backpressureDataWrites = false
+		res.emit("drain")
+		await vi.waitFor(() => {
+			expect(res.events().map((event) => event.fileId)).toContain(second)
+		})
+		expect(res.events().map((event) => event.fileId)).toContain(first)
+		expect(res.ended).toBe(false)
+
+		const third = await upload("after-drain.txt")
+		expect(res.events().at(-1)?.fileId).toBe(third)
 	})
 
 	it("queues live file changes until the async snapshot has been sent", async () => {
@@ -267,22 +279,36 @@ describe("file share event stream", () => {
 		expect(events[1].fileId).toBe(duringSnapshot)
 	})
 
-	it("ends the stream when the snapshot cannot be written, so the client reconnects", async () => {
-		await upload("x.txt")
+	it("waits for drain before flushing events queued behind a backpressured snapshot", async () => {
+		await upload("snapshot-file.txt")
 		const res = new FakeResponse()
-		res.failDataWrites = true
+		res.backpressureDataWrites = true
 		streams.push(res)
 
-		await handleFileEvents(
+		const snapshot = handleFileEvents(
 			loopbackRequest("/api/files/events"),
 			asResponse(res),
 		)
-		expect(res.ended).toBe(true)
+		await vi.waitFor(() => {
+			expect(res.events().map((event) => event.type)).toEqual(["snapshot"])
+		})
+		expect(res.ended).toBe(false)
 
-		// It was not left subscribed: a later upload is not written to it.
-		res.failDataWrites = false
-		await upload("y.txt")
-		expect(res.events()).toEqual([])
+		const queuedFileId = await upload("queued-behind-snapshot.txt")
+		expect(res.events().map((event) => event.type)).toEqual(["snapshot"])
+
+		res.backpressureDataWrites = false
+		res.emit("drain")
+		await snapshot
+		expect(res.events().map((event) => event.type)).toEqual([
+			"snapshot",
+			"incoming-file",
+		])
+		expect(res.events()[1].fileId).toBe(queuedFileId)
+		expect(res.ended).toBe(false)
+
+		const laterFileId = await upload("after-snapshot-drain.txt")
+		expect(res.events().at(-1)?.fileId).toBe(laterFileId)
 	})
 	it("streams file from disk when downloaded by fileId", async () => {
 		const fileId = await upload("stream-test.txt")

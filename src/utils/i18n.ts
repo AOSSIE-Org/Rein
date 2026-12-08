@@ -275,6 +275,7 @@ export const i18n = {
 			sharedRoot: "Shared Root",
 			loadingFolder: "Loading folder...",
 			directoryEmpty: "Directory is empty",
+			sharedDirectoryUnavailable: "Shared directory is unavailable.",
 			folder: "Folder",
 			clearSelection: "Clear selection",
 			dropZoneAriaLabel: "File explorer drop zone",

@@ -60,6 +60,7 @@ export function FileShareOverlay() {
 		selectedItem,
 		setSelectedItem,
 		isLoadingDir,
+		directoryUnavailable,
 		fetchDirectory,
 		downloadFileByPath,
 		uploadFile,
@@ -268,6 +269,22 @@ export function FileShareOverlay() {
 							<span className="text-xs font-medium">
 								{t("sendFile", "loadingFolder")}
 							</span>
+						</div>
+					) : directoryUnavailable ? (
+						<div
+							className="flex flex-col items-center justify-center h-full gap-3"
+							role="alert"
+						>
+							<p className="text-xs text-error">
+								{t("sendFile", "sharedDirectoryUnavailable")}
+							</p>
+							<button
+								type="button"
+								className="btn btn-ghost btn-xs"
+								onClick={() => fetchDirectory(currentPath || undefined)}
+							>
+								{t("sendFile", "refreshDirectory")}
+							</button>
 						</div>
 					) : directoryItems.length === 0 ? (
 						<div className="flex flex-col items-center justify-center h-full opacity-40 gap-2">

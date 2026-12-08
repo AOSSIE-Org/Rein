@@ -7,6 +7,7 @@ import {
 	loadServerConfig,
 	saveServerConfig,
 	type ServerConfig,
+	withServerConfigLock,
 } from "../../../utils/configHelper.ts"
 import {
 	isDirectLoopbackRequest,
@@ -120,7 +121,8 @@ export async function handleConfigUpdate(
 		"framerate" in config &&
 		framerate !== undefined &&
 		framerate !== null &&
-		![24, 30, 60, 120].includes(framerate)
+		![24, 30, 60, 120].includes(framerate) &&
+		framerate !== currentConfig.framerate
 	) {
 		json(res, 400, { ok: false, error: "Invalid framerate" })
 		return
@@ -182,17 +184,20 @@ export async function handleConfigUpdate(
 		}
 	}
 
-	const hasRestartRequiredChange =
-		("framerate" in config &&
-			(framerate ?? null) !== (currentConfig.framerate ?? null)) ||
-		("streamQuality" in persistedFields &&
-			persistedFields.streamQuality !==
-				(currentConfig.streamQuality ?? "performance"))
-
+	let hasRestartRequiredChange = false
 	try {
-		if (Object.keys(persistedFields).length > 0) {
-			saveServerConfig(persistedFields)
-		}
+		await withServerConfigLock(() => {
+			const refreshedConfig = loadServerConfig()
+			hasRestartRequiredChange =
+				("framerate" in config &&
+					(framerate ?? null) !== (refreshedConfig.framerate ?? null)) ||
+				("streamQuality" in persistedFields &&
+					persistedFields.streamQuality !==
+						(refreshedConfig.streamQuality ?? "performance"))
+			if (Object.keys(persistedFields).length > 0) {
+				saveServerConfig(persistedFields)
+			}
+		})
 	} catch (err) {
 		logger.error(`Failed to persist server configuration: ${String(err)}`)
 		json(res, 400, { ok: false, error: "Failed to save configuration" })

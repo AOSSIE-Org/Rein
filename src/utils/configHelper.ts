@@ -19,6 +19,23 @@ export interface ServerConfig {
 	uploadDir?: string
 }
 let cachedConfig: ServerConfig | null = null
+let serverConfigLock: Promise<void> = Promise.resolve()
+
+export async function withServerConfigLock<T>(
+	operation: () => T | Promise<T>,
+): Promise<T> {
+	const previous = serverConfigLock
+	let unlock = () => {}
+	serverConfigLock = new Promise<void>((resolve) => {
+		unlock = resolve
+	})
+	await previous
+	try {
+		return await operation()
+	} finally {
+		unlock()
+	}
+}
 
 export function getUploadDir(): string {
 	const cfg = loadServerConfig()

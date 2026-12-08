@@ -156,11 +156,66 @@ describe("config upload directory access", () => {
 
 	it("allows a local user to change the shared directory", async () => {
 		const target = path.join(tempDir, "new-share")
-		const { response } = await runUpdate({ uploadDir: target }, "127.0.0.1")
+		const { response, restartServer } = await runUpdate(
+			{ uploadDir: target },
+			"127.0.0.1",
+		)
 
 		expect(response.statusCode).toBe(200)
 		expect(loadServerConfig().uploadDir).toBe(target)
 		expect(fs.statSync(target).isDirectory()).toBe(true)
+		expect(restartServer).not.toHaveBeenCalled()
+	})
+
+	it("accepts an unchanged stored framerate outside the new-value allowlist", async () => {
+		saveServerConfig({ framerate: 50, streamQuality: "performance" })
+		const { response, restartServer } = await runUpdate(
+			{ framerate: 50, streamQuality: "quality" },
+			"127.0.0.1",
+		)
+
+		expect(response.statusCode).toBe(200)
+		expect(loadServerConfig().framerate).toBe(50)
+		expect(loadServerConfig().streamQuality).toBe("quality")
+		expect(restartServer).toHaveBeenCalledOnce()
+	})
+
+	it("compares restart-sensitive settings with config refreshed after directory creation", async () => {
+		saveServerConfig({ framerate: 30 })
+		const target = path.join(tempDir, "delayed-share")
+		const realMkdir = fs.promises.mkdir.bind(fs.promises)
+		let enteredResolver = () => {}
+		let releaseResolver = () => {}
+		const entered = new Promise<void>((resolve) => {
+			enteredResolver = resolve
+		})
+		const blocked = new Promise<void>((resolve) => {
+			releaseResolver = resolve
+		})
+		vi.spyOn(fs.promises, "mkdir").mockImplementation(
+			async (directory, options) => {
+				if (directory === target) {
+					enteredResolver()
+					await blocked
+				}
+				return realMkdir(directory, options)
+			},
+		)
+
+		const directoryUpdate = runUpdate(
+			{ uploadDir: target, framerate: 30 },
+			"127.0.0.1",
+		)
+		await entered
+		const interveningUpdate = await runUpdate({ framerate: 60 }, "127.0.0.1")
+		expect(interveningUpdate.response.statusCode).toBe(200)
+		releaseResolver()
+
+		const completedDirectoryUpdate = await directoryUpdate
+		expect(completedDirectoryUpdate.response.statusCode).toBe(200)
+		expect(completedDirectoryUpdate.restartServer).toHaveBeenCalledOnce()
+		expect(loadServerConfig().framerate).toBe(30)
+		expect(loadServerConfig().uploadDir).toBe(target)
 	})
 
 	it("retains the current directory when a requested replacement is unusable", async () => {

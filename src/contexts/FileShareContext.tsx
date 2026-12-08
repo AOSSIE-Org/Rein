@@ -46,6 +46,7 @@ interface FileShareContextType {
 	selectedItem: DirectoryItem | null
 	setSelectedItem: (item: DirectoryItem | null) => void
 	isLoadingDir: boolean
+	directoryUnavailable: boolean
 	fetchDirectory: (dirPath?: string) => Promise<void>
 	downloadFileByPath: (filePath: string, name: string) => void
 }
@@ -82,6 +83,7 @@ export function FileShareProvider({ children }: { children: React.ReactNode }) {
 	const [directoryItems, setDirectoryItems] = useState<DirectoryItem[]>([])
 	const [selectedItem, setSelectedItem] = useState<DirectoryItem | null>(null)
 	const [isLoadingDir, setIsLoadingDir] = useState<boolean>(false)
+	const [directoryUnavailable, setDirectoryUnavailable] = useState(false)
 
 	const esRef = useRef<EventSource | null>(null)
 	const reqSeqRef = useRef(0)
@@ -103,13 +105,21 @@ export function FileShareProvider({ children }: { children: React.ReactNode }) {
 				if (
 					dirPath &&
 					seq === reqSeqRef.current &&
-					[403, 404, 503].includes(res.status)
+					[403, 404].includes(res.status)
 				) {
 					currentPathRef.current = ""
 					setCurrentPath("")
 					setParentPath(null)
 					setDirectoryItems([])
 					void fetchDirectory()
+					return
+				}
+				if (seq === reqSeqRef.current && res.status === 503) {
+					currentPathRef.current = ""
+					setCurrentPath("")
+					setParentPath(null)
+					setDirectoryUnavailable(true)
+					setDirectoryItems([])
 					return
 				}
 				throw new Error(`Directory browse failed with status ${res.status}`)
@@ -120,6 +130,7 @@ export function FileShareProvider({ children }: { children: React.ReactNode }) {
 				items: DirectoryItem[]
 			}
 			if (seq === reqSeqRef.current && data.currentPath) {
+				setDirectoryUnavailable(false)
 				setCurrentPath(data.currentPath)
 				currentPathRef.current = data.currentPath
 				setParentPath(data.parentPath)
@@ -274,6 +285,7 @@ export function FileShareProvider({ children }: { children: React.ReactNode }) {
 				selectedItem,
 				setSelectedItem,
 				isLoadingDir,
+				directoryUnavailable,
 				fetchDirectory,
 				downloadFileByPath,
 			}}
