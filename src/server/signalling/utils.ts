@@ -1,6 +1,7 @@
 import { isKnownToken } from "../tokenStore.ts"
 import type { IncomingMessage, ServerResponse } from "node:http"
 import type { TLSSocket } from "node:tls"
+import { createHash } from "node:crypto"
 import { isLoopbackAddress } from "../../utils/net.ts"
 
 const PROXY_HEADERS = [
@@ -151,7 +152,7 @@ export function respondIfPayloadTooLarge(
 	return true
 }
 
-function hasValidBearerOrQueryToken(req: IncomingMessage): boolean {
+function getPresentedToken(req: IncomingMessage): string | null {
 	const authHeader = req.headers.authorization ?? ""
 	let token = authHeader.startsWith("Bearer ")
 		? authHeader.slice(7).trim()
@@ -166,7 +167,19 @@ function hasValidBearerOrQueryToken(req: IncomingMessage): boolean {
 			token = null
 		}
 	}
+	return token
+}
+
+function hasValidBearerOrQueryToken(req: IncomingMessage): boolean {
+	const token = getPresentedToken(req)
 	return token !== null && isKnownToken(token)
+}
+
+/** Returns a non-secret stable identifier for an authenticated paired client. */
+export function getAuthenticatedClientId(req: IncomingMessage): string | null {
+	const token = getPresentedToken(req)
+	if (token === null || !isKnownToken(token)) return null
+	return createHash("sha256").update(token).digest("hex")
 }
 
 /** Requires an existing paired-client token, including for loopback callers. */

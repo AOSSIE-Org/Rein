@@ -2,7 +2,12 @@ import type { IncomingMessage, ServerResponse } from "node:http"
 import { randomUUID } from "node:crypto"
 import fs from "node:fs"
 import path from "node:path"
-import { json, parseRequestUrl, requireAuth } from "../utils.ts"
+import {
+	getAuthenticatedClientId,
+	json,
+	parseRequestUrl,
+	requireAuth,
+} from "../utils.ts"
 import logger from "../../../utils/logger.ts"
 import { getUploadDir } from "../../../utils/configHelper.ts"
 
@@ -42,6 +47,30 @@ const notifyClients = new Map<ServerResponse, FileEventClient>()
 const MAX_QUEUED_FILE_EVENTS = 1024
 
 const MAX_FILE_BYTES = 512 * 1024 * 1024 // 512 MB hard ceiling
+const DEFAULT_AGGREGATE_UPLOAD_QUOTA_BYTES = 10 * 1024 * 1024 * 1024
+const MAX_MULTIPART_HEADER_BYTES = 16 * 1024
+const MAX_MULTIPART_OVERHEAD_BYTES = 64 * 1024
+const MAX_CONCURRENT_UPLOADS = 4
+const MAX_CONCURRENT_UPLOADS_PER_CLIENT = 2
+
+let activeUploadCount = 0
+const activeUploadsByClient = new Map<string, number>()
+
+interface UploadQuotaState {
+	persistedBytes: number
+	reservedBytes: number
+	activeDirectories: Set<string>
+}
+
+interface UploadQuotaReservation {
+	rootPath: string
+	directoryPath: string
+	bytes: number
+	released: boolean
+}
+
+const uploadQuotaStates = new Map<string, UploadQuotaState>()
+const uploadQuotaLocks = new Map<string, Promise<void>>()
 
 interface AllowedPathRoot {
 	path: string
@@ -54,9 +83,200 @@ type AllowedPathResolution =
 	| { kind: "missing" }
 
 class PayloadTooLargeError extends Error {
-	constructor() {
-		super(`File exceeds ${MAX_FILE_BYTES / (1024 * 1024)} MB limit`)
+	constructor(maxBytes = MAX_FILE_BYTES) {
+		super(`File exceeds ${maxBytes / (1024 * 1024)} MB limit`)
 		this.name = "PayloadTooLargeError"
+	}
+}
+
+class InvalidMultipartError extends Error {
+	constructor(message: string) {
+		super(message)
+		this.name = "InvalidMultipartError"
+	}
+}
+
+class AggregateQuotaExceededError extends Error {
+	constructor() {
+		super("Shared upload storage quota exceeded")
+		this.name = "AggregateQuotaExceededError"
+	}
+}
+
+class UploadQuotaUnavailableError extends Error {
+	constructor() {
+		super("Unable to determine shared storage usage")
+		this.name = "UploadQuotaUnavailableError"
+	}
+}
+
+class UploadRootChangedError extends Error {
+	constructor() {
+		super("Shared directory changed during upload")
+		this.name = "UploadRootChangedError"
+	}
+}
+
+function getAggregateUploadQuotaBytes(override?: number): number {
+	if (override !== undefined) {
+		if (!Number.isSafeInteger(override) || override < 0) {
+			throw new Error("Invalid aggregate upload quota")
+		}
+		return override
+	}
+	const configured = process.env.REIN_UPLOAD_QUOTA_BYTES
+	if (configured === undefined) return DEFAULT_AGGREGATE_UPLOAD_QUOTA_BYTES
+	if (!/^\d+$/.test(configured))
+		throw new Error("Invalid REIN_UPLOAD_QUOTA_BYTES")
+	const parsed = Number(configured)
+	if (!Number.isSafeInteger(parsed) || parsed <= 0) {
+		throw new Error("Invalid REIN_UPLOAD_QUOTA_BYTES")
+	}
+	return parsed
+}
+
+function getUploadQuotaState(rootPath: string): UploadQuotaState {
+	let state = uploadQuotaStates.get(rootPath)
+	if (!state) {
+		state = {
+			persistedBytes: 0,
+			reservedBytes: 0,
+			activeDirectories: new Set(),
+		}
+		uploadQuotaStates.set(rootPath, state)
+	}
+	return state
+}
+
+async function withUploadQuotaLock<T>(
+	rootPath: string,
+	operation: () => Promise<T> | T,
+): Promise<T> {
+	const previous = uploadQuotaLocks.get(rootPath) ?? Promise.resolve()
+	let unlock = () => {}
+	const current = new Promise<void>((resolve) => {
+		unlock = resolve
+	})
+	uploadQuotaLocks.set(rootPath, current)
+	await previous
+	try {
+		return await operation()
+	} finally {
+		unlock()
+		if (uploadQuotaLocks.get(rootPath) === current) {
+			uploadQuotaLocks.delete(rootPath)
+		}
+	}
+}
+
+async function measureRegularFileBytes(
+	rootPath: string,
+	excludedDirectories: Set<string>,
+): Promise<number> {
+	const pendingDirectories = [rootPath]
+	let totalBytes = 0
+	while (pendingDirectories.length > 0) {
+		const directoryPath = pendingDirectories.pop()
+		if (!directoryPath || excludedDirectories.has(directoryPath)) continue
+		const directory = await fs.promises.opendir(directoryPath)
+		for await (const entry of directory) {
+			const entryPath = path.join(directoryPath, entry.name)
+			if (excludedDirectories.has(entryPath)) continue
+			const stats = await fs.promises.lstat(entryPath)
+			if (stats.isSymbolicLink()) continue
+			if (stats.isDirectory()) pendingDirectories.push(entryPath)
+			else if (stats.isFile()) totalBytes += stats.size
+		}
+	}
+	return totalBytes
+}
+
+async function reserveUploadQuota(
+	rootPath: string,
+	directoryPath: string,
+	aggregateLimit: number,
+): Promise<UploadQuotaReservation> {
+	return withUploadQuotaLock(rootPath, async () => {
+		const state = getUploadQuotaState(rootPath)
+		try {
+			state.persistedBytes = await measureRegularFileBytes(
+				rootPath,
+				state.activeDirectories,
+			)
+		} catch {
+			throw new UploadQuotaUnavailableError()
+		}
+		if (state.persistedBytes + state.reservedBytes > aggregateLimit) {
+			throw new AggregateQuotaExceededError()
+		}
+		const reservation: UploadQuotaReservation = {
+			rootPath,
+			directoryPath,
+			bytes: 0,
+			released: false,
+		}
+		return reservation
+	})
+}
+
+async function registerUploadDirectory(
+	reservation: UploadQuotaReservation,
+): Promise<void> {
+	await withUploadQuotaLock(reservation.rootPath, () => {
+		if (reservation.released) throw new UploadQuotaUnavailableError()
+		getUploadQuotaState(reservation.rootPath).activeDirectories.add(
+			reservation.directoryPath,
+		)
+	})
+}
+
+function reserveUploadBytes(
+	reservation: UploadQuotaReservation,
+	byteCount: number,
+	aggregateLimit: number,
+): void {
+	const state = uploadQuotaStates.get(reservation.rootPath)
+	if (!state || reservation.released) {
+		throw new UploadQuotaUnavailableError()
+	}
+	if (state.persistedBytes + state.reservedBytes + byteCount > aggregateLimit) {
+		throw new AggregateQuotaExceededError()
+	}
+	state.reservedBytes += byteCount
+	reservation.bytes += byteCount
+}
+
+async function releaseUploadQuota(
+	reservation: UploadQuotaReservation,
+): Promise<void> {
+	await withUploadQuotaLock(reservation.rootPath, () => {
+		if (reservation.released) return
+		const state = uploadQuotaStates.get(reservation.rootPath)
+		if (state) {
+			state.reservedBytes = Math.max(0, state.reservedBytes - reservation.bytes)
+			state.activeDirectories.delete(reservation.directoryPath)
+		}
+		reservation.released = true
+	})
+}
+
+function acquireUploadSlot(clientId: string | null): (() => void) | null {
+	if (activeUploadCount >= MAX_CONCURRENT_UPLOADS) return null
+	const clientCount = clientId ? (activeUploadsByClient.get(clientId) ?? 0) : 0
+	if (clientId && clientCount >= MAX_CONCURRENT_UPLOADS_PER_CLIENT) return null
+
+	activeUploadCount += 1
+	if (clientId) activeUploadsByClient.set(clientId, clientCount + 1)
+
+	let released = false
+	return () => {
+		if (released) return
+		released = true
+		activeUploadCount -= 1
+		if (!clientId) return
+		const remaining = (activeUploadsByClient.get(clientId) ?? 1) - 1
+		if (remaining === 0) activeUploadsByClient.delete(clientId)
+		else activeUploadsByClient.set(clientId, remaining)
 	}
 }
 
@@ -269,88 +489,254 @@ function removeFileEventClient(
 	notifyClients.delete(res)
 }
 
-/** Parse a multipart/form-data body and return the first file field. */
-function parseMultipart(
+function getMultipartBoundary(
 	req: IncomingMessage,
-): Promise<{ name: string; mimeType: string; data: Buffer }> {
-	return new Promise((resolve, reject) => {
-		const contentType = req.headers["content-type"] ?? ""
-		const boundaryMatch = contentType.match(
-			/\bboundary\s*=\s*(?:"([^"]+)"|([^;"\s]+))/i,
-		)
-		const boundaryValue = boundaryMatch?.[1] ?? boundaryMatch?.[2]
-		if (!boundaryValue) {
-			reject(new Error("Missing multipart boundary"))
-			return
-		}
-		const boundary = `--${boundaryValue}`
+	maxFileBytes: number,
+): string {
+	const contentType = req.headers["content-type"] ?? ""
+	if (!/^multipart\/form-data\s*;/i.test(contentType)) {
+		throw new InvalidMultipartError("Expected multipart/form-data")
+	}
+	const boundaryMatch = contentType.match(
+		/\bboundary\s*=\s*(?:"([^"]+)"|([^;"\s]+))/i,
+	)
+	const boundary = boundaryMatch?.[1] ?? boundaryMatch?.[2]
+	const hasInvalidBoundaryCharacter =
+		boundary !== undefined &&
+		[...boundary].some((character) => {
+			const code = character.charCodeAt(0)
+			return code < 0x20 || code === 0x7f
+		})
+	if (
+		!boundary ||
+		boundary.length > 70 ||
+		hasInvalidBoundaryCharacter ||
+		boundary.endsWith(" ")
+	) {
+		throw new InvalidMultipartError("Invalid multipart boundary")
+	}
 
-		const declaredLength = Number(req.headers["content-length"])
-		if (declaredLength > MAX_FILE_BYTES) {
-			// Drain (not destroy) so the client finishes sending and can read the 413.
-			req.resume()
-			reject(new PayloadTooLargeError())
-			return
-		}
+	const declaredLength = Number(req.headers["content-length"])
+	if (
+		Number.isFinite(declaredLength) &&
+		declaredLength > maxFileBytes + MAX_MULTIPART_OVERHEAD_BYTES
+	) {
+		throw new PayloadTooLargeError(maxFileBytes)
+	}
+	return boundary
+}
 
+class MultipartReader {
+	private readonly iterator: AsyncIterator<Buffer | string>
+	private pending: Buffer = Buffer.alloc(0)
+	private ended = false
+
+	constructor(req: IncomingMessage) {
+		this.iterator = req[Symbol.asyncIterator]()
+	}
+
+	private async fill(minimumBytes: number): Promise<void> {
+		while (this.pending.length < minimumBytes && !this.ended) {
+			const next = await this.iterator.next()
+			if (next.done) {
+				this.ended = true
+				break
+			}
+			const chunk = Buffer.isBuffer(next.value)
+				? next.value
+				: Buffer.from(next.value)
+			if (chunk.length > 0) {
+				this.pending =
+					this.pending.length === 0
+						? chunk
+						: Buffer.concat([this.pending, chunk])
+			}
+		}
+	}
+
+	private consume(length: number): Buffer {
+		const consumed = this.pending.subarray(0, length)
+		this.pending = this.pending.subarray(length)
+		return consumed
+	}
+
+	async expect(value: Buffer): Promise<void> {
+		await this.fill(value.length)
+		if (
+			this.pending.length < value.length ||
+			!this.pending.subarray(0, value.length).equals(value)
+		) {
+			throw new InvalidMultipartError("Malformed multipart opening boundary")
+		}
+		this.consume(value.length)
+	}
+
+	async readUntil(delimiter: Buffer, maximumBytes: number): Promise<Buffer> {
 		const chunks: Buffer[] = []
-		let totalSize = 0
-		let aborted = false
-
-		req.on("data", (chunk: Buffer) => {
-			if (aborted) return
-			totalSize += chunk.length
-			if (totalSize > MAX_FILE_BYTES) {
-				// Keep draining instead of destroying the socket, otherwise the
-				// client gets a connection reset and never sees the 413.
-				aborted = true
-				chunks.length = 0
-				reject(new PayloadTooLargeError())
-				return
+		let totalBytes = 0
+		while (true) {
+			await this.fill(delimiter.length)
+			const delimiterIndex = this.pending.indexOf(delimiter)
+			if (delimiterIndex >= 0) {
+				if (totalBytes + delimiterIndex > maximumBytes) {
+					throw new InvalidMultipartError("Multipart headers are too large")
+				}
+				if (delimiterIndex > 0) chunks.push(this.consume(delimiterIndex))
+				this.consume(delimiter.length)
+				return Buffer.concat(chunks, totalBytes + delimiterIndex)
 			}
-			chunks.push(chunk)
-		})
-
-		req.on("end", () => {
-			if (aborted) return
-			try {
-				const body = Buffer.concat(chunks)
-				const bodyStr = body.toString("binary")
-
-				// Find the first part header block
-				const firstBoundaryIdx = bodyStr.indexOf(boundary)
-				if (firstBoundaryIdx === -1) throw new Error("Malformed multipart body")
-
-				const headerStart = firstBoundaryIdx + boundary.length + 2 // skip \r\n
-				const headerEnd = bodyStr.indexOf("\r\n\r\n", headerStart)
-				if (headerEnd === -1) throw new Error("Malformed multipart headers")
-
-				const headerBlock = bodyStr.slice(headerStart, headerEnd)
-
-				// Extract filename from Content-Disposition
-				const nameMatch = headerBlock.match(/filename="([^"]+)"/)
-				const name = nameMatch ? nameMatch[1] : "file"
-
-				// Extract Content-Type
-				const ctMatch = headerBlock.match(/Content-Type:\s*([^\r\n]+)/i)
-				const mimeType = ctMatch
-					? ctMatch[1].trim()
-					: "application/octet-stream"
-
-				// Extract binary data (between header end and next boundary)
-				const dataStart = headerEnd + 4 // skip \r\n\r\n
-				const nextBoundary = bodyStr.indexOf(`\r\n${boundary}`, dataStart)
-				const dataEnd = nextBoundary !== -1 ? nextBoundary : bodyStr.length
-
-				const data = body.slice(dataStart, dataEnd)
-				resolve({ name, mimeType, data })
-			} catch (err) {
-				reject(err)
+			if (this.ended) {
+				throw new InvalidMultipartError("Incomplete multipart headers")
 			}
-		})
+			const safeLength = Math.max(0, this.pending.length - delimiter.length + 1)
+			if (safeLength > 0) {
+				totalBytes += safeLength
+				if (totalBytes > maximumBytes) {
+					throw new InvalidMultipartError("Multipart headers are too large")
+				}
+				chunks.push(this.consume(safeLength))
+			}
+		}
+	}
 
-		req.on("error", reject)
-	})
+	async copyFileUntilBoundary(
+		marker: Buffer,
+		write: (chunk: Buffer) => Promise<void>,
+		maxFileBytes: number,
+	): Promise<{ kind: "closing" | "next-part"; size: number }> {
+		let size = 0
+		const writeBytes = async (chunk: Buffer): Promise<void> => {
+			if (chunk.length === 0) return
+			size += chunk.length
+			if (size > maxFileBytes) throw new PayloadTooLargeError(maxFileBytes)
+			await write(chunk)
+		}
+
+		while (true) {
+			const markerIndex = this.pending.indexOf(marker)
+			if (markerIndex >= 0) {
+				await this.fill(markerIndex + marker.length + 2)
+				if (this.pending.length >= markerIndex + marker.length + 2) {
+					const suffix = this.pending.subarray(
+						markerIndex + marker.length,
+						markerIndex + marker.length + 2,
+					)
+					if (
+						suffix.equals(Buffer.from("--")) ||
+						suffix.equals(Buffer.from("\r\n"))
+					) {
+						await writeBytes(this.pending.subarray(0, markerIndex))
+						this.consume(markerIndex + marker.length + 2)
+						return {
+							kind: suffix.equals(Buffer.from("--")) ? "closing" : "next-part",
+							size,
+						}
+					}
+				}
+				// This only resembles a delimiter; preserve it as file data.
+				await writeBytes(this.pending.subarray(0, markerIndex + 1))
+				this.consume(markerIndex + 1)
+				continue
+			}
+			if (this.ended) {
+				await writeBytes(this.consume(this.pending.length))
+				throw new InvalidMultipartError("Missing multipart closing boundary")
+			}
+			const maximumSuffixLength = Math.min(
+				this.pending.length,
+				marker.length - 1,
+			)
+			let possibleMarkerPrefixLength = 0
+			for (let length = maximumSuffixLength; length > 0; length -= 1) {
+				if (
+					this.pending
+						.subarray(this.pending.length - length)
+						.equals(marker.subarray(0, length))
+				) {
+					possibleMarkerPrefixLength = length
+					break
+				}
+			}
+			const safeLength = this.pending.length - possibleMarkerPrefixLength
+			if (safeLength > 0) {
+				await writeBytes(this.consume(safeLength))
+				continue
+			}
+			await this.fill(this.pending.length + 1)
+		}
+	}
+
+	async finish(): Promise<void> {
+		await this.fill(2)
+		if (this.pending.subarray(0, 2).equals(Buffer.from("\r\n"))) {
+			this.consume(2)
+		}
+		if (this.pending.length > 0) {
+			throw new InvalidMultipartError("Unexpected multipart epilogue")
+		}
+		while (!this.ended) {
+			const next = await this.iterator.next()
+			if (next.done) {
+				this.ended = true
+				break
+			}
+			if (next.value.length > 0) {
+				throw new InvalidMultipartError("Unexpected multipart epilogue")
+			}
+		}
+	}
+}
+
+interface StreamedMultipartFile {
+	name: string
+	mimeType: string
+	size: number
+}
+
+async function parseMultipartToFile(
+	req: IncomingMessage,
+	boundary: string,
+	write: (chunk: Buffer) => Promise<void>,
+	maxFileBytes: number,
+): Promise<StreamedMultipartFile> {
+	const reader = new MultipartReader(req)
+	await reader.expect(Buffer.from(`--${boundary}\r\n`))
+	const headerBlock = (
+		await reader.readUntil(Buffer.from("\r\n\r\n"), MAX_MULTIPART_HEADER_BYTES)
+	).toString("latin1")
+	const headers = new Map<string, string>()
+	for (const line of headerBlock.split("\r\n")) {
+		const separator = line.indexOf(":")
+		if (separator <= 0) {
+			throw new InvalidMultipartError("Malformed multipart header")
+		}
+		const headerName = line.slice(0, separator).trim().toLowerCase()
+		const headerValue = line.slice(separator + 1).trim()
+		if (
+			!/^[!#$%&'*+.^_`|~0-9a-z-]+$/i.test(headerName) ||
+			headers.has(headerName)
+		) {
+			throw new InvalidMultipartError("Duplicate or invalid multipart header")
+		}
+		headers.set(headerName, headerValue)
+	}
+	const disposition = headers.get("content-disposition")
+	if (!disposition) {
+		throw new InvalidMultipartError("Missing multipart disposition")
+	}
+	const nameMatch = disposition.match(/filename="([^"]+)"/)
+	const name = nameMatch ? nameMatch[1] : "file"
+	const mimeType = headers.get("content-type") ?? "application/octet-stream"
+	const fileBody = await reader.copyFileUntilBoundary(
+		Buffer.from(`\r\n--${boundary}`),
+		write,
+		maxFileBytes,
+	)
+	if (fileBody.kind !== "closing") {
+		throw new InvalidMultipartError("Only one uploaded file is supported")
+	}
+	await reader.finish()
+	return { name, mimeType, size: fileBody.size }
 }
 
 // ---------------------------------------------------------------------------
@@ -362,51 +748,148 @@ export async function handleFileUpload(
 	req: IncomingMessage,
 	res: ServerResponse,
 	uploadedBy: string,
+	options: { maxFileBytes?: number; maxAggregateBytes?: number } = {},
 ): Promise<void> {
 	if (!requireAuth(req, res)) return
-
+	const maxFileBytes = options.maxFileBytes ?? MAX_FILE_BYTES
+	let aggregateLimit: number
 	try {
-		const { name, mimeType: uploadedMimeType, data } = await parseMultipart(req)
+		aggregateLimit = getAggregateUploadQuotaBytes(options.maxAggregateBytes)
+	} catch {
+		res.setHeader("Connection", "close")
+		res.shouldKeepAlive = false
+		json(res, 500, { ok: false, error: "Invalid upload quota configuration" })
+		return
+	}
+	let boundary: string
+	try {
+		boundary = getMultipartBoundary(req, maxFileBytes)
+	} catch (error) {
+		res.setHeader("Connection", "close")
+		res.shouldKeepAlive = false
+		if (error instanceof PayloadTooLargeError) {
+			json(res, 413, { ok: false, error: error.message })
+		} else {
+			json(res, 400, { ok: false, error: "Invalid multipart upload" })
+		}
+		return
+	}
 
+	const clientId = getAuthenticatedClientId(req)
+	const releaseUploadSlot = acquireUploadSlot(clientId)
+	if (!releaseUploadSlot) {
+		res.setHeader("Connection", "close")
+		res.shouldKeepAlive = false
+		res.setHeader("Retry-After", "1")
+		json(res, 429, { ok: false, error: "Too many concurrent uploads" })
+		return
+	}
+
+	let targetDir: string | null = null
+	let ownsTargetDir = false
+	let temporaryPath: string | null = null
+	let completedPath: string | null = null
+	let quotaReservation: UploadQuotaReservation | null = null
+	let fileHandle: Awaited<ReturnType<typeof fs.promises.open>> | null = null
+	let published = false
+	try {
 		const uploadDir = getUploadDir()
-		const realUploadDir = await fs.promises.realpath(uploadDir)
-		if (!(await fs.promises.stat(realUploadDir)).isDirectory()) {
+		const resolvedUploadRoot = await fs.promises.realpath(uploadDir)
+		if (!(await fs.promises.stat(resolvedUploadRoot)).isDirectory()) {
 			throw new Error("Shared directory is unavailable")
 		}
-		// Normalize Windows slashes and extract safe basename
+
+		const id = randomUUID()
+		const uploadTargetDir = path.join(resolvedUploadRoot, id)
+		targetDir = uploadTargetDir
+		const reservation = await reserveUploadQuota(
+			resolvedUploadRoot,
+			uploadTargetDir,
+			aggregateLimit,
+		)
+		quotaReservation = reservation
+		await fs.promises.mkdir(uploadTargetDir, { mode: 0o700 })
+		ownsTargetDir = true
+		await registerUploadDirectory(reservation)
+		const uploadTemporaryPath = path.join(
+			uploadTargetDir,
+			`.${randomUUID()}.upload`,
+		)
+		temporaryPath = uploadTemporaryPath
+		fileHandle = await fs.promises.open(uploadTemporaryPath, "wx", 0o600)
+		const uploadHandle = fileHandle
+		const {
+			name,
+			mimeType: uploadedMimeType,
+			size,
+		} = await parseMultipartToFile(
+			req,
+			boundary,
+			async (chunk) => {
+				reserveUploadBytes(reservation, chunk.length, aggregateLimit)
+				let offset = 0
+				while (offset < chunk.length) {
+					const result = await uploadHandle.write(
+						chunk,
+						offset,
+						chunk.length - offset,
+						null,
+					)
+					if (result.bytesWritten <= 0) {
+						throw new Error("Upload file write made no progress")
+					}
+					offset += result.bytesWritten
+				}
+			},
+			maxFileBytes,
+		)
+		// Normalize Windows slashes and extract the safe basename after parsing.
 		const normalizedName = name.replace(/\\/g, "/")
 		const safeName = path.basename(normalizedName)
 		if (!safeName || safeName === "." || safeName === "..") {
 			json(res, 400, { ok: false, error: "Invalid file name" })
 			return
 		}
-		const mimeType = getSafeMimeType(uploadedMimeType, safeName)
 
-		const id = randomUUID()
-		const targetDir = path.join(realUploadDir, id)
-		await fs.promises.mkdir(targetDir, { mode: 0o700 })
-		const filePath = path.join(targetDir, safeName)
-		const temporaryPath = path.join(targetDir, `.${randomUUID()}.upload`)
-		let uploadedStat: fs.Stats
-		try {
-			// Exclusive temporary creation plus rename keeps each upload isolated.
-			await fs.promises.writeFile(temporaryPath, data, {
-				flag: "wx",
-				mode: 0o600,
-			})
-			await fs.promises.rename(temporaryPath, filePath)
-			uploadedStat = await fs.promises.stat(filePath)
-		} catch (err) {
-			await fs.promises.rm(temporaryPath, { force: true }).catch(() => {})
-			await fs.promises.unlink(filePath).catch(() => {})
-			await fs.promises.rmdir(targetDir).catch(() => {})
-			throw err
-		}
+		const mimeType = getSafeMimeType(uploadedMimeType, safeName)
+		const filePath = path.join(uploadTargetDir, safeName)
+		completedPath = filePath
+		await fileHandle.close()
+		fileHandle = null
+		const uploadedStat = await withUploadQuotaLock(
+			resolvedUploadRoot,
+			async () => {
+				let currentRoot: string
+				try {
+					currentRoot = await fs.promises.realpath(getUploadDir())
+				} catch {
+					throw new UploadRootChangedError()
+				}
+				if (currentRoot !== resolvedUploadRoot)
+					throw new UploadRootChangedError()
+				// The destination directory is unique to this upload and created exclusively.
+				await fs.promises.rename(uploadTemporaryPath, filePath)
+				temporaryPath = null
+				const stat = await fs.promises.stat(filePath)
+				if (!stat.isFile() || stat.size !== reservation.bytes) {
+					throw new Error("Uploaded file size changed before publication")
+				}
+				const quotaState = getUploadQuotaState(resolvedUploadRoot)
+				quotaState.reservedBytes = Math.max(
+					0,
+					quotaState.reservedBytes - reservation.bytes,
+				)
+				quotaState.persistedBytes += stat.size
+				quotaState.activeDirectories.delete(uploadTargetDir)
+				reservation.released = true
+				return stat
+			},
+		)
 		const file: SharedFile = {
 			id,
 			name: safeName,
 			mimeType,
-			size: data.length,
+			size,
 			uploadedAt: Date.now(),
 			uploadedBy,
 			diskPath: filePath,
@@ -414,16 +897,15 @@ export async function handleFileUpload(
 			inode: uploadedStat.ino,
 		}
 		fileStore.set(id, file)
-		logger.info(
-			`File uploaded to ${filePath} (${data.length} bytes) by ${uploadedBy}`,
-		)
+		published = true
+		logger.info(`File uploaded to ${filePath} (${size} bytes) by ${uploadedBy}`)
 
 		// Notify all SSE subscribers
 		broadcastFileEvent({
 			type: "incoming-file",
 			fileId: id,
 			name: safeName,
-			size: data.length,
+			size,
 			mimeType,
 			uploadedAt: file.uploadedAt,
 			uploadedBy,
@@ -432,11 +914,43 @@ export async function handleFileUpload(
 		json(res, 200, { ok: true, fileId: id, path: filePath })
 	} catch (err) {
 		logger.error(`File upload error: ${String(err)}`)
+		if (res.destroyed || res.writableEnded) return
+		// The unread request body is abandoned; close the connection after the response.
+		res.setHeader("Connection", "close")
+		res.shouldKeepAlive = false
 		if (err instanceof PayloadTooLargeError) {
 			json(res, 413, { ok: false, error: err.message })
-			return
+		} else if (err instanceof AggregateQuotaExceededError) {
+			json(res, 507, { ok: false, error: err.message })
+		} else if (err instanceof UploadQuotaUnavailableError) {
+			json(res, 503, { ok: false, error: err.message })
+		} else if (err instanceof UploadRootChangedError) {
+			json(res, 409, { ok: false, error: err.message })
+		} else if (err instanceof InvalidMultipartError) {
+			json(res, 400, { ok: false, error: "Invalid multipart upload" })
+		} else {
+			json(res, 400, { ok: false, error: "Failed to upload file" })
 		}
-		json(res, 400, { ok: false, error: "Failed to upload file" })
+	} finally {
+		try {
+			if (fileHandle) await fileHandle.close().catch(() => {})
+			if (!published) {
+				if (temporaryPath) {
+					await fs.promises.rm(temporaryPath, { force: true }).catch(() => {})
+				}
+				if (completedPath) {
+					await fs.promises.unlink(completedPath).catch(() => {})
+				}
+				if (targetDir && ownsTargetDir) {
+					await fs.promises
+						.rm(targetDir, { recursive: true, force: true })
+						.catch(() => {})
+				}
+			}
+		} finally {
+			if (quotaReservation) await releaseUploadQuota(quotaReservation)
+			releaseUploadSlot()
+		}
 	}
 }
 
@@ -815,21 +1329,42 @@ export async function handleFileDelete(
 	const activeRoots = await getAllowedPathRoots()
 	const resolution = await resolveAllowedPath(file.diskPath, activeRoots)
 	if (resolution.kind === "allowed") {
+		const accountingRoot = activeRoots.find((root) =>
+			isWithinDirectory(root.realPath, resolution.path),
+		)?.realPath
+		const removeUploadedFile = async () => {
+			try {
+				const stat = await fs.promises.lstat(file.diskPath)
+				if (
+					stat.isFile() &&
+					stat.dev === file.device &&
+					stat.ino === file.inode
+				) {
+					await fs.promises.unlink(file.diskPath)
+					if (accountingRoot) {
+						const quotaState = uploadQuotaStates.get(accountingRoot)
+						if (quotaState) {
+							quotaState.persistedBytes = Math.max(
+								0,
+								quotaState.persistedBytes - stat.size,
+							)
+						}
+					}
+					await fs.promises.rmdir(path.dirname(file.diskPath)).catch(() => {})
+				}
+			} catch (error) {
+				if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error
+			}
+		}
 		try {
-			const stat = await fs.promises.lstat(file.diskPath)
-			if (
-				stat.isFile() &&
-				stat.dev === file.device &&
-				stat.ino === file.inode
-			) {
-				await fs.promises.unlink(file.diskPath)
-				await fs.promises.rmdir(path.dirname(file.diskPath)).catch(() => {})
+			if (accountingRoot) {
+				await withUploadQuotaLock(accountingRoot, removeUploadedFile)
+			} else {
+				await removeUploadedFile()
 			}
-		} catch (error) {
-			if ((error as NodeJS.ErrnoException).code !== "ENOENT") {
-				json(res, 500, { error: "Failed to delete shared file" })
-				return
-			}
+		} catch {
+			json(res, 500, { error: "Failed to delete shared file" })
+			return
 		}
 	}
 	fileStore.delete(fileId)
