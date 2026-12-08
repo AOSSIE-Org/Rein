@@ -78,7 +78,9 @@ describe("useWebRtcStream cleanup lifecycle", () => {
 
 	afterEach(() => {
 		cleanup()
+		vi.useRealTimers()
 		vi.unstubAllGlobals()
+		vi.restoreAllMocks()
 	})
 
 	it("calls unregisterDataChannels when the hook unmounts immediately (cancellation)", () => {
@@ -219,5 +221,137 @@ describe("useWebRtcStream cleanup lifecycle", () => {
 		// Reference should not change to a new MediaStream instance
 		expect(result.current.videoStream).toBe(streamAfterVideo)
 		expect(initialStream.addTrack).toHaveBeenCalledWith(audioTrack)
+	})
+
+	it("ignores stale in-flight getStats() resolving after reconnect starts a new connection", async () => {
+		vi.useFakeTimers()
+		const { result } = renderHook(() =>
+			useWebRtcStream({ token: "test-token" }),
+		)
+
+		await act(async () => {
+			await vi.advanceTimersByTimeAsync(0)
+		})
+
+		const pc1 = lastCreatedPc
+		expect(pc1).not.toBeNull()
+
+		let resolveInFlightFreezeStats:
+			| ((stats: Map<string, unknown>) => void)
+			| null = null
+		let calls = 0
+		pc1?.getStats.mockImplementation(() => {
+			calls += 1
+			if (calls <= 8) {
+				return Promise.resolve(
+					new Map([
+						[
+							"inbound-video",
+							{ type: "inbound-rtp", kind: "video", bytesReceived: 1000 },
+						],
+					]),
+				)
+			}
+			return new Promise((resolve) => {
+				resolveInFlightFreezeStats = resolve
+			})
+		})
+
+		await act(async () => {
+			const ontrack = pc1?.ontrack as (ev: unknown) => void
+			ontrack?.({
+				track: { id: "video-1", kind: "video" },
+				streams: [new MockMediaStream()],
+			})
+		})
+		await act(async () => {
+			await vi.advanceTimersByTimeAsync(16_000)
+		})
+		expect(pc1?.close).not.toHaveBeenCalled()
+
+		await act(async () => {
+			await vi.advanceTimersByTimeAsync(2000)
+			expect(resolveInFlightFreezeStats).not.toBeNull()
+			result.current.reconnect()
+			await vi.advanceTimersByTimeAsync(0)
+		})
+
+		const pc2 = lastCreatedPc
+		expect(pc2).not.toBeNull()
+		expect(pc2).not.toBe(pc1)
+
+		await act(async () => {
+			const ontrack = pc2?.ontrack as (ev: unknown) => void
+			ontrack?.({
+				track: { id: "video-2", kind: "video" },
+				streams: [new MockMediaStream()],
+			})
+		})
+		expect(result.current.trackActive).toBe(true)
+
+		await act(async () => {
+			resolveInFlightFreezeStats?.(
+				new Map([
+					[
+						"inbound-video",
+						{ type: "inbound-rtp", kind: "video", bytesReceived: 1000 },
+					],
+				]),
+			)
+			await Promise.resolve()
+		})
+
+		expect(pc2?.close).not.toHaveBeenCalled()
+		expect(result.current.trackActive).toBe(true)
+	})
+
+	it("triggers recovery on a genuine >15s video freeze on the active connection", async () => {
+		vi.useFakeTimers()
+		const { result } = renderHook(() =>
+			useWebRtcStream({ token: "test-token" }),
+		)
+
+		await act(async () => {
+			await vi.advanceTimersByTimeAsync(0)
+		})
+
+		const pc1 = lastCreatedPc
+		expect(pc1).not.toBeNull()
+		pc1?.getStats.mockImplementation(async () => {
+			return new Map([
+				[
+					"inbound-video",
+					{ type: "inbound-rtp", kind: "video", bytesReceived: 1000 },
+				],
+			])
+		})
+
+		await act(async () => {
+			const ontrack = pc1?.ontrack as (ev: unknown) => void
+			ontrack?.({
+				track: { id: "video-1", kind: "video" },
+				streams: [new MockMediaStream()],
+			})
+		})
+
+		await act(async () => {
+			await vi.advanceTimersByTimeAsync(2000)
+		})
+		expect(pc1?.close).not.toHaveBeenCalled()
+
+		await act(async () => {
+			await vi.advanceTimersByTimeAsync(16_000)
+		})
+
+		expect(console.warn).toHaveBeenCalledWith(
+			"[WebRTC] Video freeze detected – reconnecting…",
+		)
+		expect(pc1?.close).toHaveBeenCalledTimes(1)
+		expect(result.current.trackActive).toBe(false)
+
+		await act(async () => {
+			await vi.advanceTimersByTimeAsync(2000)
+		})
+		expect(lastCreatedPc).not.toBe(pc1)
 	})
 })
