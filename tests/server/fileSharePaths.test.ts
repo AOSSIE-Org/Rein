@@ -1677,6 +1677,7 @@ describe("file share filesystem path boundaries", () => {
 				{
 					env: {
 						...process.env,
+						HOME: path.join(tempDir, "fifo-home"),
 						REIN_FIFO_CONFIG_DIR: dataDir,
 						REIN_FIFO_PATH: fifoPath,
 					},
