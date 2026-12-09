@@ -171,7 +171,7 @@ export async function handleConfigUpdate(
 
 	const persistedFields: Partial<ServerConfig> = {}
 	if ("framerate" in config) persistedFields.framerate = framerate ?? null
-	if (resolvedUploadDir && isLocalRequest) {
+	if (resolvedUploadDir && isLocalRequest && uploadDirChanged) {
 		persistedFields.uploadDir = resolvedUploadDir
 	}
 	if ("streamQuality" in config) {

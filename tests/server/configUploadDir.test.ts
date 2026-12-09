@@ -218,6 +218,71 @@ describe("config upload directory access", () => {
 		expect(loadServerConfig().uploadDir).toBe(target)
 	})
 
+	it("does not save a stale unchanged uploadDir from a queued tokenless request", async () => {
+		const configModule = await import("@/utils/configHelper.ts")
+		const originalLock = configModule.withServerConfigLock
+		let releaseLock = () => {}
+		let signalLockEntered = () => {}
+		const blocked = new Promise<void>((resolve) => {
+			releaseLock = resolve
+		})
+		const lockEntered = new Promise<void>((resolve) => {
+			signalLockEntered = resolve
+		})
+		const blocker = originalLock(async () => {
+			signalLockEntered()
+			await blocked
+		})
+		await lockEntered
+
+		let queuedUpdates = 0
+		let signalFirstQueuedUpdate = () => {}
+		let signalSecondQueuedUpdate = () => {}
+		const firstQueuedUpdate = new Promise<void>((resolve) => {
+			signalFirstQueuedUpdate = resolve
+		})
+		const secondQueuedUpdate = new Promise<void>((resolve) => {
+			signalSecondQueuedUpdate = resolve
+		})
+		vi.spyOn(configModule, "withServerConfigLock").mockImplementation(
+			(operation) => {
+				queuedUpdates += 1
+				if (queuedUpdates === 1) signalFirstQueuedUpdate()
+				if (queuedUpdates === 2) signalSecondQueuedUpdate()
+				return originalLock(operation)
+			},
+		)
+
+		const target = path.join(tempDir, "authorized-share")
+		const authorizedUpdate = runUpdate({ uploadDir: target }, "127.0.0.1")
+		const tokenlessUpdate = (async () => {
+			await firstQueuedUpdate
+			return runUpdate(
+				{ uploadDir: path.join(tempDir, "initial-share"), sensitivity: 0.4 },
+				"127.0.0.1",
+				{ origin: "http://localhost" },
+			)
+		})()
+
+		try {
+			await secondQueuedUpdate
+		} finally {
+			releaseLock()
+		}
+
+		const [authorizedResult, tokenlessResult] = await Promise.all([
+			authorizedUpdate,
+			tokenlessUpdate,
+			blocker,
+		])
+		expect(authorizedResult.response.statusCode).toBe(200)
+		expect(tokenlessResult.response.statusCode).toBe(200)
+		expect(loadServerConfig().uploadDir).toBe(target)
+		expect(tokenlessResult.updateRuntimeConfig).toHaveBeenCalledWith({
+			sensitivity: 0.4,
+		})
+	})
+
 	it("retains the current directory when a requested replacement is unusable", async () => {
 		const currentDir = loadServerConfig().uploadDir
 		const blockingFile = path.join(tempDir, "blocking-file")
