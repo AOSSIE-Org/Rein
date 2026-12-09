@@ -3,22 +3,23 @@ import { createRequire } from "node:module"
 import { describe, expect, it, vi } from "vitest"
 
 const require = createRequire(import.meta.url)
-const { buildLaunchConfig, launchElectron } = require("../../electron/launch.cjs") as {
-	buildLaunchConfig: (
-		argv?: string[],
-		baseEnv?: Record<string, string | undefined>,
-	) => { args: string[]; env: Record<string, string | undefined> }
-	launchElectron: (
-		argv: string[],
-		baseEnv: Record<string, string | undefined>,
-		spawnFn: (
-			bin: string,
-			args: string[],
-			opts: { stdio: string; env: Record<string, string | undefined> },
-		) => EventEmitter & { killed: boolean; kill: (sig?: string) => void },
-		proc: EventEmitter & { exit: (code: number) => void },
-	) => EventEmitter
-}
+const { buildLaunchConfig, launchElectron } =
+	require("../../electron/launch.cjs") as {
+		buildLaunchConfig: (
+			argv?: string[],
+			baseEnv?: Record<string, string | undefined>,
+		) => { args: string[]; env: Record<string, string | undefined> }
+		launchElectron: (
+			argv: string[],
+			baseEnv: Record<string, string | undefined>,
+			spawnFn: (
+				bin: string,
+				args: string[],
+				opts: { stdio: string; env: Record<string, string | undefined> },
+			) => EventEmitter & { killed: boolean; kill: (sig?: string) => void },
+			proc: EventEmitter & { exit: (code: number) => void },
+		) => EventEmitter
+	}
 
 describe("electron/launch.cjs", () => {
 	it("removes ELECTRON_RUN_AS_NODE and preserves other env vars", () => {

@@ -28,24 +28,23 @@ Module._load = function (request: string, parent: unknown, isMain: boolean) {
 	return origLoad.call(this, request, parent, isMain)
 }
 
-const { getDevServerUrl, resolveServerPath, resolveIconPath } = require(
-	"../../electron/main.cjs",
-) as {
-	getDevServerUrl: (
-		isPackaged?: boolean,
-		env?: Record<string, string | undefined>,
-	) => string | undefined
-	resolveServerPath: (
-		resourcesPath?: string,
-		baseDir?: string,
-		existsSyncFn?: (p: string) => boolean,
-	) => string
-	resolveIconPath: (
-		resourcesPath?: string,
-		baseDir?: string,
-		existsSyncFn?: (p: string) => boolean,
-	) => string | undefined
-}
+const { getDevServerUrl, resolveServerPath, resolveIconPath } =
+	require("../../electron/main.cjs") as {
+		getDevServerUrl: (
+			isPackaged?: boolean,
+			env?: Record<string, string | undefined>,
+		) => string | undefined
+		resolveServerPath: (
+			resourcesPath?: string,
+			baseDir?: string,
+			existsSyncFn?: (p: string) => boolean,
+		) => string
+		resolveIconPath: (
+			resourcesPath?: string,
+			baseDir?: string,
+			existsSyncFn?: (p: string) => boolean,
+		) => string | undefined
+	}
 
 Module._load = origLoad
 
