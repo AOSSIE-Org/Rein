@@ -67,35 +67,47 @@ function waitForServer(url, timeoutMs = 30000, requestTimeoutMs = 3000) {
   });
 }
 
-function resolveServerPath() {
+function getDevServerUrl(isPackaged = app.isPackaged, env = process.env) {
+  return !isPackaged && env.VITE_DEV_SERVER_URL ? env.VITE_DEV_SERVER_URL : undefined;
+}
+
+function resolveServerPath(
+  resourcesPath = process.resourcesPath || '',
+  baseDir = path.join(__dirname, '..'),
+  existsSyncFn = fs.existsSync
+) {
   const packagedPath = path.join(
-    process.resourcesPath,
+    resourcesPath,
     'app.asar.unpacked',
     '.output',
     'server',
     'index.mjs'
   );
-  if (fs.existsSync(packagedPath)) return packagedPath;
+  if (existsSyncFn(packagedPath)) return packagedPath;
 
-  const localBuildPath = path.join(__dirname, '..', '.output', 'server', 'index.mjs');
-  if (fs.existsSync(localBuildPath)) return localBuildPath;
+  const localBuildPath = path.join(baseDir, '.output', 'server', 'index.mjs');
+  if (existsSyncFn(localBuildPath)) return localBuildPath;
 
   return packagedPath;
 }
 
-function resolveIconPath() {
+function resolveIconPath(
+  resourcesPath = process.resourcesPath || '',
+  baseDir = path.join(__dirname, '..'),
+  existsSyncFn = fs.existsSync
+) {
   const packagedIcon = path.join(
-    process.resourcesPath,
+    resourcesPath,
     'app.asar.unpacked',
     '.output',
     'public',
     'app_icon',
     'Icon512.png'
   );
-  if (fs.existsSync(packagedIcon)) return packagedIcon;
+  if (existsSyncFn(packagedIcon)) return packagedIcon;
 
-  const localIcon = path.join(__dirname, '..', 'public', 'app_icon', 'Icon512.png');
-  return fs.existsSync(localIcon) ? localIcon : undefined;
+  const localIcon = path.join(baseDir, 'public', 'app_icon', 'Icon512.png');
+  return existsSyncFn(localIcon) ? localIcon : undefined;
 }
 
 function startServer() {
@@ -167,7 +179,7 @@ function createWindow() {
     icon: iconPath,
   });
 
-  const targetUrl = process.env.VITE_DEV_SERVER_URL || `http://localhost:${serverPort}`;
+  const targetUrl = getDevServerUrl() || `http://localhost:${serverPort}`;
   mainWindow.loadURL(targetUrl);
 
   mainWindow.webContents.on('did-fail-load', (_e, code, desc) => {
@@ -176,7 +188,7 @@ function createWindow() {
 }
 
 app.whenReady().then(async () => {
-  if (!process.env.VITE_DEV_SERVER_URL) {
+  if (!getDevServerUrl()) {
     try {
       await startServer();
     } catch (err) {
@@ -193,3 +205,5 @@ app.on('window-all-closed', () => {
   if (serverProcess) serverProcess.kill();
   if (process.platform !== 'darwin') app.quit();
 });
+
+module.exports = { getDevServerUrl, resolveServerPath, resolveIconPath };
