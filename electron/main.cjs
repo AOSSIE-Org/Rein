@@ -67,15 +67,40 @@ function waitForServer(url, timeoutMs = 30000, requestTimeoutMs = 3000) {
   });
 }
 
+function resolveServerPath() {
+  const packagedPath = path.join(
+    process.resourcesPath,
+    'app.asar.unpacked',
+    '.output',
+    'server',
+    'index.mjs'
+  );
+  if (fs.existsSync(packagedPath)) return packagedPath;
+
+  const localBuildPath = path.join(__dirname, '..', '.output', 'server', 'index.mjs');
+  if (fs.existsSync(localBuildPath)) return localBuildPath;
+
+  return packagedPath;
+}
+
+function resolveIconPath() {
+  const packagedIcon = path.join(
+    process.resourcesPath,
+    'app.asar.unpacked',
+    '.output',
+    'public',
+    'app_icon',
+    'Icon512.png'
+  );
+  if (fs.existsSync(packagedIcon)) return packagedIcon;
+
+  const localIcon = path.join(__dirname, '..', 'public', 'app_icon', 'Icon512.png');
+  return fs.existsSync(localIcon) ? localIcon : undefined;
+}
+
 function startServer() {
   return new Promise((resolve, reject) => {
-    const serverPath = path.join(
-      process.resourcesPath,
-      'app.asar.unpacked',
-      '.output',
-      'server',
-      'index.mjs'
-    );
+    const serverPath = resolveServerPath();
 
     if (!fs.existsSync(serverPath)) {
       const msg = `Server not found: ${serverPath}`;
@@ -133,23 +158,17 @@ function startServer() {
 function createWindow() {
   if (mainWindow) return;
 
-  const iconPath = path.join(
-    process.resourcesPath,
-    'app.asar.unpacked',
-    '.output',
-    'public',
-    'app_icon',
-    'Icon512.png'
-  );
+  const iconPath = resolveIconPath();
 
   mainWindow = new BrowserWindow({
     width: 1200,
     height: 800,
     show: true,
-    icon: fs.existsSync(iconPath) ? iconPath : undefined,
+    icon: iconPath,
   });
 
-  mainWindow.loadURL(`http://localhost:${serverPort}`);
+  const targetUrl = process.env.VITE_DEV_SERVER_URL || `http://localhost:${serverPort}`;
+  mainWindow.loadURL(targetUrl);
 
   mainWindow.webContents.on('did-fail-load', (_e, code, desc) => {
     process.stdout.write(`[LOAD FAILED] ${code} ${desc}\n`);
@@ -157,13 +176,15 @@ function createWindow() {
 }
 
 app.whenReady().then(async () => {
-  try {
-    await startServer();
-  } catch (err) {
-    process.stdout.write(`[FATAL] Server failed to start: ${err.message}\n`);
-    dialog.showErrorBox('Rein failed to start', err.message);
-    app.quit();
-    return;
+  if (!process.env.VITE_DEV_SERVER_URL) {
+    try {
+      await startServer();
+    } catch (err) {
+      process.stdout.write(`[FATAL] Server failed to start: ${err.message}\n`);
+      dialog.showErrorBox('Rein failed to start', err.message);
+      app.quit();
+      return;
+    }
   }
   createWindow();
 });
