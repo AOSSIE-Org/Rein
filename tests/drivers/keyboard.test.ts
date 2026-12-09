@@ -2,6 +2,8 @@ import type { UinputDevice } from "@imxade/inject/linux"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { LinuxKeyboard } from "../../src/server/drivers/linux/keyboard.ts"
 
+type MockDevice = Pick<UinputDevice, "emit" | "sync">
+
 describe("Keyboard unmapped key fallback", () => {
 	beforeEach(() => {
 		vi.spyOn(console, "warn").mockImplementation(() => {})
@@ -12,10 +14,10 @@ describe("Keyboard unmapped key fallback", () => {
 	})
 
 	describe("LinuxKeyboard", () => {
-		const mockDevice = {
+		const mockDevice: MockDevice = {
 			emit: vi.fn(),
 			sync: vi.fn(),
-		} as unknown as UinputDevice
+		}
 
 		it("calls injectText for unmapped single characters except on release", () => {
 			const keyboard = new LinuxKeyboard(mockDevice)

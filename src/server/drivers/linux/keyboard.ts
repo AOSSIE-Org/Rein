@@ -11,9 +11,9 @@ import { LINUX_KEY_MAP } from "../keyMap.ts"
 import { resolveChar } from "../utils.ts"
 
 export class LinuxKeyboard {
-	private device: UinputDevice
+	private device: Pick<UinputDevice, "emit" | "sync">
 
-	constructor(device: UinputDevice) {
+	constructor(device: Pick<UinputDevice, "emit" | "sync">) {
 		this.device = device
 	}
 
