@@ -1,16 +1,16 @@
 import { EventEmitter } from "node:events"
 import type { IncomingMessage, ServerResponse } from "node:http"
 import { describe, expect, it, vi } from "vitest"
-import type { WebRTCManager } from "../webRTC.ts"
+import type { WebRTCManager } from "@/server/signalling/webRTC.ts"
 import {
 	handleAnswer,
 	handleIce,
 	handleOffer,
 	handleSessionDelete,
 	handleSessionSSE,
-} from "./rtc.ts"
+} from "@/server/signalling/handlers/rtc.ts"
 
-vi.mock("../../../utils/logger.ts", () => ({
+vi.mock("@/utils/logger.ts", () => ({
 	default: { info: vi.fn(), error: vi.fn(), warn: vi.fn() },
 }))
 

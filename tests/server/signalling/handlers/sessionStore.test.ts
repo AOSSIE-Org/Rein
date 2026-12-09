@@ -7,9 +7,9 @@ import {
 	pushSessionEvent,
 	snapshotSessions,
 	type ClientSession,
-} from "./sessionStore.ts"
+} from "@/server/signalling/handlers/sessionStore.ts"
 
-vi.mock("../../../utils/logger.ts", () => ({
+vi.mock("@/utils/logger.ts", () => ({
 	default: { info: vi.fn(), error: vi.fn(), warn: vi.fn() },
 }))
 
