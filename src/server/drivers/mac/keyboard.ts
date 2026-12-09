@@ -103,27 +103,20 @@ function postMediaKeyEvent(keyType: number): void {
 		return
 	}
 
-	// Allocate both events before posting either — a down without a matching
-	// up would leave the media key stuck, so if either allocation fails we
-	// release whatever was already allocated and bail out.
-	const downData = (keyType << 16) | (0x0a << 8) // flags=0xa = key-down
+	// Key-down: data = (keyType << 16) | (0xa << 8)   [flags=0xa = key-down]
+	const downData = (keyType << 16) | (0x0a << 8)
 	const downRef = _CGEventCreate(null) as bigint | number | null
 	if (!downRef) return
-
-	const upData = (keyType << 16) | (0x0b << 8) // flags=0xb = key-up
-	const upRef = _CGEventCreate(null) as bigint | number | null
-	if (!upRef) {
-		_CFRelease(downRef)
-		return
-	}
-
-	// Both events allocated — set fields then post down followed by up
 	_CGEventSetType(downRef, NX_SYSDEFINED)
 	_CGEventSetIntegerValueField(downRef, 131, NX_SUBTYPE_AUX) // field 131 = eventSubtype
 	_CGEventSetIntegerValueField(downRef, 132, downData) // field 132 = eventData1
 	_CGEventPost(0, downRef)
 	_CFRelease(downRef)
 
+	// Key-up: data = (keyType << 16) | (0xb << 8)     [flags=0xb = key-up]
+	const upData = (keyType << 16) | (0x0b << 8)
+	const upRef = _CGEventCreate(null) as bigint | number | null
+	if (!upRef) return
 	_CGEventSetType(upRef, NX_SYSDEFINED)
 	_CGEventSetIntegerValueField(upRef, 131, NX_SUBTYPE_AUX)
 	_CGEventSetIntegerValueField(upRef, 132, upData)
@@ -147,9 +140,7 @@ export class MacKeyboard {
 		// Media transport keys need NX_SYSDEFINED events, not keyboard keycodes
 		const mediaType = MEDIA_KEY_MAP[lowerKey]
 		if (mediaType !== undefined) {
-			if (pos !== "RELEASE") {
-				postMediaKeyEvent(mediaType)
-			}
+			postMediaKeyEvent(mediaType)
 			return
 		}
 
@@ -157,7 +148,7 @@ export class MacKeyboard {
 		if (code !== undefined) {
 			if (pos !== "RELEASE") postKey(code, true)
 			if (pos !== "HOLD") postKey(code, false)
-		} else if (key.length === 1 && pos === "") {
+		} else if (key.length === 1) {
 			this.injectText(key)
 		} else {
 			console.warn("[MacKeyboard] Unknown key:", key)

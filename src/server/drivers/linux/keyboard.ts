@@ -28,7 +28,7 @@ export class LinuxKeyboard {
 				this.sendKeyEvent(code, KEY_RELEASE)
 			}
 			this.sync()
-		} else if (key.length === 1 && pos === "") {
+		} else if (key.length === 1 && pos !== "RELEASE") {
 			this.injectText(key)
 		} else {
 			console.warn("[LinuxKeyboard] Unknown key:", key)

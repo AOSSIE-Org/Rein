@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
-import { InputHandler } from "./InputHandler.ts"
-import type { PlatformInjector } from "./types.ts"
+import { InputHandler } from "../src/server/InputHandler.ts"
+import type { PlatformInjector } from "../src/server/types.ts"
 
 vi.mock("node:os", async (importOriginal) => {
 	const real = await importOriginal<typeof import("node:os")>()
