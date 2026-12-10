@@ -9,14 +9,17 @@ describe.runIf(
 )(
 	"Windows clipboard",
 	() => {
-		let saved = ""
+		// Reset per test: if the read fails, there is nothing to restore, and
+		// a previous test's value must not be written back.
+		let saved: string | null = null
 
 		beforeEach(async () => {
+			saved = null
 			saved = await getSystemClipboard()
 		})
 
 		afterEach(async () => {
-			await setSystemClipboard(saved)
+			if (saved !== null) await setSystemClipboard(saved)
 		})
 
 		it("round-trips non-ASCII text", async () => {
