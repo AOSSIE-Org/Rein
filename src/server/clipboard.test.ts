@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it } from "vitest"
+import { beforeEach, describe, expect, it } from "vitest"
 import { getSystemClipboard, setSystemClipboard } from "./clipboard.ts"
 
 // These run the real PowerShell clipboard commands and only restore plain
@@ -9,17 +9,11 @@ describe.runIf(
 )(
 	"Windows clipboard",
 	() => {
-		// Reset per test: if the read fails, there is nothing to restore, and
-		// a previous test's value must not be written back.
-		let saved: string | null = null
-
+		// The restore is registered only after the read succeeds, and each
+		// test restores its own value, never a previous test's.
 		beforeEach(async () => {
-			saved = null
-			saved = await getSystemClipboard()
-		})
-
-		afterEach(async () => {
-			if (saved !== null) await setSystemClipboard(saved)
+			const saved = await getSystemClipboard()
+			return () => setSystemClipboard(saved)
 		})
 
 		it("round-trips non-ASCII text", async () => {
