@@ -47,7 +47,7 @@ Search before you create. Avoid creating duplicate components, drivers, or utili
 | HTTP Route Handler | `src/server/signalling/server.ts`, `src/server/signalling/handlers/` |
 
 Keep modules focused
-One module, one job. Gesture processing belongs in `useTrackpadGesture`; WebRTC peer connection and HTTP + SSE signaling live in `WebRTCManager` and `useWebRtcStream`; input message sanitization and 8ms throttling belong in `InputHandler`; platform FFI bindings live in `src/server/drivers/`.
+One module, one job. Gesture processing belongs in `useTrackpadGesture`; HTTP + SSE signaling routes are dispatched in `src/server/signalling/server.ts` and handled in `src/server/signalling/handlers/rtc.ts`, while peer connection and session logic live in `WebRTCManager` (server) and `useWebRtcStream` (client); input message sanitization and 8ms throttling belong in `InputHandler`; platform FFI bindings live in `src/server/drivers/`.
 
 Types are not optional
 TypeScript strict mode is enabled. Type every export, input message payload (`InputMessage`), IPC interface, driver abstraction (`PlatformInjector`), and API contract. Do not introduce `any` types, and do not use `as` to suppress real type errors.
