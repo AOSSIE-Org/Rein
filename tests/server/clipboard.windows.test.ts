@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it } from "vitest"
-import { getSystemClipboard, setSystemClipboard } from "./clipboard.ts"
+import { getSystemClipboard, setSystemClipboard } from "@/server/clipboard.ts"
 
 // These run the real PowerShell clipboard commands and only restore plain
 // text, so they would wipe an image on the developer's clipboard. They run
