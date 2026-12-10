@@ -12,7 +12,9 @@ import {
 	ResponsiveContainer,
 } from "recharts"
 import { useClientLogs } from "../contexts/DebugContext"
+import { getClientAuthToken, withAuthToken } from "../utils/authToken"
 import { t } from "../utils/i18n"
+import { getAuthHeaders } from "../utils/net"
 
 export const Route = createFileRoute("/debug")({
 	component: DebugScreen,
@@ -81,7 +83,9 @@ function DebugScreen() {
 
 	const fetchServerState = useCallback(async () => {
 		try {
-			const res = await fetch("/api/debug/sessions")
+			const res = await fetch("/api/debug/sessions", {
+				headers: getAuthHeaders(getClientAuthToken() ?? undefined),
+			})
 			if (!res.ok) return
 			const data = (await res.json()) as ServerState
 			setServerState(data)
@@ -98,7 +102,10 @@ function DebugScreen() {
 	const serverLogIdRef = useRef(0)
 
 	useEffect(() => {
-		const sse = new EventSource("/api/debug/logs")
+		// EventSource cannot send headers, so the token goes in the query string.
+		const sse = new EventSource(
+			withAuthToken("/api/debug/logs", getClientAuthToken()),
+		)
 		sse.onopen = () => setSseConnected(true)
 		sse.onmessage = (event) => {
 			try {
