@@ -17,7 +17,7 @@ describe("validateUploadDir", () => {
 		const directory = fs.mkdtempSync(path.join(os.tmpdir(), "rein-upload-"))
 		temporaryDirectories.push(directory)
 
-		expect(validateUploadDir(directory)).toBe(path.resolve(directory))
+		expect(validateUploadDir(directory)).toBe(fs.realpathSync(directory))
 	})
 
 	it.each(["", os.homedir(), path.parse(process.cwd()).root])(
