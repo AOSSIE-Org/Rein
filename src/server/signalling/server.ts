@@ -141,6 +141,7 @@ export function attachSignalingRoutes(server: any): void {
 	}
 
 	const httpServer = server.httpServer || server
+	if (!storedHttpServer) registerShutdownHandlers()
 	storedHttpServer = httpServer
 
 	try {
@@ -628,7 +629,7 @@ export async function restartServer(): Promise<void> {
 	return restart
 }
 
-if (typeof process !== "undefined") {
+function registerShutdownHandlers(): void {
 	const handleExitSignal = async (signal: string) => {
 		logger.info(`Received ${signal}, shutting down server...`)
 		try {

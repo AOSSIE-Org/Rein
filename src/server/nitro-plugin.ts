@@ -6,6 +6,10 @@ import { attachSignalingRoutes } from "./signalling/server"
 
 // biome-ignore lint/suspicious/noExplicitAny: prototype patching requires any
 export default function (_nitroApp: any) {
+	// srvx sets this private loader while importing the bundle into Vite's
+	// preview server, where configurePreviewServer already attached signaling.
+	if (typeof Reflect.get(globalThis, "__srvxLoader__") === "function") return
+
 	const origListen = net.Server.prototype.listen
 	// biome-ignore lint/suspicious/noExplicitAny: prototype patching requires any
 	net.Server.prototype.listen = function (this: any, ...args: any[]) {
