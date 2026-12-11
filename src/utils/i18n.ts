@@ -103,6 +103,8 @@ export const i18n = {
 			sharedDirectoryHelp:
 				"Directory on the host server where files uploaded by connected devices will be stored.",
 			sharedDirectoryPlaceholder: "Default: Downloads/ReinShared",
+			invalidUploadDir:
+				"Choose an existing writable directory that is not the filesystem root or home directory.",
 			saveConfigFailed: "Failed to save configuration: {error}",
 			connectServerFailed: "Failed to connect to the server: {error}",
 			unknownError: "Unknown error",

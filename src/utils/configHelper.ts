@@ -44,6 +44,34 @@ export function getUploadDir(): string {
 	}
 }
 
+/** Return a safe, writable upload directory or null when the path is invalid. */
+export function validateUploadDir(rawDir: string): string | null {
+	const trimmedDir = rawDir.trim()
+	if (!trimmedDir || trimmedDir.includes("\0")) return null
+
+	const resolved = path.resolve(trimmedDir)
+
+	try {
+		if (!fs.statSync(resolved).isDirectory()) return null
+		const canonicalResolved = fs.realpathSync(resolved)
+		const canonicalHomeDir = fs.realpathSync(path.resolve(os.homedir()))
+		if (
+			canonicalResolved === path.parse(canonicalResolved).root ||
+			canonicalResolved === canonicalHomeDir
+		)
+			return null
+
+		const accessMode =
+			process.platform === "win32"
+				? fs.constants.W_OK
+				: fs.constants.W_OK | fs.constants.X_OK
+		fs.accessSync(canonicalResolved, accessMode)
+		return canonicalResolved
+	} catch {
+		return null
+	}
+}
+
 export function getServerConfigPath(): string | null {
 	const candidates: string[] = []
 
