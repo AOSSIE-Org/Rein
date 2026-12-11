@@ -430,7 +430,6 @@ export function attachSignalingRoutes(server: any): void {
 							uploadDir,
 							...inputConfig
 						} = config
-						webrtcManager?.updateConfig(inputConfig)
 						// GStreamer and server fields are persisted to writable config and take effect on restart
 						const gstFields: Partial<ServerConfig> = {}
 						if ("framerate" in config) gstFields.framerate = framerate ?? null
@@ -439,12 +438,13 @@ export function attachSignalingRoutes(server: any): void {
 							if (!validatedDir) {
 								json(res, 400, {
 									ok: false,
-									error: "uploadDir must be a writable directory other than the filesystem root or home directory",
+									error: "INVALID_UPLOAD_DIR",
 								})
 								return
 							}
 							gstFields.uploadDir = validatedDir
 						}
+						webrtcManager?.updateConfig(inputConfig)
 						if ("streamQuality" in config) {
 							const q = streamQuality
 							if (

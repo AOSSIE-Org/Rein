@@ -1,7 +1,7 @@
 import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
-import { afterEach, describe, expect, it } from "vitest"
+import { afterEach, describe, expect, it, vi } from "vitest"
 import { validateUploadDir } from "@/utils/configHelper.ts"
 
 const temporaryDirectories: string[] = []
@@ -35,5 +35,19 @@ describe("validateUploadDir", () => {
 
 		expect(validateUploadDir(path.join(directory, "missing"))).toBeNull()
 		expect(validateUploadDir(file)).toBeNull()
+	})
+
+	it("rejects an existing directory when access is denied", () => {
+		const directory = fs.mkdtempSync(path.join(os.tmpdir(), "rein-upload-"))
+		temporaryDirectories.push(directory)
+		const accessSpy = vi.spyOn(fs, "accessSync").mockImplementation(() => {
+			throw Object.assign(new Error("Permission denied"), { code: "EACCES" })
+		})
+
+		try {
+			expect(validateUploadDir(directory)).toBeNull()
+		} finally {
+			accessSpy.mockRestore()
+		}
 	})
 })

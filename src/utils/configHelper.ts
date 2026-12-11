@@ -50,13 +50,23 @@ export function validateUploadDir(rawDir: string): string | null {
 	if (!trimmedDir || trimmedDir.includes("\0")) return null
 
 	const resolved = path.resolve(trimmedDir)
-	const homeDir = path.resolve(os.homedir())
-	if (resolved === path.parse(resolved).root || resolved === homeDir) return null
 
 	try {
 		if (!fs.statSync(resolved).isDirectory()) return null
-		fs.accessSync(resolved, fs.constants.W_OK)
-		return resolved
+		const canonicalResolved = fs.realpathSync(resolved)
+		const canonicalHomeDir = fs.realpathSync(path.resolve(os.homedir()))
+		if (
+			canonicalResolved === path.parse(canonicalResolved).root ||
+			canonicalResolved === canonicalHomeDir
+		)
+			return null
+
+		const accessMode =
+			process.platform === "win32"
+				? fs.constants.W_OK
+				: fs.constants.W_OK | fs.constants.X_OK
+		fs.accessSync(canonicalResolved, accessMode)
+		return canonicalResolved
 	} catch {
 		return null
 	}

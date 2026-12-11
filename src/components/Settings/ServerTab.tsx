@@ -120,6 +120,19 @@ export function ServerTab({ ip, setIp, authToken }: ServerTabProps) {
 			portPayload = { frontendPort: port }
 		}
 		setServerConfigSaving(true)
+		const configPayload: {
+			frontendPort?: number
+			streamQuality: StreamQuality
+			framerate: number | null
+			uploadDir?: string
+		} = {
+			...portPayload,
+			streamQuality,
+			framerate,
+		}
+		if (uploadDir !== "" || loadedUploadDir !== "") {
+			configPayload.uploadDir = uploadDir
+		}
 		fetch("/api/config", {
 			method: "POST",
 			headers: {
@@ -127,12 +140,7 @@ export function ServerTab({ ip, setIp, authToken }: ServerTabProps) {
 				...getAuthHeaders(authToken),
 			},
 			redirect: "error",
-			body: JSON.stringify({
-				...portPayload,
-				streamQuality,
-				framerate,
-				uploadDir,
-			}),
+			body: JSON.stringify(configPayload),
 		})
 			.then((r) => r.json())
 			.then((data) => {
@@ -145,9 +153,13 @@ export function ServerTab({ ip, setIp, authToken }: ServerTabProps) {
 					setFrontendPort(trimmedPort)
 					if (trimmedPort !== "") setLoadedPort(trimmedPort)
 				} else {
+					const error =
+						data.error === "INVALID_UPLOAD_DIR"
+							? t("serverTab", "invalidUploadDir")
+							: data.error || t("serverTab", "unknownError")
 					alert(
 						t("serverTab", "saveConfigFailed", {
-							error: data.error || t("serverTab", "unknownError"),
+							error,
 						}),
 					)
 				}
