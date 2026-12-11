@@ -10,7 +10,7 @@ Supported host platforms are Windows and Linux. Scope development, testing, pack
 Four moving parts:
 
 - `src/` — React 19 + TypeScript frontend UI (TanStack Start/Router, Vite 8, Tailwind CSS v4, DaisyUI, Lucide React)
-- `src/server` — Node.js HTTP server & `werift` WebRTC engine (`src/server/webRTC.ts`), WebSocket signaling (`/ws`), UDP socket listener (`127.0.0.1:5004`), Koffi FFI input drivers
+- `src/server` — Node.js HTTP server & `werift` WebRTC engine (`src/server/signalling/webRTC.ts`), HTTP + SSE signaling (`/api/rtc/*`), UDP socket listener (`127.0.0.1:5004`), Koffi FFI input drivers
 - `src/server/gstreamer` — GStreamer process manager (`gst-launch-1.0` with `x264enc` + `udpsink`) and platform capture providers (DXGI, X11, Wayland Portal via `dbus-next`)
 - `electron` — Electron main process wrapper (`electron/main.cjs`), single-instance lock (`app.requestSingleInstanceLock()`), Nitro production server launcher
 
@@ -44,10 +44,10 @@ Search before you create. Avoid creating duplicate components, drivers, or utili
 | Platform Input Driver | `src/server/drivers/` (`linux/`, `windows/`) |
 | Key map translation | `src/server/drivers/keyMap.ts` |
 | Screen Capture Provider | `src/server/gstreamer/captureProvider.ts` |
-| HTTP Route Handler | `src/server/server.ts`, `src/server/api/apiHandlers.ts` |
+| HTTP Route Handler | `src/server/signalling/server.ts`, `src/server/signalling/handlers/` |
 
 Keep modules focused
-One module, one job. Gesture processing belongs in `useTrackpadGesture`; WebRTC peer connection and WebSocket signaling live in `WebRTCManager` and `useWebRtcStream`; input message sanitization and 8ms throttling belong in `InputHandler`; platform FFI bindings live in `src/server/drivers/`.
+One module, one job. Gesture processing belongs in `useTrackpadGesture`; HTTP + SSE signaling routes are dispatched in `src/server/signalling/server.ts` and handled in `src/server/signalling/handlers/rtc.ts`, while peer connection and session logic live in `WebRTCManager` (server) and `useWebRtcStream` (client); input message sanitization and 8ms throttling belong in `InputHandler`; platform FFI bindings live in `src/server/drivers/`.
 
 Types are not optional
 TypeScript strict mode is enabled. Type every export, input message payload (`InputMessage`), IPC interface, driver abstraction (`PlatformInjector`), and API contract. Do not introduce `any` types, and do not use `as` to suppress real type errors.
@@ -58,7 +58,7 @@ Use brief comments to explain non-obvious implementation reasons (e.g. FFI struc
 Rules that are not obvious from the code
 These are the mistakes agents make most often in this repository:
 
-- Never revert to dual peer connections or HTTP SSE signaling: Rein uses **`werift`** on the server with a **single `RTCPeerConnection`** per viewer session and **WebSocket signaling (`/ws`)**. Do not re-introduce dual peer connections (`videoPc`/`inputPc`) or HTTP SSE signaling.
+- Never revert to dual peer connections: Rein uses **`werift`** on the server with a **single `RTCPeerConnection`** per viewer session. Signaling is plain HTTP (`POST /api/rtc/offer`, `/api/rtc/answer`, `/api/rtc/ice`) plus Server-Sent Events (`GET /api/rtc/session-sse`); there is no WebSocket endpoint. Do not re-introduce dual peer connections (`videoPc`/`inputPc`).
 - Touch motion must use `input-unordered`: `move`, `scroll`, `zoom`, and `touch` events MUST be sent via `input-unordered` (`maxRetransmits: 0`). Routing motion events to `input-ordered` causes head-of-line blocking and latency spikes.
 - Do not modify local UDP relay port `5004`: GStreamer outputs RTP to `127.0.0.1:5004` (`RTP_HOST`, `RTP_PORT`). Changing this port requires updating `src/server/constants.ts` and `GstManager`.
 - Update runtime state on config changes: API updates to `POST /api/config` MUST call `WebRTCManager.updateConfig()` so active `InputHandler` instances receive updated sensitivity/scroll inversion without restarting the server. Never write directly to `src/server-config.json` in dev mode.
