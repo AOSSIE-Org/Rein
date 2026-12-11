@@ -73,7 +73,7 @@ What we expect:
 
 ### Prerequisites
 
-- [Node.js](https://nodejs.org/) (v18 or higher recommended)
+- [Node.js](https://nodejs.org/) (one of `^22.22.2`, `^24.15.0`, or `>=26.0.0`; required for installing the complete runtime dependency tree)
 - npm (comes with Node.js)
 - Access to Windows and Linux (either on bare metal or via VM) is expected for cross-platform validation.
 
