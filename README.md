@@ -157,7 +157,7 @@ Rein uses **WebRTC** for real-time communication instead of implementing a custo
 >
 > Rein uses a virtual input device (`/dev/uinput`) for keyboard and mouse injection.
 >
-> On Wayland, screen capture requires a working PipeWire + XDG Desktop Portal setup (typically provided by your desktop environment).
+> On Wayland, screen capture requires a working PipeWire + XDG Desktop Portal setup (typically provided by your desktop environment) and the GStreamer PipeWire plugin (`gstreamer1.0-pipewire` on Debian/Ubuntu, `gst-plugin-pipewire` on Arch, `pipewire-gstreamer` on Fedora; see [Prerequisites: GStreamer](#prerequisites-gstreamer)).
 >
 > Your user must also have permission to access `/dev/uinput`. A recommended setup is:
 >
@@ -209,7 +209,8 @@ sudo apt-get install -y \
   gstreamer1.0-plugins-good \
   gstreamer1.0-plugins-bad \
   gstreamer1.0-plugins-ugly \
-  gstreamer1.0-libav
+  gstreamer1.0-libav \
+  gstreamer1.0-pipewire
 ```
 
 **Linux (Arch / Manjaro)**
@@ -221,7 +222,8 @@ sudo pacman -S --needed \
   gst-plugins-good \
   gst-plugins-bad \
   gst-plugins-ugly \
-  gst-libav
+  gst-libav \
+  gst-plugin-pipewire
 ```
 
 **Linux (Fedora / RHEL)**
@@ -233,7 +235,8 @@ sudo dnf install -y \
   gstreamer1-plugins-good \
   gstreamer1-plugins-bad-free \
   gstreamer1-plugins-ugly \
-  gstreamer1-libav
+  gstreamer1-libav \
+  pipewire-gstreamer
 ```
 
 **Linux (NixOS)**
