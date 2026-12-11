@@ -1,0 +1,356 @@
+name: Prototype submission gate
+
+on:
+  # Match existing prototype-* branches during API reconciliation, regardless of year.
+  # Branch protection is recommended, not a prerequisite. Restrict direct writes to trusted maintainers;
+  # this gate validates PRs, not direct pushes or edits to the trusted default branch.
+  # A rename or deletion is accepted only inside the authenticated author's folder.
+  # PR events use trusted base-repository workflow code, never checkout or execute the head.
+  # GitHub Actions event policy must allow pull_request_target for immediate triggering.
+  pull_request_target:
+    branches: ['prototype-*']
+    types: [opened, synchronize, reopened, ready_for_review]
+  workflow_dispatch:
+  issue_comment:
+    types: [created, edited]
+  schedule:
+    - cron: '*/10 * * * *'
+  push:
+    branches: [main, master]
+    paths: ['.github/workflows/prototype-auto-merge.yml']
+
+permissions: {}
+
+concurrency:
+  group: prototype-submission-gate
+  cancel-in-progress: false
+
+jobs:
+  gate:
+    # Enabled by default; execute only from the trusted default branch.
+    if: >-
+      (github.event_name == 'pull_request_target' && startsWith(github.event.pull_request.base.ref, 'prototype-')) ||
+      (github.ref == format('refs/heads/{0}', github.event.repository.default_branch) &&
+      (github.event_name != 'issue_comment' || github.event.issue.pull_request != null))
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      pull-requests: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Validate metadata and squash merge
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import json, os, re, time, unicodedata
+          from urllib.request import Request, build_opener, HTTPRedirectHandler
+          from urllib.error import HTTPError
+          from urllib.parse import quote, urlencode
+
+          # No checkout, third-party actions, dependencies, shell interpolation,
+          # PR source execution, artifacts, caches, or additional secrets.
+          REPO = os.environ["GITHUB_REPOSITORY"]
+          REPO_ID = int(os.environ["GITHUB_REPOSITORY_ID"])
+          ROOT = "https://api.github.com/repos/" + REPO + "/"
+          BASE = re.compile(r"prototype-[A-Za-z0-9][A-Za-z0-9._-]*\Z")
+          LOGIN = re.compile(r"[A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?\Z")
+          SHA = re.compile(r"[0-9a-f]{40}\Z")
+          # Showcase videos up to 25 MiB are allowed within the 50 MiB total submission cap.
+          MAX_FILES, MAX_BLOB, MAX_TOTAL = 500, 25*1024*1024, 50*1024*1024
+          class Reject(Exception):
+              pass
+          class NoRedirect(HTTPRedirectHandler):
+              def redirect_request(self, *args, **kwargs):
+                  return None
+          opener = build_opener(NoRedirect())
+          def require(ok, reason):
+              if not ok:
+                  raise Reject(reason)
+          def api(path, method="GET", data=None):
+              payload = None if data is None else json.dumps(data).encode()
+              req = Request(ROOT+path if path else ROOT.rstrip("/"), data=payload, method=method, headers={
+                  "Authorization": "Bearer "+os.environ["GH_TOKEN"],
+                  "Accept": "application/vnd.github+json",
+                  "X-GitHub-Api-Version": "2022-11-28",
+                  "Content-Type": "application/json",
+              })
+              try:
+                  with opener.open(req, timeout=30) as resp:
+                      raw = resp.read(32*1024*1024+1)
+                      require(len(raw)<=32*1024*1024, "API response exceeds limit")
+                      return json.loads(raw)
+              except HTTPError as e:
+                  raise Reject("GitHub API refused request (HTTP %d)" % e.code) from None
+          def pages(path, limit):
+              out = []
+              for page in range(1, limit//100+2):
+                  batch = api(path+("&" if "?" in path else "?")+urlencode({"per_page":100,"page":page}))
+                  require(isinstance(batch,list),"Invalid pagination response")
+                  out.extend(batch)
+                  require(len(out)<=limit,"Pagination exceeds safety limit")
+                  if len(batch)<100:
+                      return out
+              raise Reject("Incomplete pagination")
+          def oid(v):
+              require(isinstance(v,str) and SHA.fullmatch(v),"Invalid object ID")
+              return v
+          def branch_sha(ref):
+              require(BASE.fullmatch(ref),"Not a prototype branch")
+              # GET only: never create, rename or update a ref.
+              b=api("git/ref/heads/"+quote(ref,safe=""))
+              require(b["ref"]=="refs/heads/"+ref and b["object"]["type"]=="commit","Missing existing base ref")
+              return oid(b["object"]["sha"])
+          def path_ok(path):
+              require(isinstance(path,str) and len(path.encode())<=512 and path==unicodedata.normalize("NFC",path),"Unsafe path")
+              parts=path.split("/")
+              require(all(p and p not in (".","..") and p.casefold()!=".git" and
+                          not p.endswith((" ",".")) and not any(ord(c)<32 or ord(c)==127 or c in '\\:*?"<>|' for c in p)
+                          for p in parts),"Unsafe path")
+              return parts
+          def tree(commit):
+              c=api("git/commits/"+oid(commit))
+              t=api("git/trees/"+oid(c["tree"]["sha"])+"?recursive=1")
+              require(t.get("truncated") is False and isinstance(t.get("tree"),list),"Incomplete Git tree")
+              result, folded = {}, {}
+              for item in t["tree"]:
+                  p=item["path"]
+                  # Compare case-folded prefixes to catch directory aliases too.
+                  for i in range(1,len(path_ok(p))+1):
+                      prefix="/".join(p.split("/")[:i])
+                      k=prefix.casefold()
+                      require(k not in folded or folded[k]==prefix,"Case-colliding path")
+                      folded[k]=prefix
+                  require(p not in result,"Duplicate tree path")
+                  if item["type"]=="tree":
+                      require(item["mode"]=="040000","Invalid tree mode")
+                      continue
+                  result[p]=(item["type"],item["mode"],oid(item["sha"]),item.get("size"))
+              return c,result
+          def isolated_base(entries):
+              require("README.md" in entries and "PROTOTYPE/[username]/.gitkeep" in entries,"Not an initialized submission lane")
+              for p,v in entries.items():
+                  parts=path_ok(p)
+                  require(v[0]=="blob" and v[1] in ("100644","100755"),"Unsupported base file mode")
+                  require(p in ("README.md","PROTOTYPE/[username]/.gitkeep") or
+                          (len(parts)>2 and parts[0]=="PROTOTYPE" and LOGIN.fullmatch(parts[1])),
+                          "Unexpected path on prototype base")
+          def changed_paths(files,prefix):
+              paths=set()
+              require(files,"Empty submission")
+              for f in files:
+                  status=f.get("status")
+                  require(status in {"added","modified","removed","renamed"},"Unsupported file status")
+                  names=[f["filename"]]
+                  if status=="renamed":
+                      names.append(f["previous_filename"])
+                  else:
+                      require(not f.get("previous_filename"),"Unexpected rename metadata")
+                  for p in names:
+                      path_ok(p)
+                      require(p.startswith(prefix) and len(p)>len(prefix),"Path outside PR author's directory")
+                      require(p not in paths,"Duplicate changed path")
+                      paths.add(p)
+              return paths
+          def files_for(pr):
+              count=pr["changed_files"]
+              require(isinstance(count,int) and 0<count<=MAX_FILES,"File count outside safety limit")
+              files=pages("pulls/%d/files"%pr["number"],MAX_FILES)
+              require(len(files)==count,"Incomplete PR file list")
+              return files
+          def identity(pr):
+              user=pr["user"]
+              require(user["type"]=="User" and isinstance(user["id"],int) and LOGIN.fullmatch(user["login"]),"Invalid submitter identity")
+              return user["id"],user["login"]
+          def signature(pr):
+              return (pr["number"], identity(pr),pr["base"]["repo"]["id"],pr["base"]["ref"],
+                      oid(pr["base"]["sha"]),oid(pr["head"]["sha"]),pr["state"],pr["draft"],
+                      pr["changed_files"],pr.get("merge_commit_sha"))
+          def validate(pr):
+              require(pr["base"]["repo"]["id"]==REPO_ID and pr["base"]["repo"]["full_name"]==REPO,"Wrong target repository")
+              base=pr["base"]["ref"]
+              require(BASE.fullmatch(base) and base!=os.environ.get("DEFAULT_BRANCH"),"Wrong target branch")
+              require(pr["state"]=="open" and pr["draft"] is False,"Not an open non-draft PR")
+              uid,login=identity(pr)
+              prefix="PROTOTYPE/"+login+"/"
+              # The PR base field may lag behind the branch. Trust the live ref and
+              # require GitHub's test merge parents to match it exactly.
+              bsha,hsha=branch_sha(base),oid(pr["head"]["sha"])
+              require(pr.get("mergeable") is True and pr.get("mergeable_state") in ("clean","unstable"),"Not mergeable or blocked")
+              merge_sha=oid(pr["merge_commit_sha"])
+              files=files_for(pr)
+              paths=changed_paths(files,prefix)
+              _,bt=tree(bsha)
+              isolated_base(bt)
+              _,ht=tree(hsha)
+              mc,mt=tree(merge_sha)
+              require([p["sha"] for p in mc["parents"]]==[bsha,hsha],"Stale test merge tree")
+              actual={p for p in set(bt)|set(mt) if bt.get(p)!=mt.get(p)}
+              require(actual==paths,"PR file list differs from candidate tree")
+              # A deleted/renamed old path is checked as well as its replacement.
+              for p in paths:
+                  for t in (bt,ht,mt):
+                      if p in t:
+                          kind,mode,sha,size=t[p]
+                          require(kind=="blob" and mode in ("100644","100755"),"Symlink, gitlink or unsupported file mode")
+                          require(isinstance(size,int) and 0<=size<=MAX_BLOB,"Blob exceeds size limit")
+              own={p:v for p,v in mt.items() if p.startswith(prefix)}
+              require(0<len(own)<=MAX_FILES,"Submission file count outside limit")
+              require(prefix+"README.md" in own and own[prefix+"README.md"][3]>0,"Nonempty README.md required")
+              require(all(v[0]=="blob" and v[1] in ("100644","100755") and isinstance(v[3],int) and 0<=v[3]<=MAX_BLOB for v in own.values()),"Unsupported submission tree entry")
+              require(sum(v[3] for v in own.values())<=MAX_TOTAL,"Submission exceeds total size limit")
+              # Check the immutable author ID against merged history, including
+              # reused logins and account renames. A renamed account with a
+              # still-existing previous folder requires reviewed migration.
+              old=[p for p in bt if p.casefold().startswith(prefix.casefold())]
+              require(all(p.startswith(prefix) for p in old),"Account directory case mismatch")
+              proven=False
+              for past in pages("pulls?state=closed&base="+quote(base,safe=""),500):
+                  if not past.get("merged_at"):
+                      continue
+                  past=api("pulls/%d"%past["number"])
+                  touched=files_for(past)
+                  past_id=past["user"]["id"]
+                  for f in touched:
+                      for p in (f["filename"],f.get("previous_filename") or ""):
+                          if p.casefold().startswith(prefix.casefold()):
+                              require(past_id==uid,"Existing or historical directory belongs to a different account")
+                              proven=True
+                          parts=p.split("/")
+                          if past_id==uid and len(parts)>2 and parts[0]=="PROTOTYPE" and parts[1]!=login:
+                              prior="PROTOTYPE/"+parts[1]+"/"
+                              require(not any(q.startswith(prior) for q in bt),"Account rename requires reviewed directory migration")
+              if old:
+                  require(proven,"Existing directory ownership not proven")
+              return (base,bsha,hsha,merge_sha,oid(mc["tree"]["sha"]))
+          def process(number, event_base=None, event_head=None):
+              try:
+                  for _ in range(6):
+                      pr=api("pulls/%d"%number)
+                      if pr.get("mergeable") is not None:
+                          break
+                      time.sleep(3)
+                  if pr["state"]!="open":
+                      print("PR %d: already closed; no action"%number)
+                      return
+                  if pr["draft"]:
+                      print("PR %d: draft; no action"%number)
+                      return
+                  if event_base is not None:
+                      require(pr["base"]["ref"]==event_base and pr["head"]["sha"]==event_head,"Stale event")
+                  checked=validate(pr)
+                  # Refresh and fully revalidate just before calling the merge API.
+                  fresh=api("pulls/%d"%number)
+                  require(signature(pr)==signature(fresh),"PR changed during validation")
+                  require(validate(fresh)==checked,"Validation snapshot changed")
+                  final=api("pulls/%d"%number)
+                  require(signature(fresh)==signature(final) and final.get("mergeable") is True and final.get("mergeable_state") in ("clean","unstable"),"PR changed before merge")
+                  require(branch_sha(checked[0])==checked[1],"Base changed before merge")
+                  merged=api("pulls/%d/merge"%number,"PUT",{"sha":checked[2],"merge_method":"squash","commit_title":"Prototype submission #%d"%number,"commit_message":"Validated prototype receipt; not a selection decision."})
+                  require(merged.get("merged") is True,"Merge not confirmed")
+                  # The API pins the head, not the base. Detect any concurrent direct
+                  # writer or unexpected merge result; stop rather than report success.
+                  readback=api("pulls/%d"%number)
+                  receipt=api("git/commits/"+oid(merged.get("sha")))
+                  if not (readback.get("merged") is True and readback["base"]["ref"]==checked[0] and readback.get("merge_commit_sha")==merged["sha"] and [p["sha"] for p in receipt["parents"]]==[checked[1]] and receipt["tree"]["sha"]==checked[4]):
+                      raise RuntimeError("Post-merge receipt differs from validated tree; maintainer review required")
+                  print("PR %d: squash merged; exact tree receipt confirmed"%number)
+              except Reject as e:
+                  print("PR %d: blocked: %s"%(number,e))
+              except (KeyError,TypeError,ValueError,UnicodeError,TimeoutError,OSError):
+                  print("PR %d: blocked: incomplete or invalid API metadata"%number)
+          repo=api("")
+          require(repo["id"]==REPO_ID and repo["full_name"]==REPO,"Wrong repository identity")
+          os.environ["DEFAULT_BRANCH"]=repo["default_branch"]
+          event_name=os.environ["GITHUB_EVENT_NAME"]
+          if event_name=="pull_request_target":
+              with open(os.environ["GITHUB_EVENT_PATH"],encoding="utf-8") as stream:
+                  event=json.load(stream)
+              target=event["pull_request"]["base"]
+              require(event["repository"]["id"]==REPO_ID and target["repo"]["id"]==REPO_ID and BASE.fullmatch(target["ref"]) and target["ref"]!=repo["default_branch"],"Wrong event target")
+              require(os.environ["GITHUB_REF"] in ("refs/heads/"+target["ref"],"refs/heads/"+repo["default_branch"]),"Untrusted workflow ref")
+              # The platform must provide trusted workflow source. Verify the
+              # running workflow ref is the default branch, never applicant code.
+              require(os.environ["GITHUB_WORKFLOW_REF"]==REPO+"/.github/workflows/prototype-auto-merge.yml@refs/heads/"+repo["default_branch"],"Untrusted workflow source")
+          else:
+              require(os.environ["GITHUB_REF"]=="refs/heads/"+repo["default_branch"],"Untrusted workflow ref")
+          # Trusted offline regression checks: never use the network or PR code.
+          def regression_checks():
+              prefix="PROTOTYPE/imxade/"
+              def rejected(fn):
+                  try:
+                      fn()
+                  except Reject:
+                      return
+                  raise AssertionError("Expected rejection")
+              assert BASE.fullmatch("prototype-gsoc-2030")
+              assert BASE.fullmatch("prototype-sandbox")
+              assert MAX_FILES == 500 and MAX_BLOB == 25*1024*1024 and MAX_TOTAL == 50*1024*1024
+              blob=("blob","100644","a"*40,1)
+              isolated_base({"README.md":blob,"PROTOTYPE/[username]/.gitkeep":blob})
+              rejected(lambda: isolated_base({"README.md":blob}))
+              rejected(lambda: isolated_base({"README.md":blob,"PROTOTYPE/[username]/.gitkeep":blob,".github/workflows/ci.yml":blob}))
+              for ref in ("main","master","prototype-","prototype-a/b","mvp-gsoc-2027"):
+                  assert not BASE.fullmatch(ref)
+              for path in ("README.md","PROTOTYPE/imxade-other/file","PROTOTYPE/IMXADE/file","PROTOTYPE/imxade/../file","PROTOTYPE/imxade/.git/config","PROTOTYPE/imxade/a\\b","PROTOTYPE/imxade//x"):
+                  rejected(lambda: changed_paths([{"filename":path,"status":"added"}],prefix))
+              assert changed_paths([{"filename":prefix+"new","previous_filename":prefix+"old","status":"renamed"}],prefix)=={prefix+"new",prefix+"old"}
+              rejected(lambda: changed_paths([{"filename":prefix+"new","previous_filename":"README.md","status":"renamed"}],prefix))
+              rejected(lambda: changed_paths([{"filename":prefix+"x","status":"copied"}],prefix))
+              rejected(lambda: changed_paths([{"filename":prefix+"x","status":"added"}]*2,prefix))
+              rejected(lambda: files_for({"number":1,"changed_files":MAX_FILES+1}))
+              rejected(lambda: identity({"user":{"type":"Bot","id":1,"login":"bot"}}))
+              rejected(lambda: identity({"user":{"type":"User","id":1,"login":"../other"}}))
+              rejected(lambda: validate({"base":{"repo":{"id":-1,"full_name":REPO}}}))
+              rejected(lambda: oid("bad"))
+              original_api=globals()["api"]
+              try:
+                  globals()["api"]=lambda *args,**kwargs: {"ref":"refs/heads/other","object":{"type":"commit","sha":"a"*40}}
+                  rejected(lambda: branch_sha("prototype-absent"))
+                  globals()["api"]=lambda *args,**kwargs: [{"filename":prefix+"x","status":"added"}]
+                  rejected(lambda: files_for({"number":1,"changed_files":2}))
+                  globals()["api"]=lambda *args,**kwargs: [{"filename":prefix+"x"}]*100
+                  rejected(lambda: pages("pulls",50))
+                  globals()["api"]=lambda path,*args,**kwargs: {"tree":{"sha":"a"*40}} if path.startswith("git/commits/") else {"truncated":True,"tree":[]}
+                  rejected(lambda: tree("b"*40))
+                  globals()["api"]=lambda path,*args,**kwargs: {"tree":{"sha":"a"*40}} if path.startswith("git/commits/") else {"truncated":False,"tree":[{"path":"PROTOTYPE/imxade/X","type":"blob","mode":"100644","sha":"a"*40,"size":1},{"path":"PROTOTYPE/imxade/x","type":"blob","mode":"100644","sha":"b"*40,"size":1}]}
+                  rejected(lambda: tree("b"*40))
+                  # The live ref and test-merge parents, not a stale PR base field
+                  # or the protected flag, establish the validation snapshot.
+                  b,h,m="a"*40,"b"*40,"c"*40
+                  rd=prefix+"README.md"
+                  bt={"README.md":blob,"PROTOTYPE/[username]/.gitkeep":blob}
+                  mt={**bt,rd:blob}
+                  original_tree=globals()["tree"]
+                  original_files=globals()["files_for"]
+                  try:
+                      globals()["tree"]=lambda sha: ({"parents":[{"sha":b},{"sha":h}],"tree":{"sha":"d"*40}},mt if sha==m else bt if sha==b else {rd:blob})
+                      globals()["files_for"]=lambda pr:[{"filename":rd,"status":"added"}]
+                      def fixture(path,*args,**kwargs):
+                          if path.startswith("git/ref/heads/"):
+                              return {"ref":"refs/heads/prototype-sandbox","object":{"type":"commit","sha":b}}
+                          if path.startswith("pulls?"):
+                              return []
+                          if path.startswith("branches/"):
+                              return {"protected":False}
+                          raise AssertionError(path)
+                      globals()["api"]=fixture
+                      pr={"number":1,"base":{"repo":{"id":REPO_ID,"full_name":REPO},"ref":"prototype-sandbox","sha":"e"*40},"head":{"sha":h},"state":"open","draft":False,"user":{"id":123,"login":"imxade","type":"User"},"mergeable":True,"mergeable_state":"clean","merge_commit_sha":m,"changed_files":1}
+                      assert validate(pr)==("prototype-sandbox",b,h,m,"d"*40)
+                      pr["merge_commit_sha"]="f"*40
+                      rejected(lambda: validate(pr))
+                  finally:
+                      globals()["tree"]=original_tree
+                      globals()["files_for"]=original_files
+              finally:
+                  globals()["api"]=original_api
+              print("Trusted regression checks passed")
+          regression_checks()
+          # Reconciliation: every event scans current eligible PRs. No branch writes
+          # other than the GitHub PR merge API, bounded inventory, no ordinary PRs.
+          # Process oldest-submitted prototype PRs first for FIFO fairness.
+          for p in pages("pulls?state=open&sort=created&direction=asc",500):
+              if BASE.fullmatch(p["base"]["ref"]):
+                  process(int(p["number"]))
+          PY

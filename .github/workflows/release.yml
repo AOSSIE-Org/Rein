@@ -137,46 +137,46 @@ jobs:
           path: dist/*.AppImage
           retention-days: 1
 
-  #Build: macOS
-  build-macos:
-    needs: check-version
-    if: needs.check-version.outputs.should_release == 'true'
-    runs-on: macos-latest
+  # macOS packaging is disabled.
+  # build-macos:
+  #   needs: check-version
+  #   if: needs.check-version.outputs.should_release == 'true'
+  #   runs-on: macos-latest
 
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+  #   steps:
+  #     - name: Checkout repository
+  #       uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
 
-      - name: Setup Node
-        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
-        with:
-          node-version: 22
-          cache: npm
+  #     - name: Setup Node
+  #       uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+  #       with:
+  #         node-version: 22
+  #         cache: npm
 
-      - name: Install dependencies
-        run: npm ci --include=optional
+  #     - name: Install dependencies
+  #       run: npm ci --include=optional
 
-      - name: Rebuild native dependencies
-        run: npx electron-builder install-app-deps
+  #     - name: Rebuild native dependencies
+  #       run: npx electron-builder install-app-deps
 
-      - name: Build frontend
-        run: npm run build
+  #     - name: Build frontend
+  #       run: npm run build
 
-      - name: Package Electron app (unsigned)
-        env:
-          # Skip Apple code signing
-          CSC_IDENTITY_AUTO_DISCOVERY: false
-        run: npm run dist -- --publish=never
-      - name: Upload macOS artifact
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
-        with:
-          name: release-macos
-          path: dist/*.dmg
-          retention-days: 1
+  #     - name: Package Electron app (unsigned)
+  #       env:
+  #         # Skip Apple code signing
+  #         CSC_IDENTITY_AUTO_DISCOVERY: false
+  #       run: npm run dist -- --publish=never
+  #     - name: Upload macOS artifact
+  #       uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+  #       with:
+  #         name: release-macos
+  #         path: dist/*.dmg
+  #         retention-days: 1
 
   #  Create GitHub Release
   release:
-    needs: [check-version, build-windows, build-linux, build-macos]
+    needs: [check-version, build-windows, build-linux]
     if: needs.check-version.outputs.should_release == 'true'
     runs-on: ubuntu-latest
     permissions:
@@ -198,11 +198,11 @@ jobs:
           name: release-linux
           path: artifacts/linux
 
-      - name: Download macOS artifact
-        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
-        with:
-          name: release-macos
-          path: artifacts/macos
+      # - name: Download macOS artifact
+      #   uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+      #   with:
+      #     name: release-macos
+      #     path: artifacts/macos
 
       - name: Create GitHub Release
         uses: softprops/action-gh-release@72f2c25fcb47643c292f7107632f7a47c1df5cd8 # v2.3.2
@@ -215,6 +215,6 @@ jobs:
           files: |
             artifacts/windows/*.exe
             artifacts/linux/*.AppImage
-            artifacts/macos/*.dmg
+          # artifacts/macos/*.dmg
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
