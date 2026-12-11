@@ -451,6 +451,14 @@ export function attachSignalingRoutes(server: any): void {
 								gstFields.streamQuality = q
 							}
 						}
+						if (
+							typeof frontendPort === "number" &&
+							Number.isInteger(frontendPort) &&
+							frontendPort >= 1 &&
+							frontendPort <= 65535
+						) {
+							gstFields.frontendPort = frontendPort
+						}
 						const currentCfg = loadServerConfig()
 						const hasGstChange =
 							("framerate" in config &&
