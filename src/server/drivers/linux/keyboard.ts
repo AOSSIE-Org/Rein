@@ -11,9 +11,9 @@ import { LINUX_KEY_MAP } from "../keyMap.ts"
 import { resolveChar } from "../utils.ts"
 
 export class LinuxKeyboard {
-	private device: UinputDevice
+	private device: Pick<UinputDevice, "emit" | "sync">
 
-	constructor(device: UinputDevice) {
+	constructor(device: Pick<UinputDevice, "emit" | "sync">) {
 		this.device = device
 	}
 
@@ -28,7 +28,7 @@ export class LinuxKeyboard {
 				this.sendKeyEvent(code, KEY_RELEASE)
 			}
 			this.sync()
-		} else if (key.length === 1) {
+		} else if (key.length === 1 && pos !== "RELEASE") {
 			this.injectText(key)
 		} else {
 			console.warn("[LinuxKeyboard] Unknown key:", key)
