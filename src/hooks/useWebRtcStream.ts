@@ -541,17 +541,22 @@ export function useWebRtcStream({ token }: UseWebRtcStreamOptions) {
 		let lastBytesReceived = 0
 		let lastBytesTime = Date.now()
 
+		const isWatchdogActive = () =>
+			!isDisposed &&
+			!isRetryingRef.current &&
+			trackActiveRef.current &&
+			!terminalErrorRef.current &&
+			pcRef.current === pc
+
 		const statsInterval = setInterval(async () => {
-			if (
-				isDisposed ||
-				isRetryingRef.current ||
-				!trackActiveRef.current ||
-				terminalErrorRef.current
-			) {
+			if (!isWatchdogActive()) {
 				return
 			}
 			try {
 				const stats = await pc.getStats()
+				if (!isWatchdogActive()) {
+					return
+				}
 				for (const report of stats.values()) {
 					if (report.type === "inbound-rtp" && report.kind === "video") {
 						const bytes = report.bytesReceived
