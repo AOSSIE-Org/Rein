@@ -263,6 +263,23 @@ export const LINUX_KEY_MAP: Record<string, number> = {
 	audiostop: 0xa6, // KEY_STOPCD
 	audioplay: 0xa4, // KEY_PLAYPAUSE
 	audiopause: 0xa4, // KEY_PLAYPAUSE
+
+	// ---- Numpad (linux/input-event-codes.h) ----
+	numpad0: 0x52, // KEY_KP0
+	numpad1: 0x4f, // KEY_KP1
+	numpad2: 0x50, // KEY_KP2
+	numpad3: 0x51, // KEY_KP3
+	numpad4: 0x4b, // KEY_KP4
+	numpad5: 0x4c, // KEY_KP5
+	numpad6: 0x4d, // KEY_KP6
+	numpad7: 0x47, // KEY_KP7
+	numpad8: 0x48, // KEY_KP8
+	numpad9: 0x49, // KEY_KP9
+	numpadmultiply: 0x37, // KEY_KPASTERISK
+	numpadadd: 0x4e, // KEY_KPPLUS
+	numpadsubtract: 0x4a, // KEY_KPMINUS
+	numpaddecimal: 0x53, // KEY_KPDOT
+	numpaddivide: 0x62, // KEY_KPSLASH
 }
 
 export const MAC_KEY_MAP: Record<string, number> = {
