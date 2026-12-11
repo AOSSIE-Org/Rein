@@ -22,6 +22,7 @@ import {
 import {
 	loadServerConfig,
 	saveServerConfig,
+	validateUploadDir,
 	type ServerConfig,
 } from "../../utils/configHelper.ts"
 import { getSystemClipboard, setSystemClipboard } from "../clipboard.ts"
@@ -45,7 +46,6 @@ import {
 } from "./handlers/fileShare.ts"
 import type { DebugHandlerDeps } from "./handlers/debug.ts"
 import type { RtcHandlerDeps } from "./handlers/rtc.ts"
-import path from "node:path"
 
 let gstManager: GstManager | null = null
 let webrtcManager: WebRTCManager | null = null
@@ -436,10 +436,12 @@ export function attachSignalingRoutes(server: any): void {
 						const gstFields: Partial<ServerConfig> = {}
 						if ("framerate" in config) gstFields.framerate = framerate ?? null
 						if ("uploadDir" in config && typeof uploadDir === "string") {
-							const trimmedDir = uploadDir.trim()
-							if (trimmedDir && !trimmedDir.includes("\0")) {
-								gstFields.uploadDir = path.resolve(trimmedDir)
+							const uploadDirCheck = validateUploadDir(uploadDir)
+							if (!uploadDirCheck.ok) {
+								json(res, 400, { ok: false, error: uploadDirCheck.error })
+								return
 							}
+							gstFields.uploadDir = uploadDirCheck.value
 						}
 						if ("streamQuality" in config) {
 							const q = streamQuality
