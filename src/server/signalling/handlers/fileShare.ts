@@ -207,7 +207,13 @@ export async function handleFileUpload(
 		const filePath = path.join(targetDir, safeName)
 
 		// Save uploaded file to host disk asynchronously
-		await fs.promises.writeFile(filePath, data)
+		try {
+			await fs.promises.writeFile(filePath, data)
+		} catch (err) {
+			// Non-recursive, so it can never remove anything but an empty directory.
+			await fs.promises.rmdir(targetDir).catch(() => {})
+			throw err
+		}
 		const file: SharedFile = {
 			id,
 			name: safeName,
