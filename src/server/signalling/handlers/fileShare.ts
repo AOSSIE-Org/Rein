@@ -206,8 +206,15 @@ export async function handleFileUpload(
 		await fs.promises.mkdir(targetDir, { recursive: true })
 		const filePath = path.join(targetDir, safeName)
 
-		// Save uploaded file to host disk asynchronously
-		await fs.promises.writeFile(filePath, data)
+		// Save uploaded file to host disk asynchronously. If the write fails,
+		// drop the directory this upload just created: the record was never
+		// added, so nothing else could ever clean it up.
+		try {
+			await fs.promises.writeFile(filePath, data)
+		} catch (err) {
+			await fs.promises.rmdir(targetDir).catch(() => {})
+			throw err
+		}
 		const file: SharedFile = {
 			id,
 			name: safeName,
