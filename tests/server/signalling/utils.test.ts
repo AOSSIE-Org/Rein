@@ -1,7 +1,7 @@
 import type { IncomingMessage } from "node:http"
 import { PassThrough } from "node:stream"
 import { describe, expect, it } from "vitest"
-import { parseJsonBody, parseRequestUrl } from "./utils.ts"
+import { parseJsonBody, parseRequestUrl } from "@/server/signalling/utils.ts"
 
 function mockRequest(chunks: Buffer[]): IncomingMessage {
 	const stream = new PassThrough()
