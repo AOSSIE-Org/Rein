@@ -39,8 +39,8 @@ reviews:
     # Skip auto-review if PR title contains these keywords
     ignore_title_keywords:
       - "WIP"
-    # Don't auto-review draft PRs
-    drafts: false
+    # Also auto-review draft PRs
+    drafts: true
     # Only auto-review PRs targeting these branches
     base_branches:
       - main
