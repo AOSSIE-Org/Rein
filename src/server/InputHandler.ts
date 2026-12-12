@@ -357,8 +357,18 @@ export class InputHandler {
 					// scroll preference and must not flip the pinch direction, so cancel it.
 					const wheel = this.config.invertScroll ? -amount : amount
 					this.injector.injectKey("control", "HOLD")
-					this.injector.injectMouseWheel(0, wheel)
-					this.injector.injectKey("control", "RELEASE")
+					try {
+						this.injector.injectMouseWheel(0, wheel)
+					} finally {
+						try {
+							this.injector.injectKey("control", "RELEASE")
+						} catch (releaseErr) {
+							console.error(
+								"[InputHandler] Failed to release control key after zoom:",
+								releaseErr,
+							)
+						}
+					}
 				}
 				break
 			}
@@ -428,14 +438,26 @@ export class InputHandler {
 			}
 
 			case "touch": {
-				if (!msg.contacts?.length) break
-				const valid = msg.contacts.filter(
-					(c) =>
-						typeof c.id === "number" &&
-						typeof c.x === "number" &&
-						typeof c.y === "number" &&
-						["down", "move", "up"].includes(c.state),
-				)
+				if (!Array.isArray(msg.contacts) || msg.contacts.length === 0) break
+				const valid = msg.contacts
+					.filter(
+						(c) =>
+							c !== null &&
+							typeof c === "object" &&
+							typeof c.id === "number" &&
+							Number.isSafeInteger(c.id) &&
+							c.id >= 0 &&
+							typeof c.x === "number" &&
+							Number.isFinite(c.x) &&
+							typeof c.y === "number" &&
+							Number.isFinite(c.y) &&
+							(c.state === "down" || c.state === "move" || c.state === "up"),
+					)
+					.map((c) => ({
+						...c,
+						x: clampFinite(c.x, 0, MAX_COORD),
+						y: clampFinite(c.y, 0, MAX_COORD),
+					}))
 				if (valid.length > 0) this.injector.injectTouch(valid)
 				break
 			}
