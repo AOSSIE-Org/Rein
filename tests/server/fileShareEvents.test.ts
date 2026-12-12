@@ -1,5 +1,6 @@
 import { EventEmitter } from "node:events"
 import fs from "node:fs"
+import path from "node:path"
 import type { IncomingMessage, ServerResponse } from "node:http"
 import { Readable } from "node:stream"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
@@ -108,6 +109,7 @@ describe("file share event stream", () => {
 		vi.useFakeTimers()
 		vi.spyOn(fs.promises, "writeFile").mockResolvedValue(undefined)
 		vi.spyOn(fs.promises, "mkdir").mockResolvedValue(undefined)
+		vi.spyOn(fs.promises, "rm").mockResolvedValue(undefined)
 	})
 
 	afterEach(async () => {
@@ -253,6 +255,19 @@ describe("file share event stream", () => {
 		expect(res.statusCode).toBe(404)
 		expect(JSON.parse(res.writes.join(""))).toEqual({
 			error: "File not found on disk",
+		})
+	})
+
+	it("removes the uploaded file directory from disk when deleted", async () => {
+		const rmSpy = vi.spyOn(fs.promises, "rm").mockResolvedValue(undefined)
+		const fileId = await upload("delete-disk.txt")
+
+		remove(fileId)
+
+		const expectedDir = path.resolve("/tmp/rein-test-uploads", fileId)
+		expect(rmSpy).toHaveBeenCalledWith(expectedDir, {
+			recursive: true,
+			force: true,
 		})
 	})
 })

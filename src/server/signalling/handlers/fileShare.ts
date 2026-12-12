@@ -445,13 +445,33 @@ export function handleFileDelete(
 		json(res, 400, { error: "Missing fileId" })
 		return
 	}
-	const deleted = fileStore.delete(fileId)
-	if (deleted) {
-		broadcastFileEvent({ type: "file-deleted", fileId })
-		json(res, 200, { ok: true })
-	} else {
+	const file = fileStore.get(fileId)
+	if (!file) {
 		json(res, 404, { error: "File not found" })
+		return
 	}
+	fileStore.delete(fileId)
+
+	// Remove the UUID upload directory from disk if it is strictly inside uploadDir.
+	const uploadRoot = path.resolve(getUploadDir())
+	const targetDir = path.resolve(path.dirname(file.diskPath))
+	const rel = path.relative(uploadRoot, targetDir)
+	if (rel !== "" && !rel.startsWith("..") && !path.isAbsolute(rel)) {
+		void fs.promises
+			.rm(targetDir, { recursive: true, force: true })
+			.catch((err) => {
+				logger.error(
+					`Failed to delete file directory ${targetDir}: ${String(err)}`,
+				)
+			})
+	} else {
+		logger.warn(
+			`Skipping disk cleanup for path outside uploadDir: ${targetDir}`,
+		)
+	}
+
+	broadcastFileEvent({ type: "file-deleted", fileId })
+	json(res, 200, { ok: true })
 }
 
 /** GET /api/files/events  — SSE stream for file share notifications */
