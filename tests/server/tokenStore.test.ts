@@ -10,6 +10,8 @@ const DAY = 24 * 60 * 60 * 1000
 const fsState = vi.hoisted(() => ({
 	active: 0,
 	snapshots: [] as string[],
+	writeTargets: [] as string[],
+	writeModes: [] as (number | string | undefined)[],
 	gate: null as Promise<void> | null,
 }))
 
@@ -26,11 +28,24 @@ vi.mock("node:fs/promises", async (importOriginal) => {
 		},
 		writeFile: async (...args: Parameters<typeof actual.writeFile>) => {
 			fsState.snapshots.push(String(args[1]))
+			fsState.writeTargets.push(String(args[0]))
+			const opts = args[2]
+			fsState.writeModes.push(
+				typeof opts === "object" && opts !== null ? opts.mode : undefined,
+			)
 			try {
 				await actual.writeFile(...args)
 				const gate = fsState.gate
 				fsState.gate = null
 				if (gate) await gate
+			} catch (e) {
+				fsState.active--
+				throw e
+			}
+		},
+		rename: async (...args: Parameters<typeof actual.rename>) => {
+			try {
+				await actual.rename(...args)
 			} finally {
 				fsState.active--
 			}
@@ -46,6 +61,8 @@ describe("tokenStore", () => {
 		process.env.REIN_DATA_DIR = dir
 		fsState.active = 0
 		fsState.snapshots = []
+		fsState.writeTargets = []
+		fsState.writeModes = []
 		fsState.gate = null
 		vi.resetModules()
 	})
@@ -167,5 +184,17 @@ describe("tokenStore", () => {
 			(JSON.parse(raw) as { token: string }[]).map((t) => t.token)
 		expect(tokens(fsState.snapshots[0])).toEqual(["a"])
 		expect(tokens(fsState.snapshots[1])).toEqual(["a", "b"])
+	})
+
+	it("writes atomically via a mode 0o600 temp file and cleans it up", async () => {
+		const store = await load()
+		store.storeToken("secret-token")
+		await settled()
+
+		expect(fsState.writeTargets).toHaveLength(1)
+		expect(fsState.writeTargets[0]).toMatch(/tokens\.json\..+\.tmp$/)
+		expect(fsState.writeModes[0]).toBe(0o600)
+		expect(fs.readdirSync(dir)).toEqual(["tokens.json"])
+		expect(readSaved()).toHaveLength(1)
 	})
 })
