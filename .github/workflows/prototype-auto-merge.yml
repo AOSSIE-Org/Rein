@@ -9,7 +9,7 @@ on:
   # GitHub Actions event policy must allow pull_request_target for immediate triggering.
   pull_request_target:
     branches: ['prototype-*']
-    types: [opened, synchronize, reopened, ready_for_review]
+    types: [opened, synchronize, reopened, ready_for_review, edited, closed]
   workflow_dispatch:
   issue_comment:
     types: [created, edited]
@@ -61,6 +61,8 @@ jobs:
           MAX_FILES, MAX_BLOB, MAX_TOTAL = 500, 25*1024*1024, 50*1024*1024
           class Reject(Exception):
               pass
+          class Retry(Reject):
+              pass
           class NoRedirect(HTTPRedirectHandler):
               def redirect_request(self, *args, **kwargs):
                   return None
@@ -68,6 +70,9 @@ jobs:
           def require(ok, reason):
               if not ok:
                   raise Reject(reason)
+          def retry_if_not(ok, reason):
+              if not ok:
+                  raise Retry(reason)
           def api(path, method="GET", data=None):
               payload = None if data is None else json.dumps(data).encode()
               req = Request(ROOT+path if path else ROOT.rstrip("/"), data=payload, method=method, headers={
@@ -153,6 +158,13 @@ jobs:
                       require(p not in paths,"Duplicate changed path")
                       paths.add(p)
               return paths
+          def candidate_changes(bt, ht, mt, paths):
+              actual={p for p in set(bt)|set(mt) if bt.get(p)!=mt.get(p)}
+              require(actual <= paths,"Candidate tree changes paths outside the PR file list")
+              # A stacked PR may list changes already present on the live base.
+              # Only omit a listed path if its exact head entry is already there.
+              require(all(bt.get(p)==ht.get(p) for p in paths-actual),"Omitted PR change not already incorporated")
+              return actual
           def files_for(pr):
               count=pr["changed_files"]
               require(isinstance(count,int) and 0<count<=MAX_FILES,"File count outside safety limit")
@@ -177,7 +189,9 @@ jobs:
               # The PR base field may lag behind the branch. Trust the live ref and
               # require GitHub's test merge parents to match it exactly.
               bsha,hsha=branch_sha(base),oid(pr["head"]["sha"])
+              retry_if_not(pr.get("mergeable") is not None,"GitHub mergeability pending")
               require(pr.get("mergeable") is True and pr.get("mergeable_state") in ("clean","unstable"),"Not mergeable or blocked")
+              retry_if_not(pr.get("merge_commit_sha") is not None,"GitHub test merge pending")
               merge_sha=oid(pr["merge_commit_sha"])
               files=files_for(pr)
               paths=changed_paths(files,prefix)
@@ -185,9 +199,8 @@ jobs:
               isolated_base(bt)
               _,ht=tree(hsha)
               mc,mt=tree(merge_sha)
-              require([p["sha"] for p in mc["parents"]]==[bsha,hsha],"Stale test merge tree")
-              actual={p for p in set(bt)|set(mt) if bt.get(p)!=mt.get(p)}
-              require(actual==paths,"PR file list differs from candidate tree")
+              retry_if_not([p["sha"] for p in mc["parents"]]==[bsha,hsha],"Stale test merge tree")
+              actual=candidate_changes(bt,ht,mt,paths)
               # A deleted/renamed old path is checked as well as its replacement.
               for p in paths:
                   for t in (bt,ht,mt):
@@ -223,8 +236,8 @@ jobs:
                               require(not any(q.startswith(prior) for q in bt),"Account rename requires reviewed directory migration")
               if old:
                   require(proven,"Existing directory ownership not proven")
-              return (base,bsha,hsha,merge_sha,oid(mc["tree"]["sha"]))
-          def process(number, event_base=None, event_head=None):
+              return (base,bsha,hsha,merge_sha,oid(mc["tree"]["sha"]),len(actual))
+          def process_once(number):
               try:
                   for _ in range(6):
                       pr=api("pulls/%d"%number)
@@ -237,16 +250,19 @@ jobs:
                   if pr["draft"]:
                       print("PR %d: draft; no action"%number)
                       return
-                  if event_base is not None:
-                      require(pr["base"]["ref"]==event_base and pr["head"]["sha"]==event_head,"Stale event")
+                  if not BASE.fullmatch(pr["base"]["ref"]):
+                      print("PR %d: no longer targets a prototype branch"%number)
+                      return
                   checked=validate(pr)
                   # Refresh and fully revalidate just before calling the merge API.
                   fresh=api("pulls/%d"%number)
-                  require(signature(pr)==signature(fresh),"PR changed during validation")
-                  require(validate(fresh)==checked,"Validation snapshot changed")
+                  retry_if_not(signature(pr)==signature(fresh),"PR changed during validation")
+                  retry_if_not(validate(fresh)==checked,"Validation snapshot changed")
                   final=api("pulls/%d"%number)
-                  require(signature(fresh)==signature(final) and final.get("mergeable") is True and final.get("mergeable_state") in ("clean","unstable"),"PR changed before merge")
-                  require(branch_sha(checked[0])==checked[1],"Base changed before merge")
+                  retry_if_not(signature(fresh)==signature(final) and final.get("mergeable") is True and final.get("mergeable_state") in ("clean","unstable"),"PR changed before merge")
+                  retry_if_not(branch_sha(checked[0])==checked[1],"Base changed before merge")
+                  if checked[5]==0:
+                      print("PR %d: all listed changes already incorporated; requesting normal squash merge"%number)
                   merged=api("pulls/%d/merge"%number,"PUT",{"sha":checked[2],"merge_method":"squash","commit_title":"Prototype submission #%d"%number,"commit_message":"Validated prototype receipt; not a selection decision."})
                   require(merged.get("merged") is True,"Merge not confirmed")
                   # The API pins the head, not the base. Detect any concurrent direct
@@ -256,10 +272,25 @@ jobs:
                   if not (readback.get("merged") is True and readback["base"]["ref"]==checked[0] and readback.get("merge_commit_sha")==merged["sha"] and [p["sha"] for p in receipt["parents"]]==[checked[1]] and receipt["tree"]["sha"]==checked[4]):
                       raise RuntimeError("Post-merge receipt differs from validated tree; maintainer review required")
                   print("PR %d: squash merged; exact tree receipt confirmed"%number)
+              except Retry:
+                  raise
               except Reject as e:
                   print("PR %d: blocked: %s"%(number,e))
               except (KeyError,TypeError,ValueError,UnicodeError,TimeoutError,OSError):
                   print("PR %d: blocked: incomplete or invalid API metadata"%number)
+          def process(number):
+              # Re-read the live base and PR after each transient failure. Never
+              # retry a merge request itself or bypass an actual merge conflict.
+              for attempt in range(5):
+                  try:
+                      process_once(number)
+                      return
+                  except Retry as e:
+                      if attempt==4:
+                          print("PR %d: deferred after retries: %s"%(number,e))
+                          return
+                      print("PR %d: retry %d/4: %s"%(number,attempt+1,e))
+                      time.sleep(3*(attempt+1))
           repo=api("")
           require(repo["id"]==REPO_ID and repo["full_name"]==REPO,"Wrong repository identity")
           os.environ["DEFAULT_BRANCH"]=repo["default_branch"]
@@ -337,7 +368,7 @@ jobs:
                           raise AssertionError(path)
                       globals()["api"]=fixture
                       pr={"number":1,"base":{"repo":{"id":REPO_ID,"full_name":REPO},"ref":"prototype-sandbox","sha":"e"*40},"head":{"sha":h},"state":"open","draft":False,"user":{"id":123,"login":"imxade","type":"User"},"mergeable":True,"mergeable_state":"clean","merge_commit_sha":m,"changed_files":1}
-                      assert validate(pr)==("prototype-sandbox",b,h,m,"d"*40)
+                      assert validate(pr)==("prototype-sandbox",b,h,m,"d"*40,1)
                       pr["merge_commit_sha"]="f"*40
                       rejected(lambda: validate(pr))
                   finally:
@@ -345,6 +376,29 @@ jobs:
                       globals()["files_for"]=original_files
               finally:
                   globals()["api"]=original_api
+              # Overlapping submissions: an already-applied path may be absent
+              # from the candidate diff, but an unlisted change never may be.
+              a,z=prefix+"a",prefix+"z"
+              newer=("blob","100644","b"*40,2)
+              assert candidate_changes({a:blob},{a:blob,z:newer},{a:blob,z:newer},{a,z})=={z}
+              assert candidate_changes({a:blob},{a:blob},{a:blob},{a})==set()
+              rejected(lambda: candidate_changes({a:blob},{a:newer},{a:blob},{a}))
+              rejected(lambda: candidate_changes({a:blob},{a:blob},{a:blob,z:newer},{a}))
+              # Retry transient stale metadata; do not retry a permanent rejection.
+              original_once,original_sleep=globals()["process_once"],time.sleep
+              attempts=[]
+              try:
+                  def transient(number):
+                      attempts.append(number)
+                      if len(attempts)<3:
+                          raise Retry("synthetic stale merge")
+                  globals()["process_once"]=transient
+                  time.sleep=lambda _:None
+                  process(0)
+                  assert attempts==[0,0,0]
+              finally:
+                  globals()["process_once"]=original_once
+                  time.sleep=original_sleep
               print("Trusted regression checks passed")
           regression_checks()
           # Reconciliation: every event scans current eligible PRs. No branch writes
