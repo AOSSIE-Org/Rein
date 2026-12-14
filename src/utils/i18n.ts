@@ -25,6 +25,8 @@ export const i18n = {
 			},
 		},
 		clientTab: {
+			keepAwakeFailed:
+				"Could not keep the screen awake. Your device may sleep. Tap to retry.",
 			mouseSensitivity: "Mouse Sensitivity",
 			slow: "Slow",
 			default: "Default",
