@@ -397,6 +397,7 @@ export function handleFileDownload(
 		json(res, 404, { error: "File not found" })
 		return
 	}
+<<<<<<< HEAD
 
 	let stat: fs.Stats
 	try {
@@ -421,14 +422,32 @@ export function handleFileDownload(
 	})
 	readStream.on("error", (err) => {
 		logger.error(`Download stream error for fileId ${fileId}: ${err}`)
+=======
+	const readStream = fs.createReadStream(file.diskPath)
+	const closeReader = () => {
+		readStream.destroy()
+	}
+	res.once("close", closeReader)
+	readStream.once("open", () => {
+		if (res.destroyed) return
+		res.writeHead(200, {
+			"Content-Type": file.mimeType,
+			"Content-Length": stat.size,
+			"Content-Disposition": `attachment; filename="${encodeURIComponent(file.name)}"; filename*=UTF-8''${encodeURIComponent(file.name)}`,
+		})
+		readStream.pipe(res)
+		logger.info(`File downloaded: ${file.name} (${file.id})`)
+	})
+	readStream.once("error", (err) => {
+		res.off("close", closeReader)
+		logger.error(`Download stream error for fileId ${fileId}: ${err}`)
+>>>>>>> 58f6353 (fix(file-share): address review feedback (#464))
 		if (!res.headersSent) {
 			json(res, 500, { error: "Failed to stream file" })
 		} else {
 			res.destroy()
 		}
 	})
-	readStream.pipe(res)
-	logger.info(`File downloaded: ${file.name} (${file.id})`)
 }
 
 /** DELETE /api/files?fileId=<id>  — remove a file */

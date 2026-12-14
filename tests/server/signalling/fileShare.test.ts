@@ -1,4 +1,5 @@
-import { IncomingMessage, type ServerResponse } from "node:http"
+import { IncomingMessage, ServerResponse } from "node:http"
+import fs from "node:fs"
 import { mkdtemp, readFile, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import path from "node:path"
@@ -38,10 +39,17 @@ function createRequest(
 	return req
 }
 
-function createResponse(): ServerResponse & PassThrough {
-	const res = new PassThrough() as ServerResponse & PassThrough
-	res.writeHead = vi.fn()
-	return res
+function createResponse(req: IncomingMessage): {
+	response: ServerResponse
+	socket: PassThrough
+} {
+	const socket = new PassThrough()
+	const response = new ServerResponse(req)
+	// ServerResponse requires a Socket, while PassThrough provides the in-memory
+	// writable side needed to inspect the HTTP response in this test.
+	response.assignSocket(socket as never)
+	vi.spyOn(response, "writeHead")
+	return { response, socket }
 }
 
 afterEach(async () => {
@@ -57,40 +65,62 @@ describe("file sharing", () => {
 		const body = Buffer.from(
 			`--${boundary}\r\nContent-Disposition: form-data; name="file"; filename="hello.txt"\r\nContent-Type: text/plain\r\n\r\nhello from disk\r\n--${boundary}--\r\n`,
 		)
-		const uploadResponse = createResponse()
+		const uploadRequest = createRequest(
+			"/api/files/upload",
+			body,
+			`multipart/form-data; boundary=${boundary}`,
+		)
+		const uploadResponse = createResponse(uploadRequest).response
 		const uploadEnd = vi.spyOn(uploadResponse, "end")
 
-		await handleFileUpload(
-			createRequest(
-				"/api/files/upload",
-				body,
-				`multipart/form-data; boundary=${boundary}`,
-			),
-			uploadResponse,
-			"host",
-		)
+		await handleFileUpload(uploadRequest, uploadResponse, "host")
 
 		const uploadPayload = JSON.parse(String(uploadEnd.mock.calls[0]?.[0])) as {
 			fileId: string
+			path: string
 		}
-		const downloadResponse = createResponse()
-		const chunks: Buffer[] = []
-		downloadResponse.on("data", (chunk: Buffer) => chunks.push(chunk))
+		expect(path.basename(path.dirname(uploadPayload.path))).toBe(
+			uploadPayload.fileId,
+		)
+		const secondBody = Buffer.from(
+			`--${boundary}\r\nContent-Disposition: form-data; name="file"; filename="hello.txt"\r\nContent-Type: text/plain\r\n\r\nsecond upload\r\n--${boundary}--\r\n`,
+		)
+		const secondRequest = createRequest(
+			"/api/files/upload",
+			secondBody,
+			`multipart/form-data; boundary=${boundary}`,
+		)
+		const secondResponse = createResponse(secondRequest).response
+		const secondEnd = vi.spyOn(secondResponse, "end")
+		await handleFileUpload(secondRequest, secondResponse, "host")
+		const secondPayload = JSON.parse(String(secondEnd.mock.calls[0]?.[0])) as {
+			path: string
+		}
+		expect(secondPayload.path).not.toBe(uploadPayload.path)
+		expect(await readFile(uploadPayload.path, "utf8")).toBe("hello from disk")
 
 		const downloadRequest = createRequest(
 			`/api/files/download?fileId=${uploadPayload.fileId}`,
 		)
+		const downloadSocket = createResponse(downloadRequest)
+		const downloadResponse = downloadSocket.response
+		const chunks: Buffer[] = []
+		downloadSocket.socket.on("data", (chunk: Buffer) => chunks.push(chunk))
+		const createReadStreamSpy = vi.spyOn(fs, "createReadStream")
 		handleFileDownload(downloadRequest, downloadResponse)
-		await new Promise<void>((resolve) => downloadResponse.on("end", resolve))
+		await new Promise<void>((resolve) =>
+			downloadResponse.once("finish", resolve),
+		)
 
-		expect(Buffer.concat(chunks).toString()).toBe("hello from disk")
+		const rawResponse = Buffer.concat(chunks)
+		const bodyStart = rawResponse.indexOf(Buffer.from("\r\n\r\n")) + 4
+		expect(rawResponse.subarray(bodyStart).toString()).toBe("hello from disk")
+		expect(createReadStreamSpy).toHaveBeenCalledWith(uploadPayload.path)
 		expect(downloadResponse.writeHead).toHaveBeenCalledWith(200, {
 			"Content-Type": "text/plain",
 			"Content-Length": 15,
 			"Content-Disposition": 'attachment; filename="hello.txt"',
 		})
-		expect(
-			await readFile(path.join(testState.uploadDir, "hello.txt"), "utf8"),
-		).toBe("hello from disk")
+		expect(await readFile(uploadPayload.path, "utf8")).toBe("hello from disk")
 	})
 })
