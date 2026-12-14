@@ -15,7 +15,9 @@ function setup(
 	let clickDownFailed = false
 	const injector: PlatformInjector = {
 		updateConfig: () => {},
-		injectMouseMove: () => {},
+		// Round like the Windows and Linux drivers do before injecting.
+		injectMouseMove: (dx, dy) =>
+			calls.push(`move:${Math.round(dx)}:${Math.round(dy)}`),
 		injectMouseAbsolute: () => calls.push("absolute"),
 		injectMouseButton: (button, isDown) => {
 			calls.push(`mouse:${button}:${isDown}`)
@@ -142,5 +144,31 @@ describe("InputHandler held input cleanup", () => {
 		handler.destroy()
 
 		expect(calls).toEqual(["mouse:left:true", "mouse:left:false", "destroy"])
+	})
+})
+
+describe("InputHandler relative mouse movement", () => {
+	beforeEach(() => {
+		vi.spyOn(console, "log").mockImplementation(() => {})
+	})
+
+	afterEach(() => {
+		vi.restoreAllMocks()
+	})
+
+	it("keeps sub-pixel motion so slow moves are not lost or one-sided", async () => {
+		const { handler, calls } = setup()
+		handler.updateConfig({ sensitivity: 0.5 })
+
+		for (const dx of [1, 1, 1, 1, -1, -1, -1, -1]) {
+			await handler.handleMessage({ type: "move", dx, dy: 0 })
+		}
+
+		const xs = calls.map((c) => Number(c.split(":")[1]))
+		const right = xs.filter((x) => x > 0).reduce((a, x) => a + x, 0)
+		const left = xs.filter((x) => x < 0).reduce((a, x) => a + x, 0)
+		// 4px at 0.5x is 2px each way, and the cursor ends where it started.
+		expect(right).toBe(2)
+		expect(left).toBe(-2)
 	})
 })
