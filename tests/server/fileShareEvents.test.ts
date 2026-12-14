@@ -191,7 +191,12 @@ describe("file share event stream", () => {
 			isFile: () => true,
 			size: 12,
 		} as unknown as fs.Stats)
-		const mockStream = Readable.from(["stream-bytes"])
+		const mockStream = new Readable({
+			read() {
+				this.push("stream-bytes")
+				this.push(null)
+			},
+		})
 		const createStreamSpy = vi
 			.spyOn(fs, "createReadStream")
 			.mockReturnValue(mockStream as unknown as fs.ReadStream)
@@ -204,6 +209,7 @@ describe("file share event stream", () => {
 			asResponse(res),
 		)
 
+		mockStream.emit("open", 1)
 		await streamEnded
 
 		expect(res.statusCode).toBe(200)

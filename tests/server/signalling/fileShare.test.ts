@@ -4,7 +4,6 @@ import { mkdtemp, readFile, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import path from "node:path"
 import { Socket } from "node:net"
-import { PassThrough } from "node:stream"
 import { afterEach, describe, expect, it, vi } from "vitest"
 import {
 	handleFileDownload,
@@ -12,6 +11,10 @@ import {
 } from "@/server/signalling/handlers/fileShare.ts"
 
 const testState = vi.hoisted(() => ({ uploadDir: "" }))
+
+vi.mock("@/utils/logger.ts", () => ({
+	default: { info: vi.fn(), error: vi.fn() },
+}))
 
 vi.mock("@/utils/configHelper.ts", async (importOriginal) => {
 	const actual =
@@ -39,20 +42,40 @@ function createRequest(
 	return req
 }
 
+class MemorySocket extends Socket {
+	readonly chunks: Buffer[] = []
+
+	override _writev(
+		chunks: { chunk: Uint8Array; encoding: BufferEncoding }[],
+		callback: (error?: Error | null) => void,
+	): void {
+		for (const { chunk } of chunks) this.chunks.push(Buffer.from(chunk))
+		callback()
+	}
+
+	override _write(
+		chunk: Uint8Array,
+		_encoding: BufferEncoding,
+		callback: (error?: Error | null) => void,
+	): void {
+		this.chunks.push(Buffer.from(chunk))
+		callback()
+	}
+}
+
 function createResponse(req: IncomingMessage): {
 	response: ServerResponse
-	socket: PassThrough
+	socket: MemorySocket
 } {
-	const socket = new PassThrough()
+	const socket = new MemorySocket()
 	const response = new ServerResponse(req)
-	// ServerResponse requires a Socket, while PassThrough provides the in-memory
-	// writable side needed to inspect the HTTP response in this test.
-	response.assignSocket(socket as never)
+	response.assignSocket(socket)
 	vi.spyOn(response, "writeHead")
 	return { response, socket }
 }
 
 afterEach(async () => {
+	vi.restoreAllMocks()
 	if (testState.uploadDir)
 		await rm(testState.uploadDir, { recursive: true, force: true })
 	testState.uploadDir = ""
@@ -104,22 +127,20 @@ describe("file sharing", () => {
 		)
 		const downloadSocket = createResponse(downloadRequest)
 		const downloadResponse = downloadSocket.response
-		const chunks: Buffer[] = []
-		downloadSocket.socket.on("data", (chunk: Buffer) => chunks.push(chunk))
 		const createReadStreamSpy = vi.spyOn(fs, "createReadStream")
 		handleFileDownload(downloadRequest, downloadResponse)
 		await new Promise<void>((resolve) =>
 			downloadResponse.once("finish", resolve),
 		)
 
-		const rawResponse = Buffer.concat(chunks)
+		const rawResponse = Buffer.concat(downloadSocket.socket.chunks)
 		const bodyStart = rawResponse.indexOf(Buffer.from("\r\n\r\n")) + 4
 		expect(rawResponse.subarray(bodyStart).toString()).toBe("hello from disk")
 		expect(createReadStreamSpy).toHaveBeenCalledWith(uploadPayload.path)
 		expect(downloadResponse.writeHead).toHaveBeenCalledWith(200, {
 			"Content-Type": "text/plain",
 			"Content-Length": 15,
-			"Content-Disposition": 'attachment; filename="hello.txt"',
+			"Content-Disposition": `attachment; filename="hello.txt"; filename*=UTF-8''hello.txt`,
 		})
 		expect(await readFile(uploadPayload.path, "utf8")).toBe("hello from disk")
 	})

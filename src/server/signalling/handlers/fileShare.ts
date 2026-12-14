@@ -13,7 +13,6 @@ import { getUploadDir } from "../../../utils/configHelper.ts"
 export interface SharedFile {
 	id: string
 	name: string
-	filePath: string
 	size: number
 	mimeType: string
 	uploadedAt: number
@@ -212,7 +211,6 @@ export async function handleFileUpload(
 		const file: SharedFile = {
 			id,
 			name: safeName,
-			filePath,
 			mimeType,
 			size: data.length,
 			uploadedAt: Date.now(),
