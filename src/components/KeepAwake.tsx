@@ -1,9 +1,17 @@
 import { useEffect, useState } from "react"
+import { createPortal } from "react-dom"
 import { useKeepAwake } from "../hooks/useKeepAwake"
 import { getLocalStorageItem } from "../utils/safeLocalStorage"
 import { t } from "../utils/i18n"
 
 export function KeepAwake({ active }: { active: boolean }) {
+	const [fullscreenTarget, setFullscreenTarget] = useState<Element | null>(null)
+	useEffect(() => {
+		const onFullscreen = () => setFullscreenTarget(document.fullscreenElement)
+		onFullscreen()
+		document.addEventListener("fullscreenchange", onFullscreen)
+		return () => document.removeEventListener("fullscreenchange", onFullscreen)
+	}, [])
 	const [enabled, setEnabled] = useState(
 		() => getLocalStorageItem("rein_keep_awake") !== "false",
 	)
@@ -20,7 +28,7 @@ export function KeepAwake({ active }: { active: boolean }) {
 	// The route owns the lock while retrying its connection.
 	const failed = useKeepAwake(enabled && active)
 	if (!failed) return null
-	return (
+	const warning = (
 		<div
 			role="status"
 			className="toast toast-top toast-center z-50 pointer-events-none"
@@ -30,4 +38,5 @@ export function KeepAwake({ active }: { active: boolean }) {
 			</div>
 		</div>
 	)
+	return fullscreenTarget ? createPortal(warning, fullscreenTarget) : warning
 }

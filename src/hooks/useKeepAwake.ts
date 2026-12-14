@@ -25,20 +25,38 @@ export function useKeepAwake(
 		setFailed(false)
 		if (!enabled) return
 
-		// Never share an instance with a superseded request: disable() affects
-		// the instance's current lock, including a lock granted asynchronously.
-		const noSleep = new NoSleep()
+		// NoSleep's native visibility/fullscreen listeners bypass our ownership
+		// and error handling. Own native requests directly; retain its fallback.
+		const nativeWakeLock = navigator.wakeLock
+		const noSleep = nativeWakeLock ? null : new NoSleep()
+		let sentinel: WakeLockSentinel | null = null
 		let acquiring = false
 		const isOwner = () => generationRef.current === generation
 
 		const acquire = async () => {
-			if (!isOwner() || noSleep.isEnabled || acquiring) return
+			if (!isOwner() || sentinel || noSleep?.isEnabled || acquiring) return
 			acquiring = true
 			try {
-				await noSleep.enable()
-				if (!isOwner()) {
-					noSleep.disable()
-					return
+				if (nativeWakeLock) {
+					const lock = await nativeWakeLock.request("screen")
+					if (!isOwner()) {
+						await lock.release()
+						return
+					}
+					sentinel = lock
+					lock.addEventListener(
+						"release",
+						() => {
+							if (sentinel === lock) sentinel = null
+						},
+						{ once: true },
+					)
+				} else if (noSleep) {
+					await noSleep.enable()
+					if (!isOwner()) {
+						noSleep.disable()
+						return
+					}
 				}
 				setFailed(false)
 			} catch (err) {
@@ -64,13 +82,16 @@ export function useKeepAwake(
 			passive: true,
 		})
 		document.addEventListener("visibilitychange", onVisible)
+		document.addEventListener("fullscreenchange", onVisible)
 
 		return () => {
 			generationRef.current++
 			window.removeEventListener("pointerdown", acquire, true)
 			window.removeEventListener("touchstart", acquire, true)
 			document.removeEventListener("visibilitychange", onVisible)
-			if (noSleep.isEnabled) noSleep.disable()
+			document.removeEventListener("fullscreenchange", onVisible)
+			if (sentinel) void sentinel.release().catch(() => {})
+			if (noSleep?.isEnabled) noSleep.disable()
 		}
 	}, [enabled])
 

@@ -59,3 +59,34 @@ it("retains the acquired lock on route rerenders during connection retries", asy
 	unmount()
 	expect(disable).toHaveBeenCalledTimes(1)
 })
+
+it("keeps the warning inside the fullscreen target and moves it back on exit", async () => {
+	enable.mockRejectedValue(new Error("blocked"))
+	const target = document.createElement("section")
+	document.body.appendChild(target)
+	const original = Object.getOwnPropertyDescriptor(
+		document,
+		"fullscreenElement",
+	)
+	try {
+		const { findByRole, getByRole } = render(<KeepAwake active />)
+		const warning = await findByRole("status")
+		expect(target.contains(warning)).toBe(false)
+		Object.defineProperty(document, "fullscreenElement", {
+			configurable: true,
+			value: target,
+		})
+		fireEvent(document, new Event("fullscreenchange"))
+		expect(target.contains(getByRole("status"))).toBe(true)
+		Object.defineProperty(document, "fullscreenElement", {
+			configurable: true,
+			value: null,
+		})
+		fireEvent(document, new Event("fullscreenchange"))
+		expect(target.contains(getByRole("status"))).toBe(false)
+	} finally {
+		if (original) Object.defineProperty(document, "fullscreenElement", original)
+		else Reflect.deleteProperty(document, "fullscreenElement")
+		target.remove()
+	}
+})
