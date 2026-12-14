@@ -82,6 +82,44 @@ afterEach(async () => {
 })
 
 describe("file sharing", () => {
+	it("returns an HTTP error and closes the reader for an invalid MIME header", async () => {
+		testState.uploadDir = await mkdtemp(path.join(tmpdir(), "rein-file-share-"))
+		const boundary = "rein-invalid-header"
+		const request = createRequest(
+			"/api/files/upload",
+			Buffer.from(
+				`--${boundary}\r\nContent-Disposition: form-data; name="file"; filename="invalid.txt"\r\nContent-Type: text/plain\u0001\r\n\r\npayload\r\n--${boundary}--\r\n`,
+			),
+			`multipart/form-data; boundary=${boundary}`,
+		)
+		const uploadResponse = createResponse(request).response
+		const uploadEnd = vi.spyOn(uploadResponse, "end")
+		await handleFileUpload(request, uploadResponse, "host")
+		expect(uploadResponse.statusCode).toBe(200)
+		const payload: { fileId: string } = JSON.parse(
+			String(uploadEnd.mock.calls[0]?.[0]),
+		)
+		const downloadRequest = createRequest(
+			`/api/files/download?fileId=${payload.fileId}`,
+		)
+		const { response, socket } = createResponse(downloadRequest)
+		const streamSpy = vi.spyOn(fs, "createReadStream")
+		const finished = new Promise<void>((resolve) =>
+			response.once("finish", resolve),
+		)
+		handleFileDownload(downloadRequest, response)
+		const reader = streamSpy.mock.results[0]?.value
+		if (!reader) throw new Error("Expected a disk reader")
+		const closed = new Promise<void>((resolve) => reader.once("close", resolve))
+		await Promise.all([finished, closed])
+
+		expect(response.statusCode).toBe(500)
+		expect(reader.destroyed).toBe(true)
+		const rawResponse = Buffer.concat(socket.chunks).toString()
+		expect(rawResponse).toContain("HTTP/1.1 500")
+		expect(rawResponse).toContain('"error":"Failed to stream file"')
+	})
+
 	it("streams fileId downloads from disk instead of retaining file data", async () => {
 		testState.uploadDir = await mkdtemp(path.join(tmpdir(), "rein-file-share-"))
 		const boundary = "rein-test-boundary"
