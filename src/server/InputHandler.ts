@@ -23,14 +23,16 @@ import type { InputConfig, InputMessage, PlatformInjector } from "./types.ts"
 
 const VALID_BUTTONS = ["left", "right", "middle"] as const
 type MouseButton = (typeof VALID_BUTTONS)[number]
+type RelativeDelta = { dx: number; dy: number }
 
 export class InputHandler {
 	private injector: PlatformInjector
 	private platform: "win32" | "linux" | "darwin" | "other"
 	private lastMoveTime = 0
 	private lastScrollTime = 0
-	private pendingMove: InputMessage | null = null
-	private pendingScroll: InputMessage | null = null
+	// Summed deltas held back by the throttle; moves are already scaled by applyMotion.
+	private pendingMove: RelativeDelta | null = null
+	private pendingScroll: RelativeDelta | null = null
 	private moveTimer: ReturnType<typeof setTimeout> | null = null
 	private scrollTimer: ReturnType<typeof setTimeout> | null = null
 	private lastLsTime = 0
@@ -183,6 +185,8 @@ export class InputHandler {
 		clearTimeout(this.rsTimer ?? undefined)
 		this.moveTimer = null
 		this.scrollTimer = null
+		this.pendingMove = null
+		this.pendingScroll = null
 		this.lsTimer = null
 		this.rsTimer = null
 		console.log("[InputHandler] Destroyed")
@@ -206,6 +210,13 @@ export class InputHandler {
 		}
 	}
 
+	/**
+	 * Rate-limit moves and scrolls without losing distance. Their deltas are
+	 * relative and never resent, so a held-back message is added to the pending
+	 * total for its type, which is flushed once when the current window ends.
+	 *
+	 * @returns true if the message was absorbed into the pending total.
+	 */
 	private throttle(msg: InputMessage): boolean {
 		const now = Date.now()
 		const isMove = msg.type === "move"
@@ -213,28 +224,59 @@ export class InputHandler {
 		const pendingKey = isMove ? "pendingMove" : "pendingScroll"
 		const timerKey = isMove ? "moveTimer" : "scrollTimer"
 
-		if (now - this[lastKey] < this.throttleMs) {
-			this[pendingKey] = msg
-			if (!this[timerKey]) {
-				this[timerKey] = setTimeout(() => {
-					this[timerKey] = null
-					const pending = this[pendingKey]
-					if (pending) {
-						this[pendingKey] = null
-						this.handleMessage(pending).catch((err) =>
-							console.error(
-								`[InputHandler] Error flushing pending ${msg.type}:`,
-								err,
-							),
-						)
-					}
-				}, this.throttleMs)
-			}
-			return true
+		const elapsed = now - this[lastKey]
+		// While a flush is scheduled keep accumulating, so deltas stay in order.
+		if (!this[timerKey] && elapsed >= this.throttleMs) {
+			this[lastKey] = now
+			return false
 		}
 
-		this[lastKey] = now
-		return false
+		const dx = msg.dx ?? 0
+		const dy = msg.dy ?? 0
+		let delta: RelativeDelta = { dx, dy }
+		if (isMove) {
+			// Acceleration is non-linear: apply it per message, as an unthrottled
+			// dispatch does, so the result does not depend on how messages batch.
+			const { ax, ay } = applyMotion(dx, dy, this.config)
+			delta = { dx: ax, dy: ay }
+		}
+		const pending = this[pendingKey]
+		if (pending) {
+			pending.dx += delta.dx
+			pending.dy += delta.dy
+		} else {
+			this[pendingKey] = delta
+		}
+
+		if (!this[timerKey]) {
+			this[timerKey] = setTimeout(
+				() => {
+					this[timerKey] = null
+					this[lastKey] = Date.now()
+					const total = this[pendingKey]
+					this[pendingKey] = null
+					if (total) this.flushRelative(isMove, total)
+				},
+				Math.max(0, this.throttleMs - elapsed),
+			)
+		}
+		return true
+	}
+
+	// Injects directly: a second pass through throttle() could hold it back again.
+	// Scroll inversion is a sign flip in the drivers, so it applies to the sum as-is.
+	private flushRelative(isMove: boolean, total: RelativeDelta): void {
+		if (total.dx === 0 && total.dy === 0) return
+		try {
+			if (isMove) this.injector.injectMouseMove(total.dx, total.dy)
+			else this.injector.injectMouseWheel(total.dx, total.dy)
+		} catch (err: unknown) {
+			const errMsg = err instanceof Error ? err.message : String(err)
+			console.error(
+				`[InputHandler] Error flushing pending ${isMove ? "move" : "scroll"}:`,
+				errMsg,
+			)
+		}
 	}
 
 	private throttleAxis(msg: InputMessage): boolean {
