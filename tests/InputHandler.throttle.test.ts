@@ -1,6 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
-import { InputHandler } from "./InputHandler.ts"
-import type { InputConfig, InputMessage, PlatformInjector } from "./types.ts"
+import { InputHandler } from "../src/server/InputHandler.ts"
+import type {
+	InputConfig,
+	InputMessage,
+	PlatformInjector,
+} from "../src/server/types.ts"
 
 // Force the stub injector so these tests never touch real input devices.
 vi.mock("node:os", async (importOriginal) => {

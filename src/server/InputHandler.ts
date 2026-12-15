@@ -263,12 +263,18 @@ export class InputHandler {
 		return true
 	}
 
+	// Single injection point for scaled cursor moves, so direct dispatches and
+	// throttle flushes always share the same post-processing.
+	private injectMove(ax: number, ay: number): void {
+		this.injector.injectMouseMove(ax, ay)
+	}
+
 	// Injects directly: a second pass through throttle() could hold it back again.
 	// Scroll inversion is a sign flip in the drivers, so it applies to the sum as-is.
 	private flushRelative(isMove: boolean, total: RelativeDelta): void {
 		if (total.dx === 0 && total.dy === 0) return
 		try {
-			if (isMove) this.injector.injectMouseMove(total.dx, total.dy)
+			if (isMove) this.injectMove(total.dx, total.dy)
 			else this.injector.injectMouseWheel(total.dx, total.dy)
 		} catch (err: unknown) {
 			const errMsg = err instanceof Error ? err.message : String(err)
@@ -360,7 +366,7 @@ export class InputHandler {
 			case "move": {
 				if (msg.dx === 0 && msg.dy === 0) break
 				const { ax, ay } = applyMotion(msg.dx ?? 0, msg.dy ?? 0, this.config)
-				this.injector.injectMouseMove(ax, ay)
+				this.injectMove(ax, ay)
 				break
 			}
 
