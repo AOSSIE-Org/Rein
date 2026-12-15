@@ -47,6 +47,8 @@ export const useTrackpadGesture = (
 	const lastPinchDist = useRef<number | null>(null)
 	const pinching = useRef(false)
 
+	const sendRef = useRef(send)
+	sendRef.current = send
 	/**
 	 * Converts a client-relative touch point to normalised [0, 1] screen ratios
 	 * using the #screenMirror video element's rendered rect and intrinsic resolution.
@@ -140,8 +142,9 @@ export const useTrackpadGesture = (
 	const handleTouchStart = (e: React.TouchEvent) => {
 		if (ongoingTouches.current.size === 0) {
 			startTimeStamp.current = e.timeStamp
+			moved.current = false
 		}
-		moved.current = false
+
 		const touches = e.changedTouches
 		for (let i = 0; i < touches.length; i++) {
 			const touch = touches[i]
@@ -344,6 +347,7 @@ export const useTrackpadGesture = (
 			if (draggingTimeout.current) {
 				clearTimeout(draggingTimeout.current)
 				draggingTimeout.current = null
+				send({ type: "click", button: "left", press: false })
 			}
 		} else if (ongoingTouches.current.size < 2) {
 			lastPinchDist.current = null
@@ -361,9 +365,14 @@ export const useTrackpadGesture = (
 		window.addEventListener("storage", onStorage)
 		return () => {
 			window.removeEventListener("storage", onStorage)
+			if (dragging.current) {
+				dragging.current = false
+				sendRef.current({ type: "click", button: "left", press: false })
+			}
 			if (draggingTimeout.current) {
 				clearTimeout(draggingTimeout.current)
 				draggingTimeout.current = null
+				sendRef.current({ type: "click", button: "left", press: false })
 			}
 		}
 	}, [])
