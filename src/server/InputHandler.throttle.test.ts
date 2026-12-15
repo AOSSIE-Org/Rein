@@ -294,25 +294,38 @@ describe("InputHandler throttle delta accumulation", () => {
 		handler.destroy()
 	})
 
-	it("does not mutate incoming message objects or fail on missing deltas", async () => {
+	it("treats missing dx and dy deltas as zero during accumulation", async () => {
 		const { handler, moves } = setup()
-		const m1 = { type: "move" } as const
-		const m2 = { type: "move", dx: 3 } as const
-		const m3 = { type: "move", dy: 4 } as const
 
 		await handler.handleMessage({ type: "move", dx: 1, dy: 1 })
 		vi.advanceTimersByTime(2)
-		await handler.handleMessage({ ...m1 })
-		await handler.handleMessage({ ...m2 })
-		await handler.handleMessage({ ...m3 })
+		await handler.handleMessage({ type: "move" })
+		await handler.handleMessage({ type: "move", dx: 3 })
+		await handler.handleMessage({ type: "move", dy: 4 })
 		vi.advanceTimersByTime(6)
 
 		expect(moves).toEqual([
 			[1, 1],
 			[3, 4],
 		])
-		expect(m2).toEqual({ type: "move", dx: 3 })
-		expect(m3).toEqual({ type: "move", dy: 4 })
+
+		handler.destroy()
+	})
+
+	it("preserves net accumulated deltas without intermediate coordinate-cap saturation", async () => {
+		const { handler, moves } = setup()
+
+		await handler.handleMessage({ type: "move", dx: 1, dy: 0 })
+		vi.advanceTimersByTime(2)
+		await handler.handleMessage({ type: "move", dx: 1500, dy: 0 })
+		await handler.handleMessage({ type: "move", dx: 1000, dy: 0 })
+		await handler.handleMessage({ type: "move", dx: -1000, dy: 0 })
+		vi.advanceTimersByTime(6)
+
+		expect(moves).toEqual([
+			[1, 0],
+			[1500, 0],
+		])
 
 		handler.destroy()
 	})

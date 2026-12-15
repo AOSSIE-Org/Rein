@@ -239,21 +239,13 @@ export class InputHandler {
 			const dy = msg.dy ?? 0
 			const existing = this[pendingKey]
 			if (existing) {
-				existing.dx = clampFinite(
-					(existing.dx ?? 0) + dx,
-					-MAX_COORD,
-					MAX_COORD,
-				)
-				existing.dy = clampFinite(
-					(existing.dy ?? 0) + dy,
-					-MAX_COORD,
-					MAX_COORD,
-				)
+				existing.dx = (existing.dx ?? 0) + dx
+				existing.dy = (existing.dy ?? 0) + dy
 			} else {
 				this[pendingKey] = {
 					type: isMove ? "move" : "scroll",
-					dx: clampFinite(dx, -MAX_COORD, MAX_COORD),
-					dy: clampFinite(dy, -MAX_COORD, MAX_COORD),
+					dx,
+					dy,
 				}
 			}
 
@@ -279,16 +271,8 @@ export class InputHandler {
 		const pending = this[pendingKey]
 		if (pending) {
 			this[pendingKey] = null
-			msg.dx = clampFinite(
-				(pending.dx ?? 0) + (msg.dx ?? 0),
-				-MAX_COORD,
-				MAX_COORD,
-			)
-			msg.dy = clampFinite(
-				(pending.dy ?? 0) + (msg.dy ?? 0),
-				-MAX_COORD,
-				MAX_COORD,
-			)
+			msg.dx = (pending.dx ?? 0) + (msg.dx ?? 0)
+			msg.dy = (pending.dy ?? 0) + (msg.dy ?? 0)
 		}
 
 		this[lastKey] = now
