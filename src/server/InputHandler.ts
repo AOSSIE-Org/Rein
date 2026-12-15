@@ -27,18 +27,19 @@ type MouseButton = (typeof VALID_BUTTONS)[number]
 export class InputHandler {
 	private injector: PlatformInjector
 	private platform: "win32" | "linux" | "darwin" | "other"
-	private lastMoveTime = 0
-	private lastScrollTime = 0
+	private lastMoveTime = Number.NEGATIVE_INFINITY
+	private lastScrollTime = Number.NEGATIVE_INFINITY
 	private pendingMove: InputMessage | null = null
 	private pendingScroll: InputMessage | null = null
 	private moveTimer: ReturnType<typeof setTimeout> | null = null
 	private scrollTimer: ReturnType<typeof setTimeout> | null = null
-	private lastLsTime = 0
-	private lastRsTime = 0
+	private lastLsTime = Number.NEGATIVE_INFINITY
+	private lastRsTime = Number.NEGATIVE_INFINITY
 	private pendingLs: InputMessage | null = null
 	private pendingRs: InputMessage | null = null
 	private lsTimer: ReturnType<typeof setTimeout> | null = null
 	private rsTimer: ReturnType<typeof setTimeout> | null = null
+	private destroyed = false
 	private throttleMs: number
 	private zoomRemainder = 0
 	private lastZoomTime = 0
@@ -112,6 +113,7 @@ export class InputHandler {
 	}
 
 	async handleMessage(msg: InputMessage): Promise<void> {
+		if (this.destroyed) return
 		this.sanitizeMessage(msg)
 
 		if (msg.type === "move" || msg.type === "scroll") {
@@ -122,6 +124,10 @@ export class InputHandler {
 			if (this.throttleAxis(msg)) return
 		}
 
+		this.dispatchSafe(msg)
+	}
+
+	private dispatchSafe(msg: InputMessage): void {
 		try {
 			this.dispatch(msg)
 		} catch (err: unknown) {
@@ -143,6 +149,7 @@ export class InputHandler {
 	}
 
 	destroy(): void {
+		this.destroyed = true
 		for (const key of this.heldKeys) {
 			try {
 				this.injector.injectKey(key, "RELEASE")
@@ -185,6 +192,10 @@ export class InputHandler {
 		this.scrollTimer = null
 		this.lsTimer = null
 		this.rsTimer = null
+		this.pendingMove = null
+		this.pendingScroll = null
+		this.pendingLs = null
+		this.pendingRs = null
 		console.log("[InputHandler] Destroyed")
 	}
 
@@ -206,31 +217,78 @@ export class InputHandler {
 		}
 	}
 
-	private throttle(msg: InputMessage): boolean {
+	private throttle(
+		msg: Extract<InputMessage, { type: "move" | "scroll" }>,
+	): boolean {
 		const now = Date.now()
 		const isMove = msg.type === "move"
 		const lastKey = isMove ? "lastMoveTime" : "lastScrollTime"
 		const pendingKey = isMove ? "pendingMove" : "pendingScroll"
 		const timerKey = isMove ? "moveTimer" : "scrollTimer"
 
-		if (now - this[lastKey] < this.throttleMs) {
-			this[pendingKey] = msg
+		if (this.throttleMs <= 0) {
+			this[lastKey] = now
+			return false
+		}
+
+		const elapsed = now - this[lastKey]
+		if (elapsed < this.throttleMs) {
+			// Accumulate relative deltas instead of overwriting so rapid events
+			// within a throttle window preserve total cursor and scroll distance.
+			const dx = msg.dx ?? 0
+			const dy = msg.dy ?? 0
+			const existing = this[pendingKey]
+			if (existing) {
+				existing.dx = clampFinite(
+					(existing.dx ?? 0) + dx,
+					-MAX_COORD,
+					MAX_COORD,
+				)
+				existing.dy = clampFinite(
+					(existing.dy ?? 0) + dy,
+					-MAX_COORD,
+					MAX_COORD,
+				)
+			} else {
+				this[pendingKey] = {
+					type: isMove ? "move" : "scroll",
+					dx: clampFinite(dx, -MAX_COORD, MAX_COORD),
+					dy: clampFinite(dy, -MAX_COORD, MAX_COORD),
+				}
+			}
+
 			if (!this[timerKey]) {
+				const remainingMs = Math.max(0, this.throttleMs - elapsed)
 				this[timerKey] = setTimeout(() => {
 					this[timerKey] = null
+					if (this.destroyed) return
 					const pending = this[pendingKey]
-					if (pending) {
-						this[pendingKey] = null
-						this.handleMessage(pending).catch((err) =>
-							console.error(
-								`[InputHandler] Error flushing pending ${msg.type}:`,
-								err,
-							),
-						)
-					}
-				}, this.throttleMs)
+					if (!pending) return
+					this[pendingKey] = null
+					this[lastKey] = Date.now()
+					this.dispatchSafe(pending)
+				}, remainingMs)
 			}
 			return true
+		}
+
+		if (this[timerKey]) {
+			clearTimeout(this[timerKey])
+			this[timerKey] = null
+		}
+		const pending = this[pendingKey]
+		if (pending) {
+			this[pendingKey] = null
+			msg.dx = clampFinite(
+				(pending.dx ?? 0) + (msg.dx ?? 0),
+				-MAX_COORD,
+				MAX_COORD,
+			)
+			msg.dy = clampFinite(
+				(pending.dy ?? 0) + (msg.dy ?? 0),
+				-MAX_COORD,
+				MAX_COORD,
+			)
 		}
 
 		this[lastKey] = now
@@ -345,6 +403,7 @@ export class InputHandler {
 			}
 
 			case "scroll": {
+				if ((msg.dx ?? 0) === 0 && (msg.dy ?? 0) === 0) break
 				this.injector.injectMouseWheel(msg.dx ?? 0, msg.dy ?? 0)
 				break
 			}
