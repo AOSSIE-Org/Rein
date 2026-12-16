@@ -39,12 +39,10 @@ body:
     id: os
     attributes:
       label: Desktop Operating System
-      description: The OS running the Rein server
+      description: The supported OS running the Rein server (Windows or Linux)
       options:
         - Windows 10
         - Windows 11
-        - macOS (Intel)
-        - macOS (Apple Silicon)
         - Linux (X11)
         - Linux (Wayland - GNOME)
         - Linux (Wayland - KDE)

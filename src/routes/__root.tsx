@@ -5,31 +5,51 @@ import {
 	Scripts,
 	createRootRoute,
 } from "@tanstack/react-router"
-import { useEffect, useRef } from "react"
+import { useEffect } from "react"
 import { APP_CONFIG, THEMES } from "../config"
+import { getLocalStorageItem } from "../utils/safeLocalStorage"
 import "../styles.css"
 import {
 	ConnectionProvider,
 	useConnection,
 } from "../contexts/ConnectionProvider"
-import { useCaptureProvider } from "../hooks/useCaptureProvider"
+import { DebugProvider } from "../contexts/DebugContext"
+import { FileShareProvider, useFileShare } from "../contexts/FileShareContext"
+import { FileShareOverlay } from "../components/FileTransfer/SendFileComponent"
+import { NotFound } from "../components/NotFound/NotFound"
+import {
+	FolderOpen,
+	Gamepad,
+	MousePointer2,
+	SlidersHorizontal,
+} from "lucide-react"
+import { t } from "../utils/i18n"
+import { THEME_LIST } from "../components/ThemePicker/ThemePicker"
 
 export const Route = createRootRoute({
-	component: AppWithConnection,
+	shellComponent: AppProviders,
+	component: RootComponent,
 	errorComponent: (props) => {
 		return (
 			<RootDocument>
-				<div>Error: {props.error.message}</div>
+				<div>
+					{t("errorComponent", "errorPrefix")}
+					{props.error instanceof Error
+						? props.error.message
+						: String(props.error)}
+				</div>
 			</RootDocument>
 		)
 	},
-	notFoundComponent: () => <div>Not Found</div>,
+	notFoundComponent: NotFound,
 })
 
-function AppWithConnection() {
+function AppProviders({ children }: { children: React.ReactNode }) {
 	return (
 		<ConnectionProvider>
-			<RootComponent />
+			<DebugProvider>
+				<FileShareProvider>{children}</FileShareProvider>
+			</DebugProvider>
 		</ConnectionProvider>
 	)
 }
@@ -37,42 +57,33 @@ function AppWithConnection() {
 function RootComponent() {
 	return (
 		<RootDocument>
-			<DesktopCaptureProvider />
 			<Outlet />
 			{/* <TanStackRouterDevtools position="bottom-right" /> */}
 		</RootDocument>
 	)
 }
 
-function DesktopCaptureProvider() {
-	const { wsRef, status } = useConnection()
-	const { startSharing } = useCaptureProvider(wsRef)
-	const hasStartedRef = useRef(false)
-
-	useEffect(() => {
-		if (status !== "connected" || hasStartedRef.current) return
-
-		// Mobile detection: avoid auto-start on mobile
-		const isMobile = /Mobi|Android|iPhone|iPad|iPod/i.test(navigator.userAgent)
-		const canShare = !!navigator.mediaDevices?.getDisplayMedia
-
-		if (!isMobile && canShare) {
-			hasStartedRef.current = true
-			startSharing()
-		}
-	}, [status, startSharing])
-
-	return null
-}
-
 function ThemeInit() {
 	useEffect(() => {
-		if (typeof localStorage === "undefined") return
-		const saved = localStorage.getItem(APP_CONFIG.THEME_STORAGE_KEY)
-		const theme =
-			saved === THEMES.LIGHT || saved === THEMES.DARK ? saved : THEMES.DEFAULT
-		document.documentElement.setAttribute("data-theme", theme)
+		const applyTheme = () => {
+			const saved = getLocalStorageItem(APP_CONFIG.THEME_STORAGE_KEY)
+			const theme =
+				THEME_LIST.find((t) => t.value === saved)?.value ?? THEMES.DEFAULT
+			document.documentElement.setAttribute("data-theme", theme)
+		}
+
+		applyTheme()
+
+		const onStorage = (e: StorageEvent) => {
+			if (e.key === APP_CONFIG.THEME_STORAGE_KEY) {
+				applyTheme()
+			}
+		}
+
+		window.addEventListener("storage", onStorage)
+		return () => window.removeEventListener("storage", onStorage)
 	}, [])
+
 	return null
 }
 
@@ -92,10 +103,11 @@ function RootDocument({ children }: { children: React.ReactNode }) {
 			</head>
 			<body className="bg-base-200 text-base-content overflow-hidden overscroll-none">
 				<ThemeInit />
-				<div className="flex flex-col h-[100dvh]">
+				<div className="flex flex-col h-dvh">
 					<Navbar />
 					<main className="flex-1 overflow-hidden relative">{children}</main>
 				</div>
+				<FileShareOverlay />
 				<Scripts />
 			</body>
 		</html>
@@ -124,36 +136,81 @@ function LatencyBadge() {
 }
 
 function Navbar() {
+	const navItems = [
+		{
+			to: "/trackpad",
+			label: t("nav", "trackpad"),
+			icon: MousePointer2,
+			id: "nav-link-trackpad",
+		},
+		{
+			to: "/gamepad",
+			label: t("nav", "gamepad"),
+			icon: Gamepad,
+			id: "nav-link-gamepad",
+		},
+		{
+			to: "/settings",
+			label: t("nav", "settings"),
+			icon: SlidersHorizontal,
+			id: "nav-link-settings",
+		},
+	]
+
 	return (
 		<div className="navbar bg-base-100 border-b border-base-300 min-h-12 h-12 z-50 px-4">
 			<div className="flex-1">
-				<Link to="/trackpad" className="btn btn-ghost text-xl normal-case">
-					<img
-						src="/app_icon/IconLine.png"
-						height={32}
-						width={32}
-						alt="Rein logo"
-					/>
-					Rein
-				</Link>
-			</div>
-			<div className="flex-none flex items-center gap-2">
-				<LatencyBadge />
 				<Link
 					to="/trackpad"
-					className="btn btn-ghost btn-sm"
-					activeProps={{ className: "btn-active bg-base-200" }}
+					className="group inline-flex items-center gap-2.5 rounded-lg text-xl font-semibold tracking-tight text-base-content transition-colors duration-200 hover:text-primary"
 				>
-					Trackpad
-				</Link>
-				<Link
-					to="/settings"
-					className="btn btn-ghost btn-sm"
-					activeProps={{ className: "btn-active bg-base-200" }}
-				>
-					Settings
+					<img
+						src="/app_icon/Icon512.png"
+						width={32}
+						height={32}
+						alt={t("nav", "logoAlt")}
+						className="size-8 shrink-0 object-contain transition-transform duration-200 group-hover:scale-105"
+					/>
 				</Link>
 			</div>
+			<nav className="flex items-center gap-1 bg-base-200/60 p-1 rounded-xl border border-base-300/50">
+				<LatencyBadge />
+				{navItems.map((item) => (
+					<Link
+						key={item.to}
+						to={item.to}
+						id={item.id}
+						aria-label={item.label}
+						className="btn btn-ghost btn-xs sm:btn-sm gap-1.5 font-medium rounded-lg text-base-content/70 hover:text-base-content hover:bg-base-200/80 transition-all duration-200"
+						activeProps={{
+							className:
+								"btn-active bg-base-100 text-primary shadow-xs border border-base-300/80 font-semibold",
+						}}
+					>
+						<item.icon className="w-4 h-4 shrink-0" aria-hidden="true" />
+						<span className="hidden md:inline text-xs sm:text-sm">
+							{item.label}
+						</span>
+					</Link>
+				))}
+				<SendFileButton />
+			</nav>
 		</div>
+	)
+}
+
+function SendFileButton() {
+	const { setOverlayOpen } = useFileShare()
+	return (
+		<button
+			type="button"
+			id="navbar-send-files-btn"
+			className="btn btn-ghost btn-sm gap-1.5 relative"
+			onClick={() => setOverlayOpen(true)}
+			title={t("nav", "sendFile")}
+			aria-label={t("nav", "sendFile")}
+		>
+			<FolderOpen size={18} />
+		</button>
 	)
 }

@@ -1,26 +1,48 @@
 "use client"
 
 import type React from "react"
-import { createContext, useContext, useEffect, useRef, useState } from "react"
+import {
+	createContext,
+	useContext,
+	useRef,
+	useState,
+	useCallback,
+	useEffect,
+} from "react"
+import { getLocalStorageItem } from "../utils/safeLocalStorage"
+import {
+	getConnectionMessageType,
+	isNeutralGamepadAxis,
+	usesUnorderedChannel,
+} from "../utils/connectionMessage"
 
 type ConnectionStatus = "connecting" | "connected" | "disconnected"
 
 interface ConnectionContextType {
-	wsRef: React.RefObject<WebSocket | null>
 	status: ConnectionStatus
-	platform: string | null
 	latency: number | null
 	send: (msg: unknown) => void
-	subscribe: (type: string, callback: (msg: unknown) => void) => () => void
+	registerDataChannel: (
+		unorderedDc: RTCDataChannel,
+		orderedDc: RTCDataChannel,
+	) => void
+	unregisterDataChannels: () => void
+}
+
+function detachDataChannel(dc: RTCDataChannel | null): void {
+	if (!dc) return
+	dc.onopen = null
+	dc.onclose = null
+	dc.onerror = null
+	dc.onmessage = null
 }
 
 const ConnectionContext = createContext<ConnectionContextType | null>(null)
 
 export const useConnection = () => {
-	const context = useContext(ConnectionContext)
-	if (!context)
-		throw new Error("useConnection must be used within ConnectionProvider")
-	return context
+	const ctx = useContext(ConnectionContext)
+	if (!ctx) throw new Error("useConnection must be inside ConnectionProvider")
+	return ctx
 }
 
 export function ConnectionProvider({
@@ -28,156 +50,144 @@ export function ConnectionProvider({
 }: {
 	children: React.ReactNode
 }) {
-	const wsRef = useRef<WebSocket | null>(null)
+	const unorderedDcRef = useRef<RTCDataChannel | null>(null)
+	const orderedDcRef = useRef<RTCDataChannel | null>(null)
 	const [status, setStatus] = useState<ConnectionStatus>("disconnected")
-	const [platform, setPlatform] = useState<string | null>(null)
 	const [latency, setLatency] = useState<number | null>(null)
-	const isMountedRef = useRef(true)
-	const subscribersRef = useRef<Record<string, Set<(msg: unknown) => void>>>({})
 
-	const subscribe = (type: string, callback: (msg: unknown) => void) => {
-		if (!subscribersRef.current[type]) {
-			subscribersRef.current[type] = new Set()
-		}
+	const send = useCallback((msg: unknown) => {
+		const type = getConnectionMessageType(msg)
+		const isNeutralAxis = isNeutralGamepadAxis(msg, type)
 
-		subscribersRef.current[type].add(callback)
+		// High frequency mouse/touch inputs go to unordered; keyboard/clicks and others go to ordered.
+		// Terminal neutral gamepad-axis (0, 0) is routed through the reliable ordered channel to guarantee neutralization.
+		const isUnordered = usesUnorderedChannel(msg)
 
-		return () => {
-			subscribersRef.current[type].delete(callback)
-		}
-	}
-
-	const reconnectCountRef = useRef(0)
-	const reconnectTimerRef = useRef<number | null>(null)
-
-	useEffect(() => {
-		isMountedRef.current = true
-		const connect = () => {
-			if (!isMountedRef.current) return
-
-			if (reconnectTimerRef.current) {
-				clearTimeout(reconnectTimerRef.current)
-				reconnectTimerRef.current = null
+		if (isUnordered) {
+			if (unorderedDcRef.current?.readyState === "open") {
+				unorderedDcRef.current.send(JSON.stringify(msg))
 			}
-
-			const protocol = window.location.protocol === "https:" ? "wss:" : "ws:"
-			const host = window.location.host
-			const urlParams = new URLSearchParams(window.location.search)
-			const urlToken = urlParams.get("token")
-
-			let storedToken: string | null = null
-			try {
-				storedToken = localStorage.getItem("rein_auth_token")
-			} catch (_e) {
-				// Restricted context (e.g. private mode)
+		} else {
+			if (isNeutralAxis && unorderedDcRef.current?.readyState === "open") {
+				unorderedDcRef.current.send(JSON.stringify(msg))
 			}
-
-			const token = urlToken || storedToken
-
-			if (urlToken && urlToken !== storedToken) {
-				try {
-					localStorage.setItem("rein_auth_token", urlToken)
-				} catch (_e) {
-					// Failed to store
-				}
-			}
-
-			let wsUrl = `${protocol}//${host}/ws`
-			if (token) {
-				wsUrl += `?token=${encodeURIComponent(token)}`
-			}
-
-			if (wsRef.current) {
-				wsRef.current.onopen = null
-				wsRef.current.onclose = null
-				wsRef.current.onerror = null
-				wsRef.current.close()
-			}
-
-			setStatus("connecting")
-			const socket = new WebSocket(wsUrl)
-
-			socket.onopen = () => {
-				if (isMountedRef.current) {
-					setStatus("connected")
-					reconnectCountRef.current = 0 // Reset on successful connect
-					if (reconnectTimerRef.current) {
-						clearTimeout(reconnectTimerRef.current)
-						reconnectTimerRef.current = null
-					}
-				}
-			}
-
-			socket.onmessage = (event) => {
-				if (!isMountedRef.current) return
-
-				// Handle binary data separately (frames)
-				if (event.data instanceof Blob) {
-					// Relayed directly via internal listeners in hooks
-					return
-				}
-
-				try {
-					const msg = JSON.parse(event.data)
-					if (msg.type === "connected") {
-						setPlatform(msg.platform || null)
-					}
-					const typeSubscribers = subscribersRef.current[msg.type]
-					if (typeSubscribers) {
-						for (const callback of typeSubscribers) {
-							callback(msg)
-						}
-					}
-				} catch (_e) {
-					// Not JSON or silent error
-				}
-			}
-
-			socket.onclose = () => {
-				if (isMountedRef.current) {
-					setStatus("disconnected")
-					// Exponential Backoff
-					const delay = Math.min(
-						1000 * 2 ** reconnectCountRef.current,
-						30000, // Max 30s
-					)
-					reconnectCountRef.current += 1
-
-					if (reconnectTimerRef.current) {
-						clearTimeout(reconnectTimerRef.current)
-					}
-					reconnectTimerRef.current = window.setTimeout(connect, delay)
-				}
-			}
-
-			socket.onerror = () => {
-				socket.close()
-			}
-
-			wsRef.current = socket
-		}
-		connect()
-		return () => {
-			isMountedRef.current = false
-			if (reconnectTimerRef.current) {
-				clearTimeout(reconnectTimerRef.current)
-				reconnectTimerRef.current = null
-			}
-			if (wsRef.current) {
-				wsRef.current.onopen = null
-				wsRef.current.onclose = null
-				wsRef.current.onerror = null
-				wsRef.current.close()
-				wsRef.current = null
+			if (orderedDcRef.current?.readyState === "open") {
+				orderedDcRef.current.send(JSON.stringify(msg))
 			}
 		}
 	}, [])
 
-	const send = (msg: unknown) => {
-		if (wsRef.current?.readyState === WebSocket.OPEN) {
-			wsRef.current.send(JSON.stringify(msg))
+	const lastReportTimeRef = useRef<number>(0)
+
+	const registerDataChannel = useCallback(
+		(unorderedDc: RTCDataChannel, orderedDc: RTCDataChannel) => {
+			// Detach event listeners from superseded channels to prevent stale callbacks
+			detachDataChannel(unorderedDcRef.current)
+			detachDataChannel(orderedDcRef.current)
+
+			unorderedDcRef.current = unorderedDc
+			orderedDcRef.current = orderedDc
+			setStatus("connecting")
+
+			const updateStatus = () => {
+				// Guard against stale event dispatches from superseded channels
+				if (
+					unorderedDcRef.current !== unorderedDc ||
+					orderedDcRef.current !== orderedDc
+				) {
+					return
+				}
+
+				if (
+					unorderedDc.readyState === "open" &&
+					orderedDc.readyState === "open"
+				) {
+					setStatus("connected")
+				} else if (
+					unorderedDc.readyState === "closed" ||
+					orderedDc.readyState === "closed"
+				) {
+					setStatus("disconnected")
+					setLatency(null)
+				}
+			}
+
+			const handleMessage = (e: MessageEvent) => {
+				// Guard against stale messages from superseded channels
+				if (
+					unorderedDcRef.current !== unorderedDc ||
+					orderedDcRef.current !== orderedDc
+				) {
+					return
+				}
+
+				try {
+					const parsed = JSON.parse(e.data) as {
+						type?: string
+						timestamp?: number
+					}
+					if (parsed.type === "pong" && parsed.timestamp) {
+						const ms = Date.now() - parsed.timestamp
+						setLatency(ms)
+						// Report measured RTT to the host debug dashboard (throttled every 10s)
+						const now = Date.now()
+						if (now - lastReportTimeRef.current > 10000) {
+							lastReportTimeRef.current = now
+							const token =
+								typeof window !== "undefined"
+									? new URLSearchParams(window.location.search).get("token") ||
+										getLocalStorageItem("rein_auth_token")
+									: null
+							fetch("/api/debug/report-latency", {
+								method: "POST",
+								headers: {
+									"Content-Type": "application/json",
+									...(token ? { Authorization: `Bearer ${token}` } : {}),
+								},
+								body: JSON.stringify({ latencyMs: ms }),
+							})
+								.then((res) => {
+									if (!res.ok) {
+										console.error("Failed to report latency:", res.status)
+									}
+								})
+								.catch(() => {})
+						}
+					}
+				} catch {}
+			}
+
+			unorderedDc.onopen = updateStatus
+			orderedDc.onopen = updateStatus
+			unorderedDc.onclose = updateStatus
+			orderedDc.onclose = updateStatus
+			unorderedDc.onerror = updateStatus
+			orderedDc.onerror = updateStatus
+
+			unorderedDc.onmessage = handleMessage
+			orderedDc.onmessage = handleMessage
+		},
+		[],
+	)
+
+	const unregisterDataChannels = useCallback(() => {
+		detachDataChannel(unorderedDcRef.current)
+		detachDataChannel(orderedDcRef.current)
+		unorderedDcRef.current = null
+		orderedDcRef.current = null
+		setStatus("disconnected")
+		setLatency(null)
+	}, [])
+
+	// Detach listeners and clear references on unmount
+	useEffect(() => {
+		return () => {
+			detachDataChannel(unorderedDcRef.current)
+			detachDataChannel(orderedDcRef.current)
+			unorderedDcRef.current = null
+			orderedDcRef.current = null
 		}
-	}
+	}, [])
 
 	// Ping/Pong heartbeat for latency measurement
 	useEffect(() => {
@@ -185,43 +195,32 @@ export function ConnectionProvider({
 			setLatency(null)
 			return
 		}
-		const ws = wsRef.current
-		if (!ws) return
 
-		const handlePong = (msg: unknown) => {
-			const pong = msg as { timestamp?: number }
-			if (pong.timestamp) {
-				setLatency(Date.now() - pong.timestamp)
-			}
-		}
-		if (!subscribersRef.current.pong) {
-			subscribersRef.current.pong = new Set()
-		}
-		subscribersRef.current.pong.add(handlePong)
-
-		// Send a ping immediately, then every 2 seconds
 		const sendPing = () => {
-			if (ws.readyState === WebSocket.OPEN) {
-				ws.send(
-					JSON.stringify({
-						type: "ping",
-						timestamp: Date.now(),
-					}),
-				)
+			if (
+				unorderedDcRef.current?.readyState === "open" ||
+				orderedDcRef.current?.readyState === "open"
+			) {
+				send({ type: "ping", timestamp: Date.now() })
 			}
 		}
 		sendPing()
 		const interval = setInterval(sendPing, 2000)
 
 		return () => {
-			subscribersRef.current.pong.delete(handlePong)
 			clearInterval(interval)
 		}
-	}, [status])
+	}, [status, send])
 
 	return (
 		<ConnectionContext.Provider
-			value={{ wsRef, status, platform, latency, send, subscribe }}
+			value={{
+				status,
+				latency,
+				send,
+				registerDataChannel,
+				unregisterDataChannels,
+			}}
 		>
 			{children}
 		</ConnectionContext.Provider>

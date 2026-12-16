@@ -1,203 +1,369 @@
+<img width="1915" height="718" alt="Rein remote desktop banner showing desktop host and mobile browser client" src="https://github.com/user-attachments/assets/f1560464-bd32-455b-b5a5-a8bfdb76e1f4" />
+
+# What's Rein
+
+Rein is a **cross-platform remote desktop tool** with a browser-based client for both **touchscreen** and non-touch devices. The desktop server runs on supported host platforms, while clients connect through a web browser over your local network without installing separate client applications.
+
+Rein provides screen mirroring, mouse and keyboard control, touch gestures, a virtual gamepad, clipboard copy and paste, and file sharing through a browser-based interface.
+
+## Platform Support
+
+Rein supports Windows and Linux as host operating systems. Clients can connect through compatible web browsers without installing a separate application.
+
+## Features
+
+Rein runs on a host computer and lets other devices on the same local
+network view and control its desktop through a browser. You can use a
+phone as a wireless trackpad or keyboard, view the desktop from another
+computer, or use the on-screen gamepad for supported games. Connected
+clients share the host's existing desktop session.
+
+### Screen mirroring and audio
+
+- **Desktop streaming:** View and control the host's existing desktop
+  through a browser. Rein uses GStreamer for screen capture and H.264
+  encoding, and WebRTC to deliver video to connected clients. Capture
+  support includes Windows (DXGI) and Linux (X11 or PipeWire/XDG Desktop
+  Portal on Wayland).
+- **Stream settings:** Choose Performance, Balanced, or Quality and set
+  a target of 24, 30, 60, or 120 FPS, or leave the frame rate unlimited.
+  These options are available in the host settings.
+- **Viewing controls:** Show or hide the mirrored view, enter full-screen
+  mode, and mute or unmute playback without disabling remote input.
+- **Host audio:** On Windows and Linux, Rein can stream desktop audio
+  alongside video using Opus. Browser playback initially starts muted
+  because of autoplay restrictions.
+
+> [!NOTE]
+> Rein currently mirrors the host's existing desktop. An independent
+> workspace or extended-desktop mode is
+> [proposed in #462](https://github.com/AOSSIE-Org/Rein/issues/462),
+> but is not available as a current feature.
+
+### Mouse, touch, and keyboard
+
+- **Trackpad and direct touch:** Move the pointer with relative trackpad
+  gestures or tap the mirrored screen to click at a specific position.
+  A desktop mouse can also be used with pointer lock.
+- **Touch gestures:** Tap with one, two, or three fingers for left,
+  right, or middle click; use two fingers to scroll, pinch to zoom,
+  or double-tap and drag. A separate scroll mode supports one-finger
+  scrolling. Pointer sensitivity and scroll direction can be adjusted.
+- **Keyboard input:** Type using a mobile on-screen keyboard, including
+  IME composition, or use a physical keyboard from a desktop browser.
+  The on-screen key dock includes sticky modifiers for shortcuts,
+  navigation keys, F1–F12, and media controls.
+
+### Virtual gamepad
+
+- **On-screen controls:** Use two analog sticks with stick clicks, a
+  D-pad, face buttons, shoulder buttons, triggers, and Start/Select.
+- **Adjustable layout:** Move and resize control groups to suit your
+  device. Layout preferences are saved in the browser.
+- **Host support:** Windows virtual Xbox 360 controller input requires
+  ViGEmBus. Linux virtual joystick input requires access to
+  `/dev/uinput`.
+
+### Clipboard and file sharing
+
+- **Clipboard text:** Copy text from the host clipboard to the browser's
+  clipboard, or paste text from the client clipboard into the host.
+  Client-to-host clipboard reading depends on browser permissions and
+  a secure context. If reading is unavailable, the Paste button uses
+  the host's existing clipboard rather than transferring client text.
+- **Shared files:** Browse the host's configured shared directory,
+  upload files with a picker or drag-and-drop (up to 512 MB per file),
+  and download files to the client. The file list updates when files
+  are added or removed. Uploaded files remain until removed manually.
+
+### Connecting and personalizing Rein
+
+- **Browser pairing:** Install Rein on the host, then connect a phone,
+  tablet, or computer on the same local network without installing a
+  separate client. The host settings show a QR code and connection link
+  containing an access token; multiple clients can connect to the same
+  host desktop.
+- **Client settings:** Choose from eight light and dark themes, adjust
+  pointer sensitivity and scroll direction, customize the gamepad,
+  and control audio, mirror visibility, and Keep Awake. Screen wake lock
+  depends on browser support.
+- **Host settings:** Change the server port, shared directory, stream
+  quality, and frame-rate limit. Some changes require a host restart.
+
+For installation requirements and connection steps, see
+[Development Setup](#development-setup),
+[Prerequisites: GStreamer](#prerequisites-gstreamer), and
+[Connecting a Client](#connecting-a-client).
+
+### Diagnostics and troubleshooting
+
+Rein's `/debug` page shows session and connection status,
+network throughput and latency charts, and server/client logs with
+filtering and copying tools. You can also consult the
+[architecture documentation](https://github.com/AOSSIE-Org/Rein/wiki)
+for more detail about the host, browser client, and streaming system.
+
+## Technical Overview
+
+Rein separates the browser-based client from the host-side services. The host manages screen capture, remote input, and connections, while connected browsers provide the interface for viewing and controlling the desktop.
+
+Multiple clients can connect to the same host and interact with its existing desktop session.
+
+## Input
+
+Rein supports multiple forms of remote input, including:
+
 <div align="center">
-    <span>
-        <img src="public/app_icon/IconBg.png" width="128" height="128" alt="IconBg" />
-        <img src="https://github.com/user-attachments/assets/7f9e9c71-0714-4af7-9191-d3f7184b7193" width="128" height="128" alt="aossie_logo" />
-    </span>
+
+<table>
+<tr>
+<td align="center" ><img width="180" height="139" alt="Trackpad interface showing touch gesture area and quick action controls" src="https://github.com/user-attachments/assets/1f74a40d-69de-45d7-a878-335c18fa2774" /></td>
+<td align="center"><img width="180" height="139" alt="Keyboard and mouse input options with physical and on-screen controls" src="https://github.com/user-attachments/assets/6c9e0c38-3544-42c1-885e-b77354a6246e" /></td>
+<td align="center"><img width="180" height="139" alt="Direct touch screen interaction mapping taps to desktop coordinates" src="https://github.com/user-attachments/assets/477eeaa6-22ce-4fa8-90d1-8d5e58ddeabb" /></td>
+<td align="center"><img width="180" height="139" alt="Customizable virtual gamepad with dual analog sticks and buttons" src="https://github.com/user-attachments/assets/a332ac8e-89bd-4fed-977b-c13ef2c96b05" /></td>
+</tr>
+<tr>
+<td>Pointer movement, scrolling and gestures.</td>
+<td>Physical keyboard and mouse as input.</td>
+<td>Physical Touchscreen as input.</td>
+<td>Virtual Gamepad for supported applications.</td>
+</tr>
+</table>
+
 </div>
 
-# Rein
+Rein includes a **cross-platform input injection library** for system-level keyboard and mouse input across supported operating systems. This addresses limitations in the Node.js ecosystem, particularly the lack of reliable input injection support on **Wayland**.
 
-A cross-platform, remote desktop (started as a couch keyboard replacement utilizing touch-screen devices following the **KISS principle**. It allows touchscreen devices and non touch desktop to act as a trackpad and keyboard for a desktop system through a locally served web interface. Think this could become some sort of standardization for cloud PC or cloud gaming interfaces, where all providers can push improvements and make them directly available to all platforms. Then upcoming providers would only need to think about the infrastructure. The project also bring better STT for Linux via phone and other platforms.
+### WebRTC
 
-> Contributions are welcome! Please leave a star ⭐ to show your support.
-
-## Why?
-
-Quality couch keyboards are not so accessible, STT on Linux isn’t in a good state, so we can take advantage of STT on mobile, plus use the phone as a controller for casual gaming.
+Rein uses **WebRTC** for real-time communication instead of implementing a custom UDP-based communication protocol. Using WebRTC provides an established, battle-tested real-time communication stack for transporting media and real-time data while avoiding the need to maintain a custom networking protocol.
 
 ## Tech Stack
 
-*   **Framework**: [TanStack Start](https://tanstack.com/start)
-*   **Language**: TypeScript
-*   **Real-time**: WebRTC
-*   **Input Simulation**: Koffi
+<div align="center">
+<img src="https://github.com/user-attachments/assets/34d99ea7-b9ac-40b3-b32a-c758a376cc1f" height="55" alt="TanStack" />
+&nbsp;&nbsp;&nbsp;&nbsp;
+<img src="https://github.com/user-attachments/assets/6b3cdab3-8ebe-41ae-92ed-5c987111640c" height="55" alt="TypeScript" />
+&nbsp;&nbsp;&nbsp;&nbsp;
+<img src="https://github.com/user-attachments/assets/8e0dcc83-c6eb-4235-a9ea-d41580d3020a" height="55" alt="WebRTC" />
+&nbsp;&nbsp;&nbsp;&nbsp;
+<img src="https://github.com/user-attachments/assets/88de3842-b480-4cbe-b985-8521ba134e27" height="55" alt="GStreamer" />
+</div>
 
 ## Development Setup
 
 > [!NOTE]
-> **For Linux:** On Wayland, the `ydotoold` daemon must be running and your user must be part of the `ydotool` group. Additionally, some native dependencies are required : install them via your package manager (see [`shell.nix`](shell.nix) for the list), or use `nix-shell` directly.
+> **For Linux**
+>
+> Rein uses a virtual input device (`/dev/uinput`) for keyboard and mouse injection.
+>
+> On Wayland, screen capture requires a working PipeWire + XDG Desktop Portal setup (typically provided by your desktop environment).
+>
+> Your user must also have permission to access `/dev/uinput`. A recommended setup is:
+>
+> ```bash
+> sudo groupadd -f uinput
+>
+> sudo tee /etc/udev/rules.d/99-rein.rules <<EOF
+> KERNEL=="uinput", MODE="0660", GROUP="uinput"
+> EOF
+>
+> sudo usermod -aG uinput $USER
+>
+> sudo udevadm control --reload-rules
+> sudo udevadm trigger
+> ```
+>
+> Log out and back in after running the commands above.
+>
+> You can verify access with:
+>
+> ```bash
+> ls -l /dev/uinput
+> ```
+>
+> which should show:
+>
+> ```text
+> crw-rw---- 1 root uinput ... /dev/uinput
+> ```
+>
+> Additionally, some native dependencies are required. Install them via your package manager (see [`shell.nix`](shell.nix) for the list), or use `nix-shell` directly.
+>
+> **For Windows (Virtual Gamepad)**
+>
+> Virtual gamepad emulation requires the [ViGEmBus](https://github.com/nefarius/ViGEmBus/releases) kernel driver installed on the host machine. If ViGEmBus is not installed, virtual controller input injection will be disabled.
 
+### Prerequisites: GStreamer
+
+Rein relies on a **system-installed GStreamer** for screen capture and streaming. Install the required packages before running the project.
+
+> GStreamer **1.0** with the `good`, `bad`, and `ugly` plugin sets is required. The `gst-launch-1.0` binary must be available on your `PATH`.
+
+**Linux (Debian / Ubuntu)**
+
+```bash
+sudo apt-get install -y \
+  gstreamer1.0-tools \
+  gstreamer1.0-plugins-base \
+  gstreamer1.0-plugins-good \
+  gstreamer1.0-plugins-bad \
+  gstreamer1.0-plugins-ugly \
+  gstreamer1.0-libav
+```
+
+**Linux (Arch / Manjaro)**
+
+```bash
+sudo pacman -S --needed \
+  gstreamer \
+  gst-plugins-base \
+  gst-plugins-good \
+  gst-plugins-bad \
+  gst-plugins-ugly \
+  gst-libav
+```
+
+**Linux (Fedora / RHEL)**
+
+```bash
+sudo dnf install -y \
+  gstreamer1 \
+  gstreamer1-plugins-base \
+  gstreamer1-plugins-good \
+  gstreamer1-plugins-bad-free \
+  gstreamer1-plugins-ugly \
+  gstreamer1-libav
+```
+
+**Linux (NixOS)**
+
+Add the following to your `shell.nix` or `devShell`:
+
+```nix
+gst_all_1.gstreamer
+gst_all_1.gst-plugins-base
+gst_all_1.gst-plugins-good
+gst_all_1.gst-plugins-bad
+gst_all_1.gst-plugins-ugly
+gst_all_1.gst-libav
+```
+
+Or use the provided `shell.nix` directly:
+
+```bash
+nix-shell
+```
+
+**Windows**
+
+Download and run the official GStreamer MSVC runtime installer from the [GStreamer download page](https://gstreamer.freedesktop.org/download/). Install both the **runtime** and **development** packages. During installation, select the **Complete** install type to include all plugins.
+
+After installation, ensure `C:\gstreamer\1.0\msvc_x86_64\bin` (or your install path) is added to your system `PATH`.
+
+Verify the installation with:
+
+```bash
+gst-launch-1.0 --version
+```
 
 ### Quick Start
 
-1.  Install dependencies:
-    ```bash
-    npm install
-    ```
-2.  Start the development server:
-    ```bash
-    npm run dev
-    ```
-3.  Open the local app: `http://localhost:3000`
+1. Install GStreamer for your platform (see [Prerequisites: GStreamer](#prerequisites-gstreamer) above).
 
-## How to Use (Remote Control)
+2. Install Node.js dependencies:
 
-To control this computer from your phone/tablet:
+   ```bash
+   npm install
+   ```
 
-### 1. Configure Firewall
-Ensure your computer allows incoming connections on:
-- **3000** (Frontend + Input Server)
+3. Start the development server:
+
+   ```bash
+   npm run dev
+   ```
+
+4. Open the local application:
+
+   ```text
+   http://localhost:3000
+   ```
+
+## Connecting a Client
+
+### 1. Configure the Firewall
+
+Ensure the host allows incoming connections on:
+
+* **3000/TCP** — Frontend, HTTP API and SSE signaling
+* **4000–4050/UDP** — WebRTC media and input channels
 
 **Linux (UFW):**
+
 ```bash
 sudo ufw allow 3000/tcp
+sudo ufw allow 4000:4050/udp
 ```
 
-### 2. Connect Mobile Device
-1.  Ensure your phone and computer are on the **same Wi-Fi network**.
-2.  On your computer, open the app (`http://localhost:3000/settings`).
-3.  Scan the QR code with your phone OR manually enter:
-    `http://<YOUR_PC_IP>:3000`
+**NixOS:**
 
-### 3. Usage Tips
-- **Trackpad**: Swipe to move, tap to click.
-- **Scroll**: Toggle "Scroll Mode" or use two fingers.
-- **Keyboard**: Tap the "Keyboard" button to use your phone's native keyboard.
+```nix
+networking.firewall = {
+  allowedTCPPorts = [ 3000 ];
+  allowedUDPPortRanges = [
+    { from = 4000; to = 4050; }
+  ];
+};
+```
 
-Visit the [Discord Channel](https://discord.com/invite/C8wHmwtczs) for interacting with the community!
-(Go to Project-> Rein)
+Port `5004/UDP` is an internal loopback relay between GStreamer and Rein and must not be exposed.
 
----
+### 2. Connect Through a Browser
 
+Connecting is as simple as scanning a QR code. On the PC running Rein, open the Settings page:
+
+```text
+http://localhost:3000/settings
+```
+
+You'll see a QR code there. Scan it with your phone (or copy the connection link shown there to any device on the same network), and the trackpad opens right in the browser.
+
+The QR code carries a small access token that tells Rein this device is yours, so nobody else on your network can control your PC. That's also why opening the Rein address directly on a new device shows "Disconnected from host": scan the QR code first.
+
+The client does not require a separate installation.
 
 ## Testing Rein on Virtual Machines
 
-When testing Rein inside a Virtual Machine (VirtualBox), the VM must allow devices on the same network to access the server.
+When testing Rein inside a Virtual Machine (VirtualBox), the VM must allow other devices on the network to access the server.
 
 ### Network Configuration
 
-1. Open **VM Settings**
-2. Go to **Network**
-3. Change Adapter from **NAT → Bridged Adapter**
-4. Select your active **Wi-Fi or Ethernet interface**
+1. Open **VM Settings**.
+2. Go to **Network**.
+3. Change the adapter from **NAT → Bridged Adapter**.
+4. Select your active **Wi-Fi or Ethernet interface**.
 
-This allows devices on the same LAN to connect to the Rein server running inside the VM.
-
-### For MacOS
-
-Grant Accessibility permission to your terminal/IDE in System Settings → Privacy & Security → Accessibility.
-
+This allows devices on the same network to connect to the Rein server running inside the VM.
 
 ---
 
-## Expected Architecture
+## Architecture
 
-The diagram below describes the full end-to-end architecture after migrating from WebSocket to HTTP + WebRTC.
+<img width="1280" height="946" alt="Rein application architecture and data flow diagram showing client browser, signalling server, WebRTC engine, and native drivers" src="https://github.com/user-attachments/assets/335632e6-de89-41fa-b9a7-fe222548e578" />
 
-> The following diagram is AI generated and may not be accurate
+### At a Glance
 
-```mermaid
-flowchart TD
-    subgraph DESKTOP["🖥️ Desktop (Server)"]
-        subgraph WRAPPER["Desktop App Wrapper\n(Electron / Tauri)"]
-            MAIN["App Process\nSpawns HTTP server\nPolls until ready\nOpens browser window"]
-            RENDERER["Embedded Browser Window\nHosts Settings UI\nWebRTC peer endpoint"]
-        end
+* **Host / Application** - Runs Rein and coordinates the required services.
+* **Server** - Handles client connections and communication with the host.
+* **Client / Viewer** - Browser-based interface used to interact with the host.
+* **GStreamer** - Handles screen capture and streaming.
+* **Input Manager / Drivers** - Converts remote input into platform-specific system input.
+* **WebRTC** - Provides real-time communication for input and media.
+* **HTTP** - Used during connection setup and handshake.
+* **File Transfer** - Handles file transfers and directory browsing between the client and host.
 
-        subgraph NITRO["Nitro / Node.js HTTP Server"]
-            direction TB
-            IP_DETECT["IP Detection\ndgram UDP socket\nconnects to 1.1.1.1:1\nreads socket.address()\n→ LAN IP (no packets sent)"]
-            HTTP_ROUTES["HTTP API\nGET  /api/ip\nPOST /api/token\nPOST /api/config\nPOST /api/signal\nGET  /api/signal/ice (SSE)"]
-            TOKEN_STORE["Token Store\nGenerate / validate\nauth tokens"]
-            INPUT_HANDLER["Input Handler\nThrottle + dispatch\nOS-level injection"]
-        end
+The architecture separates the browser-based client from the host-side services, allowing multiple clients to connect while keeping platform-specific functionality on the desktop server.
 
-        IP_DETECT -->|"resolved LAN IP"| HTTP_ROUTES
-        HTTP_ROUTES --> TOKEN_STORE
-        HTTP_ROUTES -->|"input events"| INPUT_HANDLER
-        MAIN -->|"spawns + polls HTTP"| NITRO
-        MAIN -->|"opens"| RENDERER
-    end
-
-    subgraph PHONE["📱 Phone (Client Browser)"]
-        direction TB
-
-        subgraph SETTINGS_PAGE["Settings Page"]
-            SRV_SETTINGS["Server Settings\nPort\nServer IP"]
-            CLIENT_SETTINGS["Client Settings\nMouse sensitivity\nScroll invert\nTheme"]
-            QR_CODE["QR Code\nEncodes trackpad URL\nwith auth token"]
-        end
-
-        subgraph TRACKPAD_PAGE["Trackpad Page"]
-            TOUCH_AREA["Touch Area\nMouse movement\nClick / scroll / zoom"]
-            EXTRA_KEYS["Extra Keys\nArrows, Fn, modifiers"]
-            KBD["Mobile Keyboard\nText input\nComposition support"]
-            SCREEN_MIRROR["Screen Mirror\nVideo element\nP2P stream"]
-        end
-
-        CONN_PROVIDER["ConnectionProvider\nRTCPeerConnection\nDataChannels"]
-    end
-
-    subgraph WEBRTC["⚡ WebRTC P2P"]
-        DC_UNORDERED["DataChannel — unordered\nmove · scroll · zoom\nUDP-like, drop old events"]
-        DC_ORDERED["DataChannel — ordered\nkey · text · combo · clipboard\nTCP-like, reliable"]
-        MEDIA_TRACK["MediaTrack — video\nH.264 / VP9 / AV1\nHardware encoded\nAdaptive bitrate"]
-    end
-
-    %% ── Boot & IP ────────────────────────────────────────────────────
-    MAIN -->|"1. spawn"| NITRO
-    NITRO -->|"ready"| MAIN
-    RENDERER -->|"2. GET /api/ip"| HTTP_ROUTES
-    HTTP_ROUTES -->|"{ ip: 192.168.x.x }"| RENDERER
-
-    %% ── Token / QR ───────────────────────────────────────────────────
-    RENDERER -->|"3. POST /api/token\n(localhost only)"| HTTP_ROUTES
-    HTTP_ROUTES -->|"{ token }"| RENDERER
-    RENDERER -->|"QR url"| QR_CODE
-
-    %% ── Phone connects ───────────────────────────────────────────────
-    QR_CODE -->|"4. scan → open URL\n?token=…"| CONN_PROVIDER
-    CONN_PROVIDER -->|"POST /api/signal offer"| HTTP_ROUTES
-    HTTP_ROUTES -->|"SDP answer + ICE (SSE)"| CONN_PROVIDER
-
-    %% ── WebRTC P2P ───────────────────────────────────────────────────
-    CONN_PROVIDER <-->|"5. P2P established"| RENDERER
-    CONN_PROVIDER --- DC_UNORDERED
-    CONN_PROVIDER --- DC_ORDERED
-    RENDERER --- MEDIA_TRACK
-
-    %% ── Input path ───────────────────────────────────────────────────
-    TOUCH_AREA -->|"move / scroll / zoom"| DC_UNORDERED
-    EXTRA_KEYS -->|"key / combo"| DC_ORDERED
-    KBD -->|"text / backspace"| DC_ORDERED
-    DC_UNORDERED -->|"forwarded"| INPUT_HANDLER
-    DC_ORDERED -->|"forwarded"| INPUT_HANDLER
-
-    %% ── Screen mirror ────────────────────────────────────────────────
-    RENDERER -->|"getDisplayMedia() stream"| MEDIA_TRACK
-    MEDIA_TRACK -->|"P2P — server never sees frames"| SCREEN_MIRROR
-
-    %% ── Client settings (local only) ─────────────────────────────────
-    CLIENT_SETTINGS -->|"persisted in localStorage\nno server call"| CLIENT_SETTINGS
-
-    %% ── Port/config change ───────────────────────────────────────────
-    SRV_SETTINGS -->|"6. POST /api/config\n{ frontendPort }"| HTTP_ROUTES
-    HTTP_ROUTES -->|"writes server-config.json"| NITRO
-    SRV_SETTINGS -->|"redirect to new port URL"| PHONE
-```
-
-### Flow summary
-
-| Step | What happens |
-|---|---|
-| **Boot** | The desktop app wrapper spawns the Nitro HTTP server and polls until it responds, then opens the embedded browser window pointing to `localhost`. |
-| **IP detection** | On startup the server opens a `dgram` UDP socket and "connects" it to `1.1.1.1:1` — no packets are sent, but the OS selects the correct outbound NIC. `socket.address()` returns the LAN IP. |
-| **Token / QR** | The Settings page calls `POST /api/token` (localhost only). A signed token is generated, stored, and encoded into the QR code URL (`/trackpad?token=…`). |
-| **Phone connects** | Phone scans QR → opens `/trackpad?token=…` → `ConnectionProvider` initiates WebRTC signalling via `POST /api/signal` + SSE ICE candidates. |
-| **WebRTC P2P** | Once ICE completes, all real-time data flows peer-to-peer: an unordered DataChannel (UDP-like) for mouse/scroll/zoom and an ordered DataChannel (TCP-like) for keys/text/clipboard. |
-| **Screen mirroring** | `getDisplayMedia()` feeds a MediaTrack directly into the `RTCPeerConnection`. The phone renders it in a `<video>` element. The server never handles video frames. |
-| **Client settings** | Sensitivity, scroll invert, and theme are stored in `localStorage` on the phone only — no server round-trip. |
-| **Server settings** | Port changes call `POST /api/config`, which writes `server-config.json`. The client redirects to the new port URL. The change is picked up on the next server start. |
-| **Input injection** | Input events arrive at the server via the DataChannel bridge, dispatched through `InputHandler` (throttle + validation), and injected at OS level via a virtual input device. |
-
-
+For a deeper look at the architecture, communication flow, WebRTC,
+screen capture, input handling, and platform-specific implementation,
+see the **[Rein Wiki](../../wiki)**.

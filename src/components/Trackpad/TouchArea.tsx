@@ -1,4 +1,5 @@
 import type React from "react"
+import { t } from "@/utils/i18n"
 
 interface TouchAreaProps {
 	scrollMode: boolean
@@ -7,6 +8,7 @@ interface TouchAreaProps {
 		onTouchStart: (e: React.TouchEvent) => void
 		onTouchMove: (e: React.TouchEvent) => void
 		onTouchEnd: (e: React.TouchEvent) => void
+		onTouchCancel: (e: React.TouchEvent) => void
 	}
 }
 
@@ -32,20 +34,17 @@ export const TouchArea: React.FC<TouchAreaProps> = ({
 			onTouchStart={handleStart}
 			onTouchMove={handlers.onTouchMove}
 			onTouchEnd={handlers.onTouchEnd}
+			onTouchCancel={handlers.onTouchCancel}
 			onMouseDown={handlePreventFocus}
 		>
 			<div className="text-neutral-600 text-center pointer-events-none">
 				<div className="text-4xl mb-2 opacity-20">
-					{scrollMode ? "Scroll Mode" : "Touch Area"}
+					{scrollMode
+						? t("touchArea", "scrollMode")
+						: t("touchArea", "touchArea")}
 				</div>
 				{isTracking && <div className="loading loading-ring loading-lg" />}
 			</div>
-
-			{scrollMode && (
-				<div className="absolute top-4 right-4 badge badge-info">
-					SCROLL Active
-				</div>
-			)}
 		</div>
 	)
 }

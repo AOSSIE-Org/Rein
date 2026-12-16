@@ -18,6 +18,7 @@ import {
 	MAX_ZOOM_STEP,
 	ZOOM_IDLE_RESET_MS,
 	ZOOM_SCALE,
+
 	SCROLL_PIXELS_PER_STEP,
 } from "./constants.ts"
 import type { InputConfig, InputMessage, PlatformInjector } from "./types.ts"
@@ -43,6 +44,7 @@ export class InputHandler {
 	private throttleMs: number
 	private zoomRemainder = 0
 	private lastZoomTime = 0
+
 	private scrollRemainderX = 0
 	private scrollRemainderY = 0
 	private onError?: (errorType: string, message: string) => void
@@ -282,6 +284,7 @@ export class InputHandler {
 				}, this.throttleMs)
 			}
 			return true
+
 		}
 
 		this[lastKey] = now
@@ -321,6 +324,8 @@ export class InputHandler {
 			Math.sign(step) !== Math.sign(this.zoomRemainder)
 		) {
 			this.zoomRemainder = 0
+
+
 		}
 		this.lastZoomTime = now
 		this.zoomRemainder += step
@@ -329,6 +334,39 @@ export class InputHandler {
 		// Positive delta (fingers apart) zooms in, which is a negative wheel amount.
 		return whole === 0 ? 0 : -whole
 	}
+
+		this[lastKey] = now
+		return false
+	}
+
+	/**
+	 * Convert a pinch delta (change in finger distance, in px) into whole
+	 * Ctrl+wheel steps, carrying the fractional remainder over to the next event.
+	 *
+	 * Without the carry, every event below the rounding threshold was dropped, so
+	 * a slow pinch never zoomed. The remainder is reset when the pinch changes
+	 * direction or after a pause, so a new gesture never starts from leftovers.
+	 *
+	 * @returns The wheel amount to inject (negative zooms in), or 0.
+	 */
+	private accumulateZoom(delta: number): number {
+		const now = Date.now()
+		const step =
+			Math.sign(delta) * Math.min(Math.abs(delta) * ZOOM_SCALE, MAX_ZOOM_STEP)
+		if (
+			now - this.lastZoomTime > ZOOM_IDLE_RESET_MS ||
+			Math.sign(step) !== Math.sign(this.zoomRemainder)
+		) {
+			this.zoomRemainder = 0
+		}
+		this.lastZoomTime = now
+		this.zoomRemainder += step
+		const whole = Math.trunc(this.zoomRemainder)
+		this.zoomRemainder -= whole
+		// Positive delta (fingers apart) zooms in, which is a negative wheel amount.
+		return whole === 0 ? 0 : -whole
+	}
+
 
 	private dispatch(msg: InputMessage): void {
 		switch (msg.type) {
@@ -345,6 +383,7 @@ export class InputHandler {
 				if (msg.press) this.heldMouseButtons.add(msg.button)
 				this.injector.injectMouseButton(msg.button, msg.press)
 				if (!msg.press) this.heldMouseButtons.delete(msg.button)
+
 				break
 			}
 
@@ -502,6 +541,162 @@ function isValidButton(button: unknown): button is MouseButton {
 		(VALID_BUTTONS as readonly string[]).includes(button)
 	)
 }
+
+
+				break
+			}
+
+			case "absoluteClick": {
+				if (!isValidButton(msg.button)) break
+				if (typeof msg.press !== "boolean") break
+				const absX = msg.x * this.config.screenWidth
+				const absY = msg.y * this.config.screenHeight
+				this.injector.injectMouseAbsolute(absX, absY)
+				console.log({ "Injected at": { absX, absY } })
+				if (msg.press) this.heldMouseButtons.add(msg.button)
+				this.injector.injectMouseButton(msg.button, msg.press)
+				if (!msg.press) this.heldMouseButtons.delete(msg.button)
+				break
+			}
+
+			case "scroll": {
+				this.injector.injectMouseWheel(msg.dx ?? 0, msg.dy ?? 0)
+				break
+			}
+
+			case "zoom": {
+				if (!Number.isFinite(msg.delta) || msg.delta === 0) break
+				const amount = this.accumulateZoom(msg.delta ?? 0)
+				if (amount !== 0) {
+					// The drivers apply invertScroll inside injectMouseWheel. That is a
+					// scroll preference and must not flip the pinch direction, so cancel it.
+					const wheel = this.config.invertScroll ? -amount : amount
+					this.injector.injectKey("control", "HOLD")
+					this.injector.injectMouseWheel(0, wheel)
+					this.injector.injectKey("control", "RELEASE")
+				}
+				break
+			}
+
+			case "copy": {
+				this.injector.injectCombo(
+					this.platform === "darwin" ? ["meta", "c"] : ["control", "c"],
+				)
+				break
+			}
+
+			case "paste": {
+				this.injector.injectCombo(
+					this.platform === "darwin" ? ["meta", "v"] : ["control", "v"],
+				)
+				break
+			}
+
+			case "key": {
+				if (
+					!msg.key ||
+					typeof msg.key !== "string" ||
+					msg.key.length > MAX_KEY_LENGTH ||
+					msg.key.toLowerCase() === "unidentified" ||
+					msg.key.toLowerCase() === "process"
+				)
+					break
+				const key =
+					msg.key === " " || msg.key.toLowerCase() === "space"
+						? "space"
+						: msg.key
+				if (msg.pos === "HOLD") this.heldKeys.add(key)
+				this.injector.injectKey(key, msg.pos ?? "")
+				if (msg.pos === "RELEASE") this.heldKeys.delete(key)
+				break
+			}
+
+			case "combo": {
+				if (
+					!Array.isArray(msg.keys) ||
+					msg.keys.length === 0 ||
+					msg.keys.length > MAX_COMBO_KEYS
+				)
+					break
+				const validKeys = msg.keys.filter(
+					(k): k is string =>
+						typeof k === "string" && k.length > 0 && k.length <= MAX_KEY_LENGTH,
+				)
+				if (validKeys.length === 0) {
+					console.error("[InputHandler] No valid keys in combo")
+					break
+				}
+				this.injector.injectCombo(validKeys)
+				console.log(`[InputHandler] Combo executed: ${validKeys.join("+")}`)
+				break
+			}
+
+			case "text": {
+				if (
+					!msg.text ||
+					typeof msg.text !== "string" ||
+					msg.text.length > MAX_TEXT_LENGTH
+				)
+					break
+				this.injector.injectText(msg.text)
+				break
+			}
+
+			case "touch": {
+				if (!msg.contacts?.length) break
+				const valid = msg.contacts.filter(
+					(c) =>
+						typeof c.id === "number" &&
+						typeof c.x === "number" &&
+						typeof c.y === "number" &&
+						["down", "move", "up"].includes(c.state),
+				)
+				if (valid.length > 0) this.injector.injectTouch(valid)
+				break
+			}
+
+			case "gamepad": {
+				if (!msg.button || typeof msg.button !== "string") break
+				if (typeof msg.press !== "boolean") break
+				if (msg.press) this.heldGamepadButtons.add(msg.button)
+				this.injector.injectGamepadButton(msg.button, msg.press)
+				if (!msg.press) this.heldGamepadButtons.delete(msg.button)
+				break
+			}
+
+			case "gamepad-axis": {
+				if (msg.axis !== "ls" && msg.axis !== "rs") break
+				if (
+					typeof msg.ax !== "number" ||
+					!Number.isFinite(msg.ax) ||
+					typeof msg.ay !== "number" ||
+					!Number.isFinite(msg.ay)
+				)
+					break
+				this.injector.injectGamepadAxis(msg.axis, msg.ax, msg.ay)
+				break
+			}
+
+			default:
+				console.warn(
+					`[InputHandler] Unknown message type: ${(msg as { type?: unknown }).type}`,
+				)
+		}
+	}
+}
+
+function clampFinite(value: unknown, min: number, max: number): number {
+	if (typeof value !== "number" || !Number.isFinite(value)) return 0
+	return Math.max(min, Math.min(max, value))
+}
+
+function isValidButton(button: unknown): button is MouseButton {
+	return (
+		typeof button === "string" &&
+		(VALID_BUTTONS as readonly string[]).includes(button)
+	)
+}
+
 
 function createStubInjector(): PlatformInjector {
 	const warn = (method: string) =>
