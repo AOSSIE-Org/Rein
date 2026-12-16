@@ -1,10 +1,16 @@
 "use client"
 import type React from "react"
-import { useRef, useState, useCallback, useEffect } from "react"
+import { useRef, useState, useCallback, useEffect, useMemo } from "react"
 import {
 	useFileShare,
 	type DirectoryItem,
+	type SortBy,
+	type SortOrder,
 } from "../../contexts/FileShareContext"
+import {
+	groupItemsByAge,
+	type AgeGroupKey,
+} from "../../utils/fileShareGrouping"
 import { t } from "../../utils/i18n"
 import {
 	Upload,
@@ -20,9 +26,47 @@ import {
 	Loader2,
 	RefreshCw,
 	ChevronRight,
+	ChevronDown,
 	Home,
 	Undo2,
+	Search,
+	SlidersHorizontal,
 } from "lucide-react"
+
+function formatModifiedDate(modifiedAt: number): string {
+	return new Date(modifiedAt).toLocaleDateString(undefined, {
+		month: "short",
+		day: "numeric",
+		year: "numeric",
+	})
+}
+
+const SORT_BY_OPTIONS: {
+	value: SortBy
+	labelKey: "sortModifiedAt" | "sortName" | "sortSize" | "sortType"
+}[] = [
+	{ value: "modifiedAt", labelKey: "sortModifiedAt" },
+	{ value: "name", labelKey: "sortName" },
+	{ value: "size", labelKey: "sortSize" },
+	{ value: "type", labelKey: "sortType" },
+]
+
+const SORT_ORDER_OPTIONS: {
+	value: SortOrder
+	labelKey: "orderDesc" | "orderAsc"
+}[] = [
+	{ value: "desc", labelKey: "orderDesc" },
+	{ value: "asc", labelKey: "orderAsc" },
+]
+
+const GROUP_LABEL_KEYS: Record<
+	AgeGroupKey,
+	"groupRecent" | "groupWeekAgo" | "groupMonthPlus"
+> = {
+	recent: "groupRecent",
+	weekAgo: "groupWeekAgo",
+	monthPlus: "groupMonthPlus",
+}
 
 function formatBytes(bytes: number): string {
 	if (bytes === 0) return "0 B"
@@ -60,6 +104,10 @@ export function FileShareOverlay() {
 		selectedItem,
 		setSelectedItem,
 		isLoadingDir,
+		sortBy,
+		sortOrder,
+		setSortBy,
+		setSortOrder,
 		fetchDirectory,
 		downloadFileByPath,
 		uploadFile,
@@ -67,12 +115,65 @@ export function FileShareOverlay() {
 
 	const [uploading, setUploading] = useState(false)
 	const [dragging, setDragging] = useState(false)
+	const [searchQuery, setSearchQuery] = useState("")
+	const [prevPath, setPrevPath] = useState(currentPath)
+	const [filterOpen, setFilterOpen] = useState(false)
+
+	if (prevPath !== currentPath) {
+		setPrevPath(currentPath)
+		setSearchQuery("")
+	}
+	const [openGroups, setOpenGroups] = useState<Record<AgeGroupKey, boolean>>({
+		recent: true,
+		weekAgo: true,
+		monthPlus: true,
+	})
 	const fileInputRef = useRef<HTMLInputElement>(null)
 	const dropZoneRef = useRef<HTMLDivElement>(null)
+	const filterRef = useRef<HTMLDivElement>(null)
 
 	useEffect(() => {
-		if (!overlayOpen) setSelectedItem(null)
+		if (!overlayOpen) {
+			setSelectedItem(null)
+			setSearchQuery("")
+			setFilterOpen(false)
+		}
 	}, [overlayOpen, setSelectedItem])
+
+	useEffect(() => {
+		if (!filterOpen) return
+		const handlePointerDown = (e: PointerEvent) => {
+			if (!filterRef.current?.contains(e.target as Node)) {
+				setFilterOpen(false)
+			}
+		}
+		const handleKeyDown = (e: KeyboardEvent) => {
+			if (e.key === "Escape") {
+				setFilterOpen(false)
+			}
+		}
+		document.addEventListener("pointerdown", handlePointerDown)
+		document.addEventListener("keydown", handleKeyDown)
+		return () => {
+			document.removeEventListener("pointerdown", handlePointerDown)
+			document.removeEventListener("keydown", handleKeyDown)
+		}
+	}, [filterOpen])
+
+	const filteredItems = useMemo(() => {
+		const q = searchQuery.trim().toLowerCase()
+		if (!q) return directoryItems
+		return directoryItems.filter((item) => item.name.toLowerCase().includes(q))
+	}, [directoryItems, searchQuery])
+
+	const groupedItems = useMemo(
+		() => groupItemsByAge(filteredItems),
+		[filteredItems],
+	)
+
+	const toggleGroup = useCallback((key: AgeGroupKey) => {
+		setOpenGroups((prev) => ({ ...prev, [key]: !prev[key] }))
+	}, [])
 
 	const handleDragOver = useCallback((e: React.DragEvent) => {
 		e.preventDefault()
@@ -257,6 +358,98 @@ export function FileShareOverlay() {
 					})}
 				</div>
 
+				{/* Toolbar: Search & Sort Filter */}
+				<div className="flex items-center gap-2 px-4 py-2 bg-base-200/30 border-b border-base-300">
+					<div className="relative flex-1">
+						<Search
+							size={14}
+							className="absolute left-3 top-1/2 -translate-y-1/2 opacity-50 pointer-events-none"
+						/>
+						<input
+							type="text"
+							value={searchQuery}
+							onChange={(e) => setSearchQuery(e.target.value)}
+							placeholder={t("sendFile", "searchPlaceholder")}
+							aria-label={t("sendFile", "searchPlaceholder")}
+							className="input input-sm input-bordered w-full pl-8 pr-8 bg-base-100"
+						/>
+						{searchQuery && (
+							<button
+								type="button"
+								className="btn btn-ghost btn-xs btn-circle absolute right-1.5 top-1/2 -translate-y-1/2"
+								onClick={() => setSearchQuery("")}
+								title={t("sendFile", "clearSearch")}
+								aria-label={t("sendFile", "clearSearch")}
+							>
+								<X size={13} />
+							</button>
+						)}
+					</div>
+
+					<div ref={filterRef} className="relative shrink-0">
+						<button
+							type="button"
+							className={`btn btn-sm gap-1.5 ${filterOpen ? "btn-primary" : "btn-ghost border border-base-300 bg-base-100"}`}
+							onClick={() => setFilterOpen((prev) => !prev)}
+							aria-expanded={filterOpen}
+							aria-haspopup="true"
+						>
+							<SlidersHorizontal size={14} />
+							<span>{t("sendFile", "filterSort")}</span>
+						</button>
+
+						{filterOpen && (
+							<div className="absolute right-0 mt-1.5 w-56 rounded-xl bg-base-100 border border-base-300 shadow-xl p-3 z-30 space-y-3">
+								<div>
+									<p className="text-[11px] font-semibold uppercase tracking-wider opacity-60 mb-1.5">
+										{t("sendFile", "sortBy")}
+									</p>
+									<div className="flex flex-col gap-1">
+										{SORT_BY_OPTIONS.map((opt) => (
+											<label
+												key={opt.value}
+												className="flex items-center gap-2 px-1.5 py-1 rounded-lg hover:bg-base-200/70 cursor-pointer text-xs"
+											>
+												<input
+													type="radio"
+													name="file-sort-by"
+													className="radio radio-primary radio-xs"
+													checked={sortBy === opt.value}
+													onChange={() => setSortBy(opt.value)}
+												/>
+												<span>{t("sendFile", opt.labelKey)}</span>
+											</label>
+										))}
+									</div>
+								</div>
+
+								<div className="border-t border-base-300 pt-2.5">
+									<p className="text-[11px] font-semibold uppercase tracking-wider opacity-60 mb-1.5">
+										{t("sendFile", "sortOrder")}
+									</p>
+									<div className="flex flex-col gap-1">
+										{SORT_ORDER_OPTIONS.map((opt) => (
+											<label
+												key={opt.value}
+												className="flex items-center gap-2 px-1.5 py-1 rounded-lg hover:bg-base-200/70 cursor-pointer text-xs"
+											>
+												<input
+													type="radio"
+													name="file-sort-order"
+													className="radio radio-primary radio-xs"
+													checked={sortOrder === opt.value}
+													onChange={() => setSortOrder(opt.value)}
+												/>
+												<span>{t("sendFile", opt.labelKey)}</span>
+											</label>
+										))}
+									</div>
+								</div>
+							</div>
+						)}
+					</div>
+				</div>
+
 				{/* Directory Content List / Grid View */}
 				<div className="flex-1 bg-base-300/40 overflow-y-auto p-3">
 					{isLoadingDir ? (
@@ -274,39 +467,74 @@ export function FileShareOverlay() {
 							<Folder size={36} />
 							<p className="text-xs">{t("sendFile", "directoryEmpty")}</p>
 						</div>
+					) : filteredItems.length === 0 ? (
+						<div className="flex flex-col items-center justify-center h-full opacity-40 gap-2">
+							<Search size={32} />
+							<p className="text-xs">{t("sendFile", "noSearchResults")}</p>
+						</div>
 					) : (
-						<div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-							{directoryItems.map((item) => {
-								const isSelected = selectedItem?.path === item.path
+						<div className="space-y-4">
+							{groupedItems.map((group) => {
+								const isOpen = openGroups[group.key]
 								return (
-									<button
-										key={item.path}
-										type="button"
-										className={`flex items-center gap-3 p-2.5 rounded-xl border text-left transition-all select-none ${
-											isSelected
-												? "border-primary bg-primary/15 shadow-sm"
-												: "border-base-300 bg-base-100/70 hover:border-primary/50 hover:bg-base-100"
-										}`}
-										onClick={() => {
-											if (item.isDir) {
-												fetchDirectory(item.path)
-											} else {
-												setSelectedItem(item)
-											}
-										}}
-									>
-										<ItemIcon item={item} size={22} />
-										<div className="flex-1 min-w-0">
-											<p className="text-sm font-medium truncate">
-												{item.name}
-											</p>
-											<p className="text-[11px] opacity-50">
-												{item.isDir
-													? t("sendFile", "folder")
-													: formatBytes(item.size)}
-											</p>
-										</div>
-									</button>
+									<div key={group.key} className="space-y-2">
+										<button
+											type="button"
+											aria-expanded={isOpen}
+											onClick={() => toggleGroup(group.key)}
+											className="flex items-center gap-1.5 w-full text-left px-1 py-0.5 text-xs font-semibold opacity-75 hover:opacity-100 transition-opacity select-none"
+										>
+											{isOpen ? (
+												<ChevronDown size={14} />
+											) : (
+												<ChevronRight size={14} />
+											)}
+											<span>{t("sendFile", GROUP_LABEL_KEYS[group.key])}</span>
+											<span className="badge badge-xs badge-ghost ml-1">
+												{group.items.length}
+											</span>
+										</button>
+
+										{isOpen && (
+											<div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+												{group.items.map((item) => {
+													const isSelected = selectedItem?.path === item.path
+													return (
+														<button
+															key={item.path}
+															type="button"
+															className={`flex items-center gap-3 p-2.5 rounded-xl border text-left transition-all select-none ${
+																isSelected
+																	? "border-primary bg-primary/15 shadow-sm"
+																	: "border-base-300 bg-base-100/70 hover:border-primary/50 hover:bg-base-100"
+															}`}
+															onClick={() => {
+																if (item.isDir) {
+																	fetchDirectory(item.path)
+																} else {
+																	setSelectedItem(item)
+																}
+															}}
+														>
+															<ItemIcon item={item} size={22} />
+															<div className="flex-1 min-w-0">
+																<p className="text-sm font-medium truncate">
+																	{item.name}
+																</p>
+																<p className="text-[11px] opacity-50 truncate">
+																	{item.isDir
+																		? t("sendFile", "folder")
+																		: formatBytes(item.size)}
+																	{" · "}
+																	{formatModifiedDate(item.modifiedAt)}
+																</p>
+															</div>
+														</button>
+													)
+												})}
+											</div>
+										)}
+									</div>
 								)
 							})}
 						</div>

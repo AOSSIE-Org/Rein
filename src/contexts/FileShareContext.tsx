@@ -27,6 +27,9 @@ export interface DirectoryItem {
 	modifiedAt: number
 }
 
+export type SortBy = "modifiedAt" | "name" | "size" | "type"
+export type SortOrder = "asc" | "desc"
+
 interface FileShareContextType {
 	/** Files known to this client (host or remote) */
 	sharedFiles: SharedFileInfo[]
@@ -46,7 +49,14 @@ interface FileShareContextType {
 	selectedItem: DirectoryItem | null
 	setSelectedItem: (item: DirectoryItem | null) => void
 	isLoadingDir: boolean
-	fetchDirectory: (dirPath?: string) => Promise<void>
+	sortBy: SortBy
+	sortOrder: SortOrder
+	setSortBy: (sortBy: SortBy) => void
+	setSortOrder: (sortOrder: SortOrder) => void
+	fetchDirectory: (
+		dirPath?: string,
+		options?: { sortBy?: SortBy; sortOrder?: SortOrder },
+	) => Promise<void>
 	downloadFileByPath: (filePath: string, name: string) => void
 }
 
@@ -82,45 +92,86 @@ export function FileShareProvider({ children }: { children: React.ReactNode }) {
 	const [directoryItems, setDirectoryItems] = useState<DirectoryItem[]>([])
 	const [selectedItem, setSelectedItem] = useState<DirectoryItem | null>(null)
 	const [isLoadingDir, setIsLoadingDir] = useState<boolean>(false)
+	const [sortBy, setSortByState] = useState<SortBy>("modifiedAt")
+	const [sortOrder, setSortOrderState] = useState<SortOrder>("desc")
 
 	const esRef = useRef<EventSource | null>(null)
 	const reqSeqRef = useRef(0)
 	const currentPathRef = useRef("")
+	const sortByRef = useRef<SortBy>(sortBy)
+	const sortOrderRef = useRef<SortOrder>(sortOrder)
 	const overlayOpenRef = useRef(overlayOpen)
 	overlayOpenRef.current = overlayOpen
 
-	const fetchDirectory = useCallback(async (dirPath?: string) => {
-		const seq = ++reqSeqRef.current
-		setIsLoadingDir(true)
-		setSelectedItem(null)
-		try {
-			const token = getToken()
-			const url = `/api/files/browse${dirPath ? `?path=${encodeURIComponent(dirPath)}` : ""}${token ? `${dirPath ? "&" : "?"}token=${encodeURIComponent(token)}` : ""}`
-			const res = await fetch(url, {
-				headers: token ? { Authorization: `Bearer ${token}` } : {},
+	const fetchDirectory = useCallback(
+		async (
+			dirPath?: string,
+			options?: { sortBy?: SortBy; sortOrder?: SortOrder },
+		) => {
+			const seq = ++reqSeqRef.current
+			setIsLoadingDir(true)
+			setSelectedItem(null)
+			try {
+				const token = getToken()
+				const effectiveSortBy = options?.sortBy ?? sortByRef.current
+				const effectiveSortOrder = options?.sortOrder ?? sortOrderRef.current
+				const params = new URLSearchParams()
+				if (dirPath) params.set("path", dirPath)
+				params.set("sortBy", effectiveSortBy)
+				params.set("sortOrder", effectiveSortOrder)
+				if (token) params.set("token", token)
+				const url = `/api/files/browse?${params.toString()}`
+				const res = await fetch(url, {
+					headers: token ? { Authorization: `Bearer ${token}` } : {},
+				})
+				if (!res.ok) {
+					throw new Error(`Directory browse failed with status ${res.status}`)
+				}
+				const data = (await res.json()) as {
+					currentPath: string
+					parentPath: string | null
+					items: DirectoryItem[]
+				}
+				if (seq === reqSeqRef.current && data.currentPath) {
+					setCurrentPath(data.currentPath)
+					currentPathRef.current = data.currentPath
+					setParentPath(data.parentPath)
+					setDirectoryItems(data.items ?? [])
+				}
+			} catch (e) {
+				console.error("Failed to browse directory:", e)
+			} finally {
+				if (seq === reqSeqRef.current) {
+					setIsLoadingDir(false)
+				}
+			}
+		},
+		[],
+	)
+
+	const setSortBy = useCallback(
+		(nextSortBy: SortBy) => {
+			sortByRef.current = nextSortBy
+			setSortByState(nextSortBy)
+			fetchDirectory(currentPathRef.current || undefined, {
+				sortBy: nextSortBy,
+				sortOrder: sortOrderRef.current,
 			})
-			if (!res.ok) {
-				throw new Error(`Directory browse failed with status ${res.status}`)
-			}
-			const data = (await res.json()) as {
-				currentPath: string
-				parentPath: string | null
-				items: DirectoryItem[]
-			}
-			if (seq === reqSeqRef.current && data.currentPath) {
-				setCurrentPath(data.currentPath)
-				currentPathRef.current = data.currentPath
-				setParentPath(data.parentPath)
-				setDirectoryItems(data.items ?? [])
-			}
-		} catch (e) {
-			console.error("Failed to browse directory:", e)
-		} finally {
-			if (seq === reqSeqRef.current) {
-				setIsLoadingDir(false)
-			}
-		}
-	}, [])
+		},
+		[fetchDirectory],
+	)
+
+	const setSortOrder = useCallback(
+		(nextSortOrder: SortOrder) => {
+			sortOrderRef.current = nextSortOrder
+			setSortOrderState(nextSortOrder)
+			fetchDirectory(currentPathRef.current || undefined, {
+				sortBy: sortByRef.current,
+				sortOrder: nextSortOrder,
+			})
+		},
+		[fetchDirectory],
+	)
 
 	useEffect(() => {
 		if (overlayOpen) {
@@ -262,6 +313,10 @@ export function FileShareProvider({ children }: { children: React.ReactNode }) {
 				selectedItem,
 				setSelectedItem,
 				isLoadingDir,
+				sortBy,
+				sortOrder,
+				setSortBy,
+				setSortOrder,
 				fetchDirectory,
 				downloadFileByPath,
 			}}
