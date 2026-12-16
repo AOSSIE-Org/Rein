@@ -171,4 +171,36 @@ describe("InputHandler relative mouse movement", () => {
 		expect(right).toBe(2)
 		expect(left).toBe(-2)
 	})
+
+	it("keeps sub-pixel motion on the vertical axis too", async () => {
+		const { handler, calls } = setup()
+		handler.updateConfig({ sensitivity: 0.5 })
+
+		for (const dy of [1, 1, 1, 1, -1, -1, -1, -1]) {
+			await handler.handleMessage({ type: "move", dx: 0, dy })
+		}
+
+		const moves = calls.map((c) => c.split(":").map(Number))
+		const ys = moves.map(([, , y]) => y)
+		const down = ys.filter((y) => y > 0).reduce((a, y) => a + y, 0)
+		const up = ys.filter((y) => y < 0).reduce((a, y) => a + y, 0)
+		expect(down).toBe(2)
+		expect(up).toBe(-2)
+		expect(moves.every(([, x]) => x === 0)).toBe(true)
+	})
+
+	it("carries each axis's remainder separately on diagonal moves", async () => {
+		const { handler, calls } = setup()
+		handler.updateConfig({ sensitivity: 0.5 })
+
+		for (let i = 0; i < 4; i++) {
+			await handler.handleMessage({ type: "move", dx: 1, dy: -1 })
+		}
+
+		const moves = calls.map((c) => c.split(":").map(Number))
+		const totalX = moves.reduce((a, [, x]) => a + x, 0)
+		const totalY = moves.reduce((a, [, , y]) => a + y, 0)
+		expect(totalX).toBe(2)
+		expect(totalY).toBe(-2)
+	})
 })
