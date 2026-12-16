@@ -2,6 +2,7 @@ import { Button, Key, Point, keyboard, mouse } from "@nut-tree-fork/nut-js"
 import { KEY_MAP } from "./KeyMap"
 import { moveRelative } from "./ydotool"
 import os from "node:os"
+import { SCROLL_PIXELS_PER_STEP } from "./constants"
 
 export interface InputMessage {
 	type:
@@ -33,6 +34,8 @@ export class InputHandler {
 	private scrollTimer: ReturnType<typeof setTimeout> | null = null
 	private throttleMs: number
 	private modifier: Key
+	private scrollRemainderX = 0
+	private scrollRemainderY = 0
 
 	constructor(throttleMs = 8) {
 		mouse.config.mouseSpeed = 1000
@@ -200,9 +203,33 @@ export class InputHandler {
 				const MAX_SCROLL = 100
 				const promises: Promise<unknown>[] = []
 
+				// Convert pixels to wheel steps and accumulate fractional remainders
+				// to avoid losing precision over time
+				const pixelsToSteps = (pixels: number, remainder: number): [number, number] => {
+					const totalPixels = pixels + remainder
+					const steps = totalPixels / SCROLL_PIXELS_PER_STEP
+					const wholeSteps = Math.trunc(steps)
+					const newRemainder = totalPixels - wholeSteps * SCROLL_PIXELS_PER_STEP
+					
+					// Handle floating-point error: if remainder is very close to a full step,
+					// snap it to avoid accumulation errors (e.g., ten times 0.1 should give 1)
+					const EPSILON = 0.01
+					if (Math.abs(newRemainder - SCROLL_PIXELS_PER_STEP) < EPSILON) {
+						return [wholeSteps + Math.sign(newRemainder), 0]
+					}
+					if (Math.abs(newRemainder + SCROLL_PIXELS_PER_STEP) < EPSILON) {
+						return [wholeSteps - Math.sign(newRemainder), 0]
+					}
+					
+					return [wholeSteps, newRemainder]
+				}
+
 				// Vertical scroll
-				if (this.isFiniteNumber(msg.dy) && Math.round(msg.dy) !== 0) {
-					const amount = this.clamp(Math.round(msg.dy), -MAX_SCROLL, MAX_SCROLL)
+				if (this.isFiniteNumber(msg.dy) && msg.dy !== 0) {
+					const [steps, newRemainder] = pixelsToSteps(msg.dy, this.scrollRemainderY)
+					this.scrollRemainderY = newRemainder
+					
+					const amount = this.clamp(steps, -MAX_SCROLL, MAX_SCROLL)
 					if (amount > 0) {
 						promises.push(mouse.scrollDown(amount))
 					} else if (amount < 0) {
@@ -211,8 +238,11 @@ export class InputHandler {
 				}
 
 				// Horizontal scroll
-				if (this.isFiniteNumber(msg.dx) && Math.round(msg.dx) !== 0) {
-					const amount = this.clamp(Math.round(msg.dx), -MAX_SCROLL, MAX_SCROLL)
+				if (this.isFiniteNumber(msg.dx) && msg.dx !== 0) {
+					const [steps, newRemainder] = pixelsToSteps(msg.dx, this.scrollRemainderX)
+					this.scrollRemainderX = newRemainder
+					
+					const amount = this.clamp(steps, -MAX_SCROLL, MAX_SCROLL)
 					if (amount > 0) {
 						promises.push(mouse.scrollRight(amount))
 					} else if (amount < 0) {
