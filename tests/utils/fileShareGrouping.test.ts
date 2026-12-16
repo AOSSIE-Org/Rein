@@ -50,7 +50,8 @@ describe("groupItemsByAge", () => {
 
 		const grouped = groupItemsByAge(items, now)
 		expect(grouped.map((g) => g.key)).toEqual(["recent", "monthPlus"])
-		expect(grouped[0].items.map((i) => i.name)).toEqual(["r1", "r2"])
-		expect(grouped[1].items.map((i) => i.name)).toEqual(["m1", "m2"])
+		const byKey = new Map(grouped.map((g) => [g.key, g.items]))
+		expect(byKey.get("recent")?.map((i) => i.name)).toEqual(["r1", "r2"])
+		expect(byKey.get("monthPlus")?.map((i) => i.name)).toEqual(["m1", "m2"])
 	})
 })

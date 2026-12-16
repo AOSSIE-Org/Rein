@@ -450,7 +450,7 @@ export function FileShareOverlay() {
 					</div>
 				</div>
 
-				{/* Directory Content List / Grid View */}
+				{/* Directory Content List */}
 				<div className="flex-1 bg-base-300/40 overflow-y-auto p-3">
 					{isLoadingDir ? (
 						<div className="flex flex-col items-center justify-center h-full gap-2 opacity-50">
@@ -496,14 +496,14 @@ export function FileShareOverlay() {
 										</button>
 
 										{isOpen && (
-											<div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+											<div className="flex flex-col gap-1.5">
 												{group.items.map((item) => {
 													const isSelected = selectedItem?.path === item.path
 													return (
 														<button
 															key={item.path}
 															type="button"
-															className={`flex items-center gap-3 p-2.5 rounded-xl border text-left transition-all select-none ${
+															className={`w-full flex items-center gap-3 px-3 py-2 rounded-xl border text-left transition-all select-none ${
 																isSelected
 																	? "border-primary bg-primary/15 shadow-sm"
 																	: "border-base-300 bg-base-100/70 hover:border-primary/50 hover:bg-base-100"
@@ -516,19 +516,18 @@ export function FileShareOverlay() {
 																}
 															}}
 														>
-															<ItemIcon item={item} size={22} />
-															<div className="flex-1 min-w-0">
-																<p className="text-sm font-medium truncate">
-																	{item.name}
-																</p>
-																<p className="text-[11px] opacity-50 truncate">
-																	{item.isDir
-																		? t("sendFile", "folder")
-																		: formatBytes(item.size)}
-																	{" · "}
-																	{formatModifiedDate(item.modifiedAt)}
-																</p>
-															</div>
+															<ItemIcon item={item} size={20} />
+															<span className="flex-1 min-w-0 text-sm font-medium truncate">
+																{item.name}
+															</span>
+															<span className="text-[11px] opacity-50 shrink-0 hidden sm:inline">
+																{formatModifiedDate(item.modifiedAt)}
+															</span>
+															<span className="text-[11px] opacity-50 shrink-0 w-16 text-right">
+																{item.isDir
+																	? t("sendFile", "folder")
+																	: formatBytes(item.size)}
+															</span>
 														</button>
 													)
 												})}
