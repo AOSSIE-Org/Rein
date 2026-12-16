@@ -12,6 +12,9 @@ const fsState = vi.hoisted(() => ({
 	snapshots: [] as string[],
 	writeTargets: [] as string[],
 	writeModes: [] as (number | string | undefined)[],
+	unlinkedTargets: [] as string[],
+	failNextWriteFile: false,
+	failNextRename: false,
 	gate: null as Promise<void> | null,
 }))
 
@@ -35,6 +38,10 @@ vi.mock("node:fs/promises", async (importOriginal) => {
 			)
 			try {
 				await actual.writeFile(...args)
+				if (fsState.failNextWriteFile) {
+					fsState.failNextWriteFile = false
+					throw new Error("Simulated writeFile failure")
+				}
 				const gate = fsState.gate
 				fsState.gate = null
 				if (gate) await gate
@@ -45,7 +52,20 @@ vi.mock("node:fs/promises", async (importOriginal) => {
 		},
 		rename: async (...args: Parameters<typeof actual.rename>) => {
 			try {
+				if (fsState.failNextRename) {
+					fsState.failNextRename = false
+					throw new Error("Simulated rename failure")
+				}
 				await actual.rename(...args)
+			} finally {
+				fsState.active--
+			}
+		},
+		unlink: async (...args: Parameters<typeof actual.unlink>) => {
+			fsState.active++
+			fsState.unlinkedTargets.push(String(args[0]))
+			try {
+				await actual.unlink(...args)
 			} finally {
 				fsState.active--
 			}
@@ -63,6 +83,9 @@ describe("tokenStore", () => {
 		fsState.snapshots = []
 		fsState.writeTargets = []
 		fsState.writeModes = []
+		fsState.unlinkedTargets = []
+		fsState.failNextWriteFile = false
+		fsState.failNextRename = false
 		fsState.gate = null
 		vi.resetModules()
 	})
@@ -81,6 +104,19 @@ describe("tokenStore", () => {
 		JSON.parse(fs.readFileSync(path.join(dir, "tokens.json"), "utf-8")) as {
 			token: string
 		}[]
+	const seedTokens = (tokenList: string[]) => {
+		const now = Date.now()
+		fs.writeFileSync(
+			path.join(dir, "tokens.json"),
+			JSON.stringify(
+				tokenList.map((token) => ({
+					token,
+					createdAt: now,
+					lastUsed: now,
+				})),
+			),
+		)
+	}
 
 	it("starts empty and creates a token on demand", async () => {
 		const store = await load()
@@ -197,4 +233,44 @@ describe("tokenStore", () => {
 		expect(fs.readdirSync(dir)).toEqual(["tokens.json"])
 		expect(readSaved()).toHaveLength(1)
 	})
+
+	it.each([
+		[
+			"writeFile",
+			() => {
+				fsState.failNextWriteFile = true
+			},
+		],
+		[
+			"rename",
+			() => {
+				fsState.failNextRename = true
+			},
+		],
+	])(
+		"preserves tokens.json, cleans up tmpFile on %s failure, and recovers on next save",
+		async (_stage, triggerFailure) => {
+			seedTokens(["seeded-token"])
+			const store = await load()
+
+			triggerFailure()
+			store.storeToken("failed-token")
+			await settled()
+
+			expect(fsState.unlinkedTargets).toHaveLength(1)
+			expect(fsState.unlinkedTargets[0]).toBe(fsState.writeTargets[0])
+			expect(fs.readdirSync(dir)).toEqual(["tokens.json"])
+			expect(readSaved().map((t) => t.token)).toEqual(["seeded-token"])
+
+			store.storeToken("recovered-token")
+			await settled()
+
+			expect(fs.readdirSync(dir)).toEqual(["tokens.json"])
+			expect(readSaved().map((t) => t.token)).toEqual([
+				"seeded-token",
+				"failed-token",
+				"recovered-token",
+			])
+		},
+	)
 })
