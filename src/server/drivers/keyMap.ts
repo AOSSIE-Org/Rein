@@ -61,6 +61,8 @@ export const VK_MAP: Record<string, number> = {
 	z: 0x5a,
 	meta: 0x5b,
 	win: 0x5b,
+	menu: 0x5d, // VK_APPS
+	contextmenu: 0x5d, // VK_APPS
 	f1: 0x70,
 	f2: 0x71,
 	f3: 0x72,
@@ -196,6 +198,8 @@ export const LINUX_KEY_MAP: Record<string, number> = {
 	printscreen: 0x63,
 	scrolllock: 0x46,
 	pause: 0x77,
+	menu: 0x7f, // KEY_COMPOSE (what a physical Menu key emits)
+	contextmenu: 0x7f, // KEY_COMPOSE
 	numlock: 0x45,
 
 	// ---- Digits ----
@@ -490,6 +494,7 @@ export const VK_TO_SCANCODE: Record<number, number> = {
 	90: 0x2c,
 	91: 0x5b, // Windows / Meta
 	92: 0x5c, // Right Windows / Meta
+	93: 0x5d, // Menu / Apps
 	// Numpad 0-9
 	96: 0x52,
 	97: 0x4f,
@@ -554,6 +559,7 @@ export const EXTENDED_KEY_VKS = new Set<number>([
 	0x2e, // delete
 	0x5b, // meta / win
 	0x5c, // right meta / win
+	0x5d, // menu / apps
 	0x6f, // numpad divide
 	0xa3, // right control
 	0xa5, // right alt
