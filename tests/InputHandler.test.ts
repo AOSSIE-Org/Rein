@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { InputHandler } from "../src/server/InputHandler.ts"
+import { MAX_COORD } from "../src/server/constants.ts"
 import type { PlatformInjector } from "../src/server/types.ts"
 
 vi.mock("node:os", async (importOriginal) => {
@@ -8,10 +9,17 @@ vi.mock("node:os", async (importOriginal) => {
 })
 
 function setup(
-	options: { failKeyRelease?: string; failClickDown?: boolean } = {},
+	options: {
+		failKeyRelease?: string
+		failClickDown?: boolean
+		failWheel?: boolean
+	} = {},
 ) {
 	const handler = new InputHandler({}, 0)
 	const calls: string[] = []
+	const touchPayloads: Array<
+		Array<{ id: number; x: number; y: number; state: string }>
+	> = []
 	let clickDownFailed = false
 	const injector: PlatformInjector = {
 		updateConfig: () => {},
@@ -24,7 +32,12 @@ function setup(
 				throw new Error("mouse press failed")
 			}
 		},
-		injectMouseWheel: () => {},
+		injectMouseWheel: () => {
+			calls.push("wheel")
+			if (options.failWheel) {
+				throw new Error("wheel failed")
+			}
+		},
 		injectKey: (key, pos = "") => {
 			calls.push(`key:${key}:${pos}`)
 			if (key === options.failKeyRelease && pos === "RELEASE") {
@@ -33,21 +46,25 @@ function setup(
 		},
 		injectCombo: () => {},
 		injectText: () => {},
-		injectTouch: () => {},
+		injectTouch: (contacts) => {
+			touchPayloads.push(contacts)
+		},
 		injectGamepadButton: (button, isDown) =>
 			calls.push(`gamepad:${button}:${isDown}`),
 		injectGamepadAxis: () => {},
 		destroy: () => calls.push("destroy"),
 	}
 	Object.defineProperty(handler, "injector", { value: injector })
-	return { handler, calls }
+	return { handler, calls, touchPayloads }
 }
 
 describe("InputHandler held input cleanup", () => {
+	let errorSpy: ReturnType<typeof vi.spyOn>
+
 	beforeEach(() => {
 		vi.spyOn(console, "warn").mockImplementation(() => {})
 		vi.spyOn(console, "log").mockImplementation(() => {})
-		vi.spyOn(console, "error").mockImplementation(() => {})
+		errorSpy = vi.spyOn(console, "error").mockImplementation(() => {})
 	})
 
 	afterEach(() => {
@@ -142,5 +159,56 @@ describe("InputHandler held input cleanup", () => {
 		handler.destroy()
 
 		expect(calls).toEqual(["mouse:left:true", "mouse:left:false", "destroy"])
+	})
+
+	it("releases control key after zoom even if injectMouseWheel throws", async () => {
+		const { handler, calls } = setup({ failWheel: true })
+
+		await expect(
+			handler.handleMessage({ type: "zoom", delta: 10 }),
+		).resolves.toBeUndefined()
+
+		expect(calls).toEqual(["key:control:HOLD", "wheel", "key:control:RELEASE"])
+	})
+
+	it("handles control release failure gracefully when zoom wheel throws", async () => {
+		const { handler, calls } = setup({
+			failWheel: true,
+			failKeyRelease: "control",
+		})
+
+		await expect(
+			handler.handleMessage({ type: "zoom", delta: 10 }),
+		).resolves.toBeUndefined()
+
+		expect(calls).toEqual(["key:control:HOLD", "wheel", "key:control:RELEASE"])
+		expect(errorSpy).toHaveBeenCalledWith(
+			"[InputHandler] Failed to release control key after zoom:",
+			expect.objectContaining({ message: "key release failed" }),
+		)
+		expect(errorSpy).toHaveBeenCalledWith(
+			"[InputHandler] Error handling zoom event:",
+			"wheel failed",
+		)
+	})
+
+	it("filters non-finite or invalid touch contacts and clamps finite coordinates", async () => {
+		const { handler, touchPayloads } = setup()
+
+		await handler.handleMessage({
+			type: "touch",
+			contacts: [
+				{ id: 0, x: Number.NaN, y: 0.5, state: "down" },
+				{ id: 1, x: 0.5, y: Number.POSITIVE_INFINITY, state: "move" },
+				{ id: -1, x: 0.5, y: 0.5, state: "down" },
+				{ id: 1.5, x: 0.5, y: 0.5, state: "down" },
+				{ id: 2, x: -50, y: 999_999, state: "move" },
+			],
+		})
+
+		expect(touchPayloads).toHaveLength(1)
+		expect(touchPayloads[0]).toEqual([
+			{ id: 2, x: 0, y: MAX_COORD, state: "move" },
+		])
 	})
 })
