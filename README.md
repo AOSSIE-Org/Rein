@@ -157,7 +157,7 @@ Rein uses **WebRTC** for real-time communication instead of implementing a custo
 >
 > Rein uses a virtual input device (`/dev/uinput`) for keyboard and mouse injection.
 >
-> On Wayland, screen capture requires a working PipeWire + XDG Desktop Portal setup (typically provided by your desktop environment).
+> On Wayland, screen capture requires a working PipeWire + XDG Desktop Portal setup (typically provided by your desktop environment) and GStreamer's PipeWire plugin, which provides the `pipewiresrc` element. Install `gstreamer1.0-pipewire` (Debian/Ubuntu), `gst-plugin-pipewire` (Arch/Manjaro), or `pipewire-gstreamer` (Fedora/RHEL); see [Prerequisites: GStreamer](#prerequisites-gstreamer).
 >
 > Your user must also have permission to access `/dev/uinput`. A recommended setup is:
 >
@@ -198,7 +198,7 @@ Rein uses **WebRTC** for real-time communication instead of implementing a custo
 
 Rein relies on a **system-installed GStreamer** for screen capture and streaming. Install the required packages before running the project.
 
-> GStreamer **1.0** with the `good`, `bad`, and `ugly` plugin sets is required. The `gst-launch-1.0` binary must be available on your `PATH`.
+> GStreamer **1.0** with the `good`, `bad`, and `ugly` plugin sets is required. On Wayland, the PipeWire plugin is also required for the `pipewiresrc` capture element. The `gst-launch-1.0` binary must be available on your `PATH`.
 
 **Linux (Debian / Ubuntu)**
 
@@ -209,7 +209,8 @@ sudo apt-get install -y \
   gstreamer1.0-plugins-good \
   gstreamer1.0-plugins-bad \
   gstreamer1.0-plugins-ugly \
-  gstreamer1.0-libav
+  gstreamer1.0-libav \
+  gstreamer1.0-pipewire
 ```
 
 **Linux (Arch / Manjaro)**
@@ -221,7 +222,8 @@ sudo pacman -S --needed \
   gst-plugins-good \
   gst-plugins-bad \
   gst-plugins-ugly \
-  gst-libav
+  gst-libav \
+  gst-plugin-pipewire
 ```
 
 **Linux (Fedora / RHEL)**
@@ -233,7 +235,8 @@ sudo dnf install -y \
   gstreamer1-plugins-good \
   gstreamer1-plugins-bad-free \
   gstreamer1-plugins-ugly \
-  gstreamer1-libav
+  gstreamer1-libav \
+  pipewire-gstreamer
 ```
 
 **Linux (NixOS)**
@@ -265,6 +268,12 @@ Verify the installation with:
 
 ```bash
 gst-launch-1.0 --version
+```
+
+On Wayland, also verify that the PipeWire capture element is available:
+
+```bash
+gst-inspect-1.0 pipewiresrc
 ```
 
 ### Quick Start
