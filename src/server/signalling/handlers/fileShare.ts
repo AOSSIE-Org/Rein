@@ -102,12 +102,7 @@ function isWithinRoot(realRoot: string, target: string): boolean {
 	const rel = path.relative(realRoot, target)
 	if (rel === "") return true
 	if (path.isAbsolute(rel)) return false
-	return (
-		rel !== ".." &&
-		!rel.startsWith(`..${path.sep}`) &&
-		!rel.startsWith("../") &&
-		!rel.startsWith("..\\")
-	)
+	return rel !== ".." && !rel.startsWith(`..${path.sep}`)
 }
 
 type ContainedPathResult =
@@ -122,15 +117,22 @@ function resolveContainedPath(
 		return { ok: false, status: 400, error: "Invalid path" }
 	}
 
+	const resolvedRoot = path.resolve(rootDir)
 	let realRoot: string
 	try {
-		realRoot = fs.realpathSync(path.resolve(rootDir))
+		realRoot = fs.realpathSync(resolvedRoot)
 	} catch {
 		return { ok: false, status: 404, error: "Shared directory not found" }
 	}
 
-	const resolved = path.resolve(realRoot, candidate)
-	if (!isWithinRoot(realRoot, resolved)) {
+	// Accept paths expressed via either the configured alias root or its canonical realpath
+	// during lexical validation, then enforce canonical containment after realpathSync.
+	const resolved = path.resolve(resolvedRoot, candidate)
+	const resolvedFromReal = path.resolve(realRoot, candidate)
+	if (
+		!isWithinRoot(resolvedRoot, resolved) &&
+		!isWithinRoot(realRoot, resolvedFromReal)
+	) {
 		return {
 			ok: false,
 			status: 403,
@@ -140,7 +142,9 @@ function resolveContainedPath(
 
 	let realTarget: string
 	try {
-		realTarget = fs.realpathSync(resolved)
+		realTarget = fs.realpathSync(
+			isWithinRoot(resolvedRoot, resolved) ? resolved : resolvedFromReal,
+		)
 	} catch (err) {
 		const code = (err as NodeJS.ErrnoException).code
 		if (code === "ENOENT" || code === "ENOTDIR") {
@@ -483,17 +487,42 @@ export function handleFileDownload(
 		}
 		const targetPath = contained.path
 
-		let stat: fs.Stats
+		let fd: number
 		try {
-			stat = fs.statSync(targetPath)
+			fd = fs.openSync(targetPath, fs.constants.O_RDONLY)
 		} catch {
 			json(res, 404, { error: "File not found" })
 			return
 		}
-		if (!stat.isFile()) {
+
+		let stat: fs.Stats
+		try {
+			stat = fs.fstatSync(fd)
+			if (!stat.isFile()) {
+				fs.closeSync(fd)
+				json(res, 404, { error: "File not found" })
+				return
+			}
+			// Re-verify the opened descriptor matches the canonical path to mitigate TOCTOU swaps.
+			const freshRealPath = fs.realpathSync(targetPath)
+			const freshStat = fs.statSync(freshRealPath)
+			if (
+				!isWithinRoot(contained.realRoot, freshRealPath) ||
+				freshStat.dev !== stat.dev ||
+				freshStat.ino !== stat.ino
+			) {
+				fs.closeSync(fd)
+				json(res, 403, { error: "Access denied: file changed during open" })
+				return
+			}
+		} catch {
+			try {
+				fs.closeSync(fd)
+			} catch {}
 			json(res, 404, { error: "File not found" })
 			return
 		}
+
 		const fileName = path.basename(targetPath)
 		const mimeType = getMimeType(fileName)
 
@@ -502,7 +531,7 @@ export function handleFileDownload(
 			"Content-Length": stat.size,
 			"Content-Disposition": `attachment; filename="${encodeURIComponent(fileName)}"; filename*=UTF-8''${encodeURIComponent(fileName)}`,
 		})
-		const readStream = fs.createReadStream(targetPath)
+		const readStream = fs.createReadStream("", { fd, autoClose: true })
 		res.on("close", () => {
 			readStream.destroy()
 		})

@@ -375,6 +375,8 @@ describe("file-share HTTP handlers", () => {
 		})
 
 		it("lists uploadDir and subfolders when path is inside uploadDir", async () => {
+			const realUploadDir = fs.realpathSync(uploadDir)
+
 			const rootRes = new FakeResponse()
 			await handleFileBrowse(
 				makeLoopbackRequest("/api/files/browse"),
@@ -382,8 +384,10 @@ describe("file-share HTTP handlers", () => {
 			)
 			expect(rootRes.statusCode).toBe(200)
 			const rootJson = JSON.parse(rootRes.body) as {
+				parentPath: string | null
 				items: Array<{ name: string }>
 			}
+			expect(rootJson.parentPath).toBeNull()
 			expect(rootJson.items.map((i) => i.name)).toContain("hello.txt")
 
 			const subRes = new FakeResponse()
@@ -395,9 +399,62 @@ describe("file-share HTTP handlers", () => {
 			)
 			expect(subRes.statusCode).toBe(200)
 			const subJson = JSON.parse(subRes.body) as {
+				parentPath: string | null
 				items: Array<{ name: string }>
 			}
+			expect(subJson.parentPath).toBe(realUploadDir)
 			expect(subJson.items.map((i) => i.name)).toContain("nested.txt")
+		})
+
+		it("returns 404 when browsing a nonexistent path inside uploadDir", async () => {
+			const res = new FakeResponse()
+			await handleFileBrowse(
+				makeLoopbackRequest(
+					`/api/files/browse?path=${encodeURIComponent("missing-dir")}`,
+				),
+				res as unknown as ServerResponse,
+			)
+			expect(res.statusCode).toBe(404)
+		})
+
+		it("accepts files and directories when uploadDir is configured via a symlinked alias root", async (ctx) => {
+			if (!symlinkSupported) {
+				ctx.skip("Symlink creation requires elevated privileges on this host")
+			}
+			const aliasRoot = path.join(tmpBase, "alias-uploads")
+			fs.symlinkSync(uploadDir, aliasRoot, "dir")
+			const prevUploadDir = currentUploadDir
+			currentUploadDir = aliasRoot
+			try {
+				const aliasFile = path.join(aliasRoot, "hello.txt")
+				const dlRes = new FakeResponse()
+				handleFileDownload(
+					makeLoopbackRequest(
+						`/api/files/download?path=${encodeURIComponent(aliasFile)}`,
+					),
+					dlRes as unknown as ServerResponse,
+				)
+				await waitForFinish(dlRes)
+				expect(dlRes.statusCode).toBe(200)
+				expect(dlRes.body).toBe("hello-ok")
+
+				const browseRes = new FakeResponse()
+				await handleFileBrowse(
+					makeLoopbackRequest(
+						`/api/files/browse?path=${encodeURIComponent(aliasRoot)}`,
+					),
+					browseRes as unknown as ServerResponse,
+				)
+				expect(browseRes.statusCode).toBe(200)
+				const browseJson = JSON.parse(browseRes.body) as {
+					parentPath: string | null
+					items: Array<{ name: string }>
+				}
+				expect(browseJson.parentPath).toBeNull()
+				expect(browseJson.items.map((i) => i.name)).toContain("hello.txt")
+			} finally {
+				currentUploadDir = prevUploadDir
+			}
 		})
 	})
 })
