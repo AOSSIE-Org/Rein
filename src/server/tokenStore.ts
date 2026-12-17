@@ -93,14 +93,18 @@ function purgeExpired(): void {
 	if (tokens.length !== before) save(true)
 }
 
-/** Constant-time string comparison to prevent timing attacks. */
+/**
+ * Constant-time string comparison to prevent timing attacks.
+ *
+ * Both sides are hashed to a fixed-size digest first: comparing the strings
+ * directly would need a length check, and returning early on a length
+ * mismatch does the same work for every wrong-length guess while doing more
+ * for a right-length one, which leaks the token length through timing.
+ */
 function timingSafeEqual(a: string, b: string): boolean {
-	if (a.length !== b.length) return false
-	try {
-		return crypto.timingSafeEqual(Buffer.from(a), Buffer.from(b))
-	} catch {
-		return false
-	}
+	const digestA = crypto.createHash("sha256").update(a, "utf8").digest()
+	const digestB = crypto.createHash("sha256").update(b, "utf8").digest()
+	return crypto.timingSafeEqual(digestA, digestB)
 }
 
 /**
