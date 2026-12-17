@@ -331,6 +331,7 @@ export const MAC_KEY_MAP: Record<string, number> = {
 	space: 0x31,
 	" ": 0x31,
 
+	"0": 0x1d,
 	"1": 0x12,
 	"2": 0x13,
 	"3": 0x14,
