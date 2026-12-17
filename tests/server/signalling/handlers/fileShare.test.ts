@@ -5,7 +5,7 @@ import {
 	handleFileBrowse,
 	handleFileDelete,
 	handleFileDownload,
-} from "./fileShare.ts"
+} from "@/server/signalling/handlers/fileShare.ts"
 
 class FakeResponse extends EventEmitter {
 	statusCode = 0
