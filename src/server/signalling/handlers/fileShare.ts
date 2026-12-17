@@ -408,25 +408,36 @@ export function handleFileDownload(
 		return
 	}
 
-	res.writeHead(200, {
-		"Content-Type": file.mimeType,
-		"Content-Length": stat.size,
-		"Content-Disposition": `attachment; filename="${encodeURIComponent(file.name)}"; filename*=UTF-8''${encodeURIComponent(file.name)}`,
-	})
 	const readStream = fs.createReadStream(file.diskPath)
-	res.on("close", () => {
+	const closeReader = () => {
 		readStream.destroy()
-	})
-	readStream.on("error", (err) => {
+	}
+	const failDownload = (err: unknown) => {
+		closeReader()
+		res.off("close", closeReader)
 		logger.error(`Download stream error for fileId ${fileId}: ${err}`)
 		if (!res.headersSent) {
 			json(res, 500, { error: "Failed to stream file" })
 		} else {
 			res.destroy()
 		}
+	}
+	res.once("close", closeReader)
+	readStream.once("open", () => {
+		if (res.destroyed) return
+		try {
+			res.writeHead(200, {
+				"Content-Type": file.mimeType,
+				"Content-Length": stat.size,
+				"Content-Disposition": `attachment; filename="${encodeURIComponent(file.name)}"; filename*=UTF-8''${encodeURIComponent(file.name)}`,
+			})
+			readStream.pipe(res)
+			logger.info(`File downloaded: ${file.name} (${file.id})`)
+		} catch (err) {
+			failDownload(err)
+		}
 	})
-	readStream.pipe(res)
-	logger.info(`File downloaded: ${file.name} (${file.id})`)
+	readStream.once("error", failDownload)
 }
 
 /** DELETE /api/files?fileId=<id>  — remove a file */
