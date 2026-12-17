@@ -28,6 +28,9 @@ export interface DirectoryItem {
 	modifiedAt: number
 }
 
+export type SortBy = "modifiedAt" | "name" | "size" | "type"
+export type SortOrder = "asc" | "desc"
+
 interface FileShareContextType {
 	/** Files known to this client (host or remote) */
 	sharedFiles: SharedFileInfo[]
@@ -47,7 +50,14 @@ interface FileShareContextType {
 	selectedItem: DirectoryItem | null
 	setSelectedItem: (item: DirectoryItem | null) => void
 	isLoadingDir: boolean
-	fetchDirectory: (dirPath?: string) => Promise<void>
+	sortBy: SortBy
+	sortOrder: SortOrder
+	setSortBy: (sortBy: SortBy) => void
+	setSortOrder: (sortOrder: SortOrder) => void
+	fetchDirectory: (
+		dirPath?: string,
+		options?: { sortBy?: SortBy; sortOrder?: SortOrder },
+	) => Promise<void>
 	downloadFileByPath: (filePath: string, name: string) => void
 }
 
@@ -86,6 +96,8 @@ export function FileShareProvider({ children }: { children: React.ReactNode }) {
 	const [directoryItems, setDirectoryItems] = useState<DirectoryItem[]>([])
 	const [selectedItem, setSelectedItem] = useState<DirectoryItem | null>(null)
 	const [isLoadingDir, setIsLoadingDir] = useState<boolean>(false)
+	const [sortBy, setSortByState] = useState<SortBy>("modifiedAt")
+	const [sortOrder, setSortOrderState] = useState<SortOrder>("desc")
 
 	const esRef = useRef<EventSource | null>(null)
 	const reqSeqRef = useRef(0)
@@ -94,8 +106,25 @@ export function FileShareProvider({ children }: { children: React.ReactNode }) {
 	const activeXhrsRef = useRef<Set<XMLHttpRequest>>(new Set())
 	const isMountedRef = useRef(true)
 	const currentPathRef = useRef("")
+	const pendingPathRef = useRef<string | null>(null)
+	const sortByRef = useRef<SortBy>(sortBy)
+	const sortOrderRef = useRef<SortOrder>(sortOrder)
+	const appliedSortByRef = useRef<SortBy>(sortBy)
+	const appliedSortOrderRef = useRef<SortOrder>(sortOrder)
 	const overlayOpenRef = useRef(overlayOpen)
 	overlayOpenRef.current = overlayOpen
+
+	const getActiveTargetPath = useCallback(
+		() => (pendingPathRef.current ?? currentPathRef.current) || undefined,
+		[],
+	)
+
+	const restoreAppliedSort = useCallback(() => {
+		sortByRef.current = appliedSortByRef.current
+		sortOrderRef.current = appliedSortOrderRef.current
+		setSortByState(appliedSortByRef.current)
+		setSortOrderState(appliedSortOrderRef.current)
+	}, [])
 
 	const clearUploadProgress = useCallback((tempId: string) => {
 		if (!isMountedRef.current) return
@@ -107,51 +136,94 @@ export function FileShareProvider({ children }: { children: React.ReactNode }) {
 		})
 	}, [])
 
-	const fetchDirectory = useCallback(async (dirPath?: string) => {
-		browseAbortRef.current?.abort()
-		const controller = new AbortController()
-		browseAbortRef.current = controller
+	const fetchDirectory = useCallback(
+		async (
+			dirPath?: string,
+			options?: { sortBy?: SortBy; sortOrder?: SortOrder },
+		) => {
+			browseAbortRef.current?.abort()
+			const controller = new AbortController()
+			browseAbortRef.current = controller
 
-		const seq = ++reqSeqRef.current
-		setIsLoadingDir(true)
-		setSelectedItem(null)
-		try {
-			const token = getToken()
-			const baseUrl = dirPath
-				? `/api/files/browse?path=${encodeURIComponent(dirPath)}`
-				: "/api/files/browse"
-			const res = await fetch(appendTokenQuery(baseUrl, token), {
-				headers: token ? { Authorization: `Bearer ${token}` } : {},
-				signal: controller.signal,
+			const seq = ++reqSeqRef.current
+			pendingPathRef.current = dirPath ?? ""
+			setIsLoadingDir(true)
+			setSelectedItem(null)
+			try {
+				const token = getToken()
+				const effectiveSortBy = options?.sortBy ?? sortByRef.current
+				const effectiveSortOrder = options?.sortOrder ?? sortOrderRef.current
+				const params = new URLSearchParams()
+				if (dirPath) params.set("path", dirPath)
+				params.set("sortBy", effectiveSortBy)
+				params.set("sortOrder", effectiveSortOrder)
+				const baseUrl = `/api/files/browse?${params.toString()}`
+				const res = await fetch(appendTokenQuery(baseUrl, token), {
+					headers: token ? { Authorization: `Bearer ${token}` } : {},
+					signal: controller.signal,
+				})
+				if (!res.ok) {
+					throw new Error(`Directory browse failed with status ${res.status}`)
+				}
+				const data = (await res.json()) as {
+					currentPath: string
+					parentPath: string | null
+					items: DirectoryItem[]
+				}
+				if (seq === reqSeqRef.current && data.currentPath) {
+					setCurrentPath(data.currentPath)
+					currentPathRef.current = data.currentPath
+					setParentPath(data.parentPath)
+					setDirectoryItems(data.items ?? [])
+					appliedSortByRef.current = effectiveSortBy
+					appliedSortOrderRef.current = effectiveSortOrder
+				} else if (seq === reqSeqRef.current) {
+					restoreAppliedSort()
+				}
+			} catch (e) {
+				if (
+					controller.signal.aborted ||
+					(e instanceof Error && e.name === "AbortError")
+				) {
+					return
+				}
+				console.error("Failed to browse directory:", e)
+				if (seq === reqSeqRef.current) {
+					restoreAppliedSort()
+				}
+			} finally {
+				if (seq === reqSeqRef.current && isMountedRef.current) {
+					pendingPathRef.current = null
+					setIsLoadingDir(false)
+				}
+			}
+		},
+		[restoreAppliedSort],
+	)
+
+	const updateSort = useCallback(
+		(nextSortBy: SortBy, nextSortOrder: SortOrder) => {
+			sortByRef.current = nextSortBy
+			sortOrderRef.current = nextSortOrder
+			setSortByState(nextSortBy)
+			setSortOrderState(nextSortOrder)
+			void fetchDirectory(getActiveTargetPath(), {
+				sortBy: nextSortBy,
+				sortOrder: nextSortOrder,
 			})
-			if (!res.ok) {
-				throw new Error(`Directory browse failed with status ${res.status}`)
-			}
-			const data = (await res.json()) as {
-				currentPath: string
-				parentPath: string | null
-				items: DirectoryItem[]
-			}
-			if (seq === reqSeqRef.current && data.currentPath) {
-				setCurrentPath(data.currentPath)
-				currentPathRef.current = data.currentPath
-				setParentPath(data.parentPath)
-				setDirectoryItems(data.items ?? [])
-			}
-		} catch (e) {
-			if (
-				controller.signal.aborted ||
-				(e instanceof Error && e.name === "AbortError")
-			) {
-				return
-			}
-			console.error("Failed to browse directory:", e)
-		} finally {
-			if (seq === reqSeqRef.current && isMountedRef.current) {
-				setIsLoadingDir(false)
-			}
-		}
-	}, [])
+		},
+		[fetchDirectory, getActiveTargetPath],
+	)
+
+	const setSortBy = useCallback(
+		(nextSortBy: SortBy) => updateSort(nextSortBy, sortOrderRef.current),
+		[updateSort],
+	)
+
+	const setSortOrder = useCallback(
+		(nextSortOrder: SortOrder) => updateSort(sortByRef.current, nextSortOrder),
+		[updateSort],
+	)
 
 	useEffect(() => {
 		if (overlayOpen) {
@@ -173,7 +245,7 @@ export function FileShareProvider({ children }: { children: React.ReactNode }) {
 					setSharedFiles((prev) => applySharedFileEvent(prev, msg))
 					// Refresh directory when overlay is open
 					if (overlayOpenRef.current) {
-						fetchDirectory(currentPathRef.current || undefined)
+						fetchDirectory(getActiveTargetPath())
 					}
 				} else if (msg.type === "file-deleted") {
 					setSharedFiles((prev) => applySharedFileEvent(prev, msg))
@@ -189,7 +261,7 @@ export function FileShareProvider({ children }: { children: React.ReactNode }) {
 				esRef.current = null
 			}
 		}
-	}, [fetchDirectory])
+	}, [fetchDirectory, getActiveTargetPath])
 
 	useEffect(() => {
 		isMountedRef.current = true
@@ -242,7 +314,7 @@ export function FileShareProvider({ children }: { children: React.ReactNode }) {
 								overlayOpenRef.current &&
 								esRef.current?.readyState !== SSE_OPEN
 							) {
-								fetchDirectory(currentPathRef.current || undefined)
+								fetchDirectory(getActiveTargetPath())
 							}
 							resolve(realId)
 						} catch (err) {
@@ -279,7 +351,7 @@ export function FileShareProvider({ children }: { children: React.ReactNode }) {
 				xhr.send(formData)
 			})
 		},
-		[clearUploadProgress, fetchDirectory],
+		[clearUploadProgress, fetchDirectory, getActiveTargetPath],
 	)
 
 	const downloadFileByPath = useCallback((filePath: string, name: string) => {
@@ -331,6 +403,10 @@ export function FileShareProvider({ children }: { children: React.ReactNode }) {
 			selectedItem,
 			setSelectedItem,
 			isLoadingDir,
+			sortBy,
+			sortOrder,
+			setSortBy,
+			setSortOrder,
 			fetchDirectory,
 			downloadFileByPath,
 		}),
@@ -345,6 +421,10 @@ export function FileShareProvider({ children }: { children: React.ReactNode }) {
 			directoryItems,
 			selectedItem,
 			isLoadingDir,
+			sortBy,
+			sortOrder,
+			setSortBy,
+			setSortOrder,
 			fetchDirectory,
 			downloadFileByPath,
 		],
