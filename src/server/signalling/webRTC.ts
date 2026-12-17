@@ -310,9 +310,22 @@ export class WebRTCManager {
 
 		try {
 			const offer = await pc.createOffer()
-			await pc.setLocalDescription(offer)
+			// Do not block the offer response on ICE gathering. STUN timeouts can
+			// delay gathering for seconds; candidates are streamed over SSE instead.
+			void pc.setLocalDescription(offer).catch((err) => {
+				logger.error(`Failed to set local description [${sessionId}]: ${String(err)}`)
+				if (handshakeTimer) {
+					clearTimeout(handshakeTimer)
+					handshakeTimer = null
+				}
+				cleanupSession(this.clients, sessionId)
+			})
 			logger.info(`Session created, offer sent: ${sessionId}`)
-			return { ok: true, sessionId, offer: offer as RTCSessionDescriptionInit }
+			return {
+				ok: true,
+				sessionId,
+				offer: (pc.localDescription ?? offer) as RTCSessionDescriptionInit,
+			}
 		} catch (err) {
 			logger.error(`Failed to create offer [${sessionId}]: ${String(err)}`)
 			if (handshakeTimer) {
