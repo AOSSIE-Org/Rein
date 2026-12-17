@@ -230,10 +230,8 @@ export class WebRTCManager {
 		let handshakeTimer: ReturnType<typeof setTimeout> | null = setTimeout(
 			() => {
 				handshakeTimer = null
-				if (
-					session.pc.iceConnectionState !== "connected" &&
-					session.pc.iceConnectionState !== "completed"
-				) {
+				if (!this.clients.has(sessionId)) return
+				if (session.pc.connectionState !== "connected") {
 					logger.warn(`WebRTC handshake timed out for session: ${sessionId}`)
 					cleanupSession(this.clients, sessionId)
 				}
@@ -256,6 +254,17 @@ export class WebRTCManager {
 		})
 		session.disconnectTimer = null
 
+		// werift reports ICE "completed" for an offer that was never answered, so
+		// only connectionState separates a finished handshake from an abandoned
+		// one. "closed" is emitted by pc.close(), which every session removal
+		// goes through.
+		pc.connectionStateChange.subscribe((state) => {
+			if ((state === "connected" || state === "closed") && handshakeTimer) {
+				clearTimeout(handshakeTimer)
+				handshakeTimer = null
+			}
+		})
+
 		pc.iceConnectionStateChange.subscribe((state) => {
 			logger.info(`ICE state [${sessionId}]: ${state}`)
 
@@ -275,10 +284,6 @@ export class WebRTCManager {
 
 			// Connection recovered — cancel the grace-period timer.
 			if (state === "connected" || state === "completed") {
-				if (handshakeTimer) {
-					clearTimeout(handshakeTimer)
-					handshakeTimer = null
-				}
 				if (session.disconnectTimer) {
 					clearTimeout(session.disconnectTimer)
 					session.disconnectTimer = null
