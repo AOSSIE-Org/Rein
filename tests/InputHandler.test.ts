@@ -15,7 +15,9 @@ function setup(
 	let clickDownFailed = false
 	const injector: PlatformInjector = {
 		updateConfig: () => {},
-		injectMouseMove: () => {},
+		// Round like the Windows and Linux drivers do before injecting.
+		injectMouseMove: (dx, dy) =>
+			calls.push(`move:${Math.round(dx)}:${Math.round(dy)}`),
 		injectMouseAbsolute: () => calls.push("absolute"),
 		injectMouseButton: (button, isDown) => {
 			calls.push(`mouse:${button}:${isDown}`)
@@ -142,5 +144,63 @@ describe("InputHandler held input cleanup", () => {
 		handler.destroy()
 
 		expect(calls).toEqual(["mouse:left:true", "mouse:left:false", "destroy"])
+	})
+})
+
+describe("InputHandler relative mouse movement", () => {
+	beforeEach(() => {
+		vi.spyOn(console, "log").mockImplementation(() => {})
+	})
+
+	afterEach(() => {
+		vi.restoreAllMocks()
+	})
+
+	it("keeps sub-pixel motion so slow moves are not lost or one-sided", async () => {
+		const { handler, calls } = setup()
+		handler.updateConfig({ sensitivity: 0.5 })
+
+		for (const dx of [1, 1, 1, 1, -1, -1, -1, -1]) {
+			await handler.handleMessage({ type: "move", dx, dy: 0 })
+		}
+
+		const xs = calls.map((c) => Number(c.split(":")[1]))
+		const right = xs.filter((x) => x > 0).reduce((a, x) => a + x, 0)
+		const left = xs.filter((x) => x < 0).reduce((a, x) => a + x, 0)
+		// 4px at 0.5x is 2px each way, and the cursor ends where it started.
+		expect(right).toBe(2)
+		expect(left).toBe(-2)
+	})
+
+	it("keeps sub-pixel motion on the vertical axis too", async () => {
+		const { handler, calls } = setup()
+		handler.updateConfig({ sensitivity: 0.5 })
+
+		for (const dy of [1, 1, 1, 1, -1, -1, -1, -1]) {
+			await handler.handleMessage({ type: "move", dx: 0, dy })
+		}
+
+		const moves = calls.map((c) => c.split(":").map(Number))
+		const ys = moves.map(([, , y]) => y)
+		const down = ys.filter((y) => y > 0).reduce((a, y) => a + y, 0)
+		const up = ys.filter((y) => y < 0).reduce((a, y) => a + y, 0)
+		expect(down).toBe(2)
+		expect(up).toBe(-2)
+		expect(moves.every(([, x]) => x === 0)).toBe(true)
+	})
+
+	it("carries each axis's remainder separately on diagonal moves", async () => {
+		const { handler, calls } = setup()
+		handler.updateConfig({ sensitivity: 0.5 })
+
+		for (let i = 0; i < 4; i++) {
+			await handler.handleMessage({ type: "move", dx: 1, dy: -1 })
+		}
+
+		const moves = calls.map((c) => c.split(":").map(Number))
+		const totalX = moves.reduce((a, [, x]) => a + x, 0)
+		const totalY = moves.reduce((a, [, , y]) => a + y, 0)
+		expect(totalX).toBe(2)
+		expect(totalY).toBe(-2)
 	})
 })

@@ -41,6 +41,8 @@ export class InputHandler {
 	private rsTimer: ReturnType<typeof setTimeout> | null = null
 	private throttleMs: number
 	private zoomRemainder = 0
+	private moveRemainderX = 0
+	private moveRemainderY = 0
 	private lastZoomTime = 0
 	private onError?: (errorType: string, message: string) => void
 	private heldKeys = new Set<string>()
@@ -318,7 +320,16 @@ export class InputHandler {
 			case "move": {
 				if (msg.dx === 0 && msg.dy === 0) break
 				const { ax, ay } = applyMotion(msg.dx ?? 0, msg.dy ?? 0, this.config)
-				this.injector.injectMouseMove(ax, ay)
+				// Drivers inject whole pixels, so carry the fraction to the next move.
+				// Rounding each event dropped slow moves and, since Math.round(0.5) is 1
+				// but Math.round(-0.5) is 0, made low-sensitivity motion one-sided.
+				this.moveRemainderX += ax
+				this.moveRemainderY += ay
+				const ix = Math.trunc(this.moveRemainderX)
+				const iy = Math.trunc(this.moveRemainderY)
+				this.moveRemainderX -= ix
+				this.moveRemainderY -= iy
+				if (ix !== 0 || iy !== 0) this.injector.injectMouseMove(ix, iy)
 				break
 			}
 
