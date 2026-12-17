@@ -98,6 +98,68 @@ class PayloadTooLargeError extends Error {
 // Internal helpers
 // ---------------------------------------------------------------------------
 
+function isWithinRoot(realRoot: string, target: string): boolean {
+	const rel = path.relative(realRoot, target)
+	if (rel === "") return true
+	if (path.isAbsolute(rel)) return false
+	return (
+		rel !== ".." &&
+		!rel.startsWith(`..${path.sep}`) &&
+		!rel.startsWith("../") &&
+		!rel.startsWith("..\\")
+	)
+}
+
+type ContainedPathResult =
+	| { ok: true; path: string; realRoot: string }
+	| { ok: false; status: 400 | 403 | 404; error: string }
+
+function resolveContainedPath(
+	rootDir: string,
+	candidate: string,
+): ContainedPathResult {
+	if (!candidate || candidate.includes("\0")) {
+		return { ok: false, status: 400, error: "Invalid path" }
+	}
+
+	let realRoot: string
+	try {
+		realRoot = fs.realpathSync(path.resolve(rootDir))
+	} catch {
+		return { ok: false, status: 404, error: "Shared directory not found" }
+	}
+
+	const resolved = path.resolve(realRoot, candidate)
+	if (!isWithinRoot(realRoot, resolved)) {
+		return {
+			ok: false,
+			status: 403,
+			error: "Access denied: path outside shared directory",
+		}
+	}
+
+	let realTarget: string
+	try {
+		realTarget = fs.realpathSync(resolved)
+	} catch (err) {
+		const code = (err as NodeJS.ErrnoException).code
+		if (code === "ENOENT" || code === "ENOTDIR") {
+			return { ok: false, status: 404, error: "File not found" }
+		}
+		return { ok: false, status: 403, error: "Access denied" }
+	}
+
+	if (!isWithinRoot(realRoot, realTarget)) {
+		return {
+			ok: false,
+			status: 403,
+			error: "Access denied: path outside shared directory",
+		}
+	}
+
+	return { ok: true, path: realTarget, realRoot }
+}
+
 function getMimeType(fileName: string): string {
 	const ext = path.extname(fileName).toLowerCase()
 	const map: Record<string, string> = {
@@ -314,10 +376,22 @@ export async function handleFileBrowse(
 	const sortOrder = parseSortOrder(url.searchParams.get("sortOrder"))
 	const defaultDir = getUploadDir()
 
-	let targetPath = reqPath ? path.resolve(reqPath) : defaultDir
+	let realRoot: string
+	try {
+		realRoot = fs.realpathSync(path.resolve(defaultDir))
+	} catch {
+		json(res, 404, { error: "Shared directory not found" })
+		return
+	}
 
-	if (!fs.existsSync(targetPath)) {
-		targetPath = defaultDir
+	let targetPath = realRoot
+	if (reqPath !== null && reqPath !== "") {
+		const contained = resolveContainedPath(defaultDir, reqPath)
+		if (!contained.ok) {
+			json(res, contained.status, { error: contained.error })
+			return
+		}
+		targetPath = contained.path
 	}
 
 	try {
@@ -358,7 +432,10 @@ export async function handleFileBrowse(
 
 		json(res, 200, {
 			currentPath: targetPath,
-			parentPath: parentPath !== targetPath ? parentPath : null,
+			parentPath:
+				targetPath !== realRoot && parentPath !== targetPath
+					? parentPath
+					: null,
 			items: sortedItems,
 		})
 	} catch (err) {
@@ -398,8 +475,13 @@ export function handleFileDownload(
 	const filePathParam = url.searchParams.get("path")
 	const fileId = url.searchParams.get("fileId")
 
-	if (filePathParam) {
-		const targetPath = path.resolve(filePathParam)
+	if (filePathParam !== null) {
+		const contained = resolveContainedPath(getUploadDir(), filePathParam)
+		if (!contained.ok) {
+			json(res, contained.status, { error: contained.error })
+			return
+		}
+		const targetPath = contained.path
 
 		let stat: fs.Stats
 		try {
