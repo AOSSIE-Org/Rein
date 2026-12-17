@@ -496,13 +496,35 @@ export function handleFileDelete(
 		json(res, 400, { error: "Missing fileId" })
 		return
 	}
-	const deleted = fileStore.delete(fileId)
-	if (deleted) {
-		broadcastFileEvent({ type: "file-deleted", fileId })
-		json(res, 200, { ok: true })
-	} else {
+	const file = fileStore.get(fileId)
+	if (!file) {
 		json(res, 404, { error: "File not found" })
+		return
 	}
+
+	fileStore.delete(fileId)
+	try {
+		fs.unlinkSync(file.diskPath)
+	} catch (err) {
+		if ((err as NodeJS.ErrnoException).code !== "ENOENT") {
+			logger.warn(
+				`Failed to unlink deleted file ${file.diskPath}: ${String(err)}`,
+			)
+		}
+	}
+	try {
+		fs.rmdirSync(path.dirname(file.diskPath))
+	} catch (err) {
+		const code = (err as NodeJS.ErrnoException).code
+		if (code !== "ENOENT" && code !== "ENOTEMPTY" && code !== "EEXIST") {
+			logger.warn(
+				`Failed to remove upload directory for ${fileId}: ${String(err)}`,
+			)
+		}
+	}
+
+	broadcastFileEvent({ type: "file-deleted", fileId })
+	json(res, 200, { ok: true })
 }
 
 /** GET /api/files/events  — SSE stream for file share notifications */
