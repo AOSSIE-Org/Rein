@@ -278,6 +278,8 @@ export async function handleFileBrowse(
 
 		for (const entry of entries) {
 			if (entry.name.startsWith(".")) continue
+			// Exclude links explicitly: stat follows valid links, including Windows junctions.
+			if (entry.isSymbolicLink()) continue
 
 			const fullPath = path.join(targetPath, entry.name)
 
