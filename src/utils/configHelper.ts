@@ -93,8 +93,12 @@ export function getServerConfigPath(): string | null {
 function getWritableConfigDir(): string {
 	if (process.env.REIN_DATA_DIR) return process.env.REIN_DATA_DIR
 
+	// The XDG spec says an empty or relative value means "use the default".
 	const xdgConfig = process.env.XDG_CONFIG_HOME
-	const base = xdgConfig ?? path.join(os.homedir(), ".config")
+	const base =
+		xdgConfig && path.isAbsolute(xdgConfig)
+			? xdgConfig
+			: path.join(os.homedir(), ".config")
 	return path.join(base, "rein")
 }
 

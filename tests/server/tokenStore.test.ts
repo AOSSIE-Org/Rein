@@ -169,3 +169,58 @@ describe("tokenStore", () => {
 		expect(tokens(fsState.snapshots[1])).toEqual(["a", "b"])
 	})
 })
+
+describe("tokenStore data directory on Linux", () => {
+	const savedEnv = {
+		REIN_DATA_DIR: process.env.REIN_DATA_DIR,
+		XDG_DATA_HOME: process.env.XDG_DATA_HOME,
+	}
+	let home: string
+
+	beforeEach(() => {
+		home = fs.mkdtempSync(path.join(os.tmpdir(), "rein-data-"))
+		vi.spyOn(os, "platform").mockReturnValue("linux")
+		vi.spyOn(os, "homedir").mockReturnValue(home)
+		Reflect.deleteProperty(process.env, "REIN_DATA_DIR")
+		Reflect.deleteProperty(process.env, "XDG_DATA_HOME")
+		fsState.active = 0
+		fsState.snapshots = []
+		fsState.gate = null
+		vi.resetModules()
+	})
+
+	afterEach(async () => {
+		await vi.waitFor(() => expect(fsState.active).toBe(0))
+		vi.restoreAllMocks()
+		for (const [key, value] of Object.entries(savedEnv)) {
+			if (value === undefined) Reflect.deleteProperty(process.env, key)
+			else process.env[key] = value
+		}
+		fs.rmSync(home, { recursive: true, force: true })
+	})
+
+	const savedTokensFile = async () => {
+		const store = await import("../../src/server/tokenStore.ts")
+		store.storeToken(store.generateToken())
+		await vi.waitFor(() => expect(fsState.snapshots).toHaveLength(1))
+		await vi.waitFor(() => expect(fsState.active).toBe(0))
+	}
+
+	it("saves to XDG_DATA_HOME when it is an absolute path", async () => {
+		const xdg = path.join(home, "xdg-data")
+		process.env.XDG_DATA_HOME = xdg
+		await savedTokensFile()
+		expect(fs.existsSync(path.join(xdg, "Rein", "tokens.json"))).toBe(true)
+	})
+
+	it.each([
+		["an empty", ""],
+		["a relative", "relative-data"],
+	])("ignores %s XDG_DATA_HOME", async (_, value) => {
+		process.env.XDG_DATA_HOME = value
+		await savedTokensFile()
+		expect(
+			fs.existsSync(path.join(home, ".local", "share", "Rein", "tokens.json")),
+		).toBe(true)
+	})
+})
