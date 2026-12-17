@@ -21,18 +21,16 @@ function deferred<T>() {
 function makeResponse(
 	currentPath: string,
 	items: DirectoryItem[] = [],
-	ok = true,
 	status = 200,
 ): Response {
-	return {
-		ok,
-		status,
-		json: async () => ({
+	return Response.json(
+		{
 			currentPath,
 			parentPath: currentPath === "/A" ? "/" : "/A",
 			items,
-		}),
-	} as Response
+		},
+		{ status },
+	)
 }
 
 class MockEventSource {
@@ -251,7 +249,7 @@ describe("FileShareContext", () => {
 		expect(result.current.sortBy).toBe("modifiedAt")
 		expect(result.current.sortOrder).toBe("desc")
 
-		fetchMock.mockResolvedValueOnce(makeResponse("/A", [], false, 500))
+		fetchMock.mockResolvedValueOnce(makeResponse("/A", [], 500))
 		await act(async () => {
 			result.current.setSortBy("name")
 			await Promise.resolve()

@@ -402,11 +402,11 @@ export function FileShareOverlay() {
 						</button>
 
 						{filterOpen && (
-							<div className="absolute right-0 mt-1.5 w-56 rounded-xl bg-base-100 border border-base-300 shadow-xl p-3 z-30 space-y-3">
-								<div>
-									<p className="text-[11px] font-semibold uppercase tracking-wider opacity-60 mb-1.5">
+							<div className="absolute right-0 mt-1.5 w-56 max-h-[calc(85dvh-10rem)] overflow-y-auto rounded-xl bg-base-100 border border-base-300 shadow-xl p-3 z-30 space-y-3">
+								<fieldset className="min-w-0">
+									<legend className="text-[11px] font-semibold uppercase tracking-wider opacity-60 mb-1.5">
 										{t("sendFile", "sortBy")}
-									</p>
+									</legend>
 									<div className="flex flex-col gap-1">
 										{SORT_BY_OPTIONS.map((opt) => (
 											<label
@@ -424,29 +424,31 @@ export function FileShareOverlay() {
 											</label>
 										))}
 									</div>
-								</div>
+								</fieldset>
 
 								<div className="border-t border-base-300 pt-2.5">
-									<p className="text-[11px] font-semibold uppercase tracking-wider opacity-60 mb-1.5">
-										{t("sendFile", "sortOrder")}
-									</p>
-									<div className="flex flex-col gap-1">
-										{SORT_ORDER_OPTIONS.map((opt) => (
-											<label
-												key={opt.value}
-												className="flex items-center gap-2 px-1.5 py-1 rounded-lg hover:bg-base-200/70 cursor-pointer text-xs"
-											>
-												<input
-													type="radio"
-													name="file-sort-order"
-													className="radio radio-primary radio-xs"
-													checked={sortOrder === opt.value}
-													onChange={() => setSortOrder(opt.value)}
-												/>
-												<span>{t("sendFile", opt.labelKey)}</span>
-											</label>
-										))}
-									</div>
+									<fieldset className="min-w-0">
+										<legend className="text-[11px] font-semibold uppercase tracking-wider opacity-60 mb-1.5">
+											{t("sendFile", "sortOrder")}
+										</legend>
+										<div className="flex flex-col gap-1">
+											{SORT_ORDER_OPTIONS.map((opt) => (
+												<label
+													key={opt.value}
+													className="flex items-center gap-2 px-1.5 py-1 rounded-lg hover:bg-base-200/70 cursor-pointer text-xs"
+												>
+													<input
+														type="radio"
+														name="file-sort-order"
+														className="radio radio-primary radio-xs"
+														checked={sortOrder === opt.value}
+														onChange={() => setSortOrder(opt.value)}
+													/>
+													<span>{t("sendFile", opt.labelKey)}</span>
+												</label>
+											))}
+										</div>
+									</fieldset>
 								</div>
 							</div>
 						)}

@@ -1,5 +1,11 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen } from "@testing-library/react"
+import {
+	cleanup,
+	fireEvent,
+	render,
+	screen,
+	within,
+} from "@testing-library/react"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { FileShareOverlay } from "@/components/FileTransfer/SendFileComponent"
 import type {
@@ -117,10 +123,16 @@ describe("FileShareOverlay", () => {
 		render(<FileShareOverlay />)
 
 		fireEvent.click(screen.getByRole("button", { name: "Sort" }))
-		fireEvent.click(screen.getByLabelText("Type"))
+		const sortByGroup = screen.getByRole("group", { name: "Sort by" })
+		const sortOrderGroup = screen.getByRole("group", { name: "Order" })
+		const popover = sortByGroup.parentElement
+		expect(popover?.className).toContain("overflow-y-auto")
+		expect(popover?.className).toContain("max-h-")
+
+		fireEvent.click(within(sortByGroup).getByLabelText("Type"))
 		expect(mockSetSortBy).toHaveBeenCalledWith("type")
 
-		fireEvent.click(screen.getByLabelText("Ascending"))
+		fireEvent.click(within(sortOrderGroup).getByLabelText("Ascending"))
 		expect(mockSetSortOrder).toHaveBeenCalledWith("asc")
 	})
 
