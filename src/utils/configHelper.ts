@@ -44,6 +44,69 @@ export function getUploadDir(): string {
 	}
 }
 
+export interface UploadDirCheck {
+	ok: boolean
+	value?: string
+	error?: string
+}
+
+/**
+ * Checks a user-supplied shared directory before it is persisted.
+ *
+ * Rejects paths that cannot hold shared files: filesystem roots, the home
+ * directory itself, relative paths, paths that exist but are not a writable
+ * directory, and paths that cannot be created.
+ */
+export function validateUploadDir(raw: string): UploadDirCheck {
+	const trimmed = raw.trim()
+	if (!trimmed) {
+		return { ok: false, error: "Shared directory must not be empty" }
+	}
+	if (trimmed.includes("\0")) {
+		return {
+			ok: false,
+			error: "Shared directory contains an invalid character",
+		}
+	}
+	if (!path.isAbsolute(trimmed)) {
+		return { ok: false, error: "Shared directory must be an absolute path" }
+	}
+
+	const resolved = path.resolve(trimmed)
+	if (resolved === path.parse(resolved).root) {
+		return { ok: false, error: "Shared directory cannot be a filesystem root" }
+	}
+	if (resolved === path.resolve(os.homedir())) {
+		return {
+			ok: false,
+			error: "Shared directory cannot be your home directory",
+		}
+	}
+
+	try {
+		if (!fs.statSync(resolved).isDirectory()) {
+			return { ok: false, error: "Shared directory is not a directory" }
+		}
+	} catch (err) {
+		if ((err as NodeJS.ErrnoException).code !== "ENOENT") {
+			return { ok: false, error: "Shared directory is not accessible" }
+		}
+		try {
+			fs.mkdirSync(resolved, { recursive: true })
+		} catch {
+			return { ok: false, error: "Shared directory could not be created" }
+		}
+	}
+
+	try {
+		fs.accessSync(resolved, fs.constants.W_OK)
+	} catch {
+		return { ok: false, error: "Shared directory is not writable" }
+	}
+
+	return { ok: true, value: resolved }
+}
+
 export function getServerConfigPath(): string | null {
 	const candidates: string[] = []
 
