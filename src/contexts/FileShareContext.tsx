@@ -249,6 +249,10 @@ export function FileShareProvider({ children }: { children: React.ReactNode }) {
 					}
 				} else if (msg.type === "file-deleted") {
 					setSharedFiles((prev) => applySharedFileEvent(prev, msg))
+					setSelectedItem(null)
+					if (overlayOpenRef.current) {
+						fetchDirectory(getActiveTargetPath())
+					}
 				}
 			} catch {}
 		}

@@ -481,10 +481,10 @@ export function handleFileDownload(
 }
 
 /** DELETE /api/files?fileId=<id>  — remove a file */
-export function handleFileDelete(
+export async function handleFileDelete(
 	req: IncomingMessage,
 	res: ServerResponse,
-): void {
+): Promise<void> {
 	const url = parseRequestUrl(req)
 	if (!url) {
 		json(res, 400, { error: "Invalid request URL" })
@@ -504,7 +504,7 @@ export function handleFileDelete(
 
 	fileStore.delete(fileId)
 	try {
-		fs.unlinkSync(file.diskPath)
+		await fs.promises.unlink(file.diskPath)
 	} catch (err) {
 		if ((err as NodeJS.ErrnoException).code !== "ENOENT") {
 			logger.warn(
@@ -513,7 +513,7 @@ export function handleFileDelete(
 		}
 	}
 	try {
-		fs.rmdirSync(path.dirname(file.diskPath))
+		await fs.promises.rmdir(path.dirname(file.diskPath))
 	} catch (err) {
 		const code = (err as NodeJS.ErrnoException).code
 		if (code !== "ENOENT" && code !== "ENOTEMPTY" && code !== "EEXIST") {
