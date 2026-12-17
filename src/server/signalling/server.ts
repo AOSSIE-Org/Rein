@@ -37,6 +37,7 @@ import {
 } from "./handlers/rtc.ts"
 import {
 	handleFileUpload,
+	uploaderLabel,
 	handleFileBrowse,
 	handleFileList,
 	handleFileDownload,
@@ -533,7 +534,11 @@ export function attachSignalingRoutes(server: any): void {
 			}
 
 			if (pathname === "/api/files/upload" && req.method === "POST") {
-				handleFileUpload(req, res, "host").catch((err) => {
+				handleFileUpload(
+					req,
+					res,
+					uploaderLabel(req.socket.remoteAddress),
+				).catch((err) => {
 					logger.error(`File upload handler error: ${err}`)
 				})
 				return
