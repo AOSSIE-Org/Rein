@@ -139,4 +139,28 @@ describe("FileShareOverlay", () => {
 		expect(recentHeader.getAttribute("aria-expanded")).toBe("true")
 		expect(screen.getByText("RecentReport.pdf")).toBeTruthy()
 	})
+
+	it("restores focus to Sort button on Escape but not on outside pointerdown", () => {
+		render(<FileShareOverlay />)
+
+		const sortButton = screen.getByRole("button", { name: "Sort" })
+		fireEvent.click(sortButton)
+
+		const nameRadio = screen.getByLabelText("Name")
+		nameRadio.focus()
+		expect(document.activeElement).toBe(nameRadio)
+
+		fireEvent.keyDown(document, { key: "Escape" })
+		expect(screen.queryByLabelText("Name")).toBeNull()
+		expect(document.activeElement).toBe(sortButton)
+
+		fireEvent.click(sortButton)
+		const searchInput = screen.getByPlaceholderText("Search files...")
+		searchInput.focus()
+		expect(document.activeElement).toBe(searchInput)
+
+		fireEvent.pointerDown(searchInput)
+		expect(screen.queryByLabelText("Name")).toBeNull()
+		expect(document.activeElement).toBe(searchInput)
+	})
 })

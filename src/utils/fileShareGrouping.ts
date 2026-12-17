@@ -11,6 +11,7 @@ export const MS_PER_DAY = 24 * 60 * 60 * 1000
 
 const GROUP_ORDER: AgeGroupKey[] = ["recent", "weekAgo", "monthPlus"]
 
+/** Classifies a modification timestamp into a recent, weekAgo, or monthPlus bucket. */
 export function getAgeGroup(modifiedAt: number, now = Date.now()): AgeGroupKey {
 	const ageMs = Math.max(0, now - modifiedAt)
 	if (ageMs <= 7 * MS_PER_DAY) return "recent"
@@ -18,6 +19,7 @@ export function getAgeGroup(modifiedAt: number, now = Date.now()): AgeGroupKey {
 	return "monthPlus"
 }
 
+/** Groups directory items by modification age, preserving order and omitting empty buckets. */
 export function groupItemsByAge(
 	items: DirectoryItem[],
 	now = Date.now(),

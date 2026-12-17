@@ -131,6 +131,7 @@ export function FileShareOverlay() {
 	const fileInputRef = useRef<HTMLInputElement>(null)
 	const dropZoneRef = useRef<HTMLDivElement>(null)
 	const filterRef = useRef<HTMLDivElement>(null)
+	const filterButtonRef = useRef<HTMLButtonElement>(null)
 
 	useEffect(() => {
 		if (!overlayOpen) {
@@ -149,6 +150,7 @@ export function FileShareOverlay() {
 		}
 		const handleKeyDown = (e: KeyboardEvent) => {
 			if (e.key === "Escape") {
+				filterButtonRef.current?.focus()
 				setFilterOpen(false)
 			}
 		}
@@ -388,6 +390,7 @@ export function FileShareOverlay() {
 
 					<div ref={filterRef} className="relative shrink-0">
 						<button
+							ref={filterButtonRef}
 							type="button"
 							className={`btn btn-sm gap-1.5 ${filterOpen ? "btn-primary" : "btn-ghost border border-base-300 bg-base-100"}`}
 							onClick={() => setFilterOpen((prev) => !prev)}
