@@ -1,6 +1,9 @@
 import { useEffect, useRef, useState } from "react"
 import { APP_CONFIG } from "../../config"
-import { getAuthHeaders } from "../../utils/net"
+import {
+	readClientInputConfig,
+	sendClientInputConfig,
+} from "../../utils/clientConfig"
 import { t } from "../../utils/i18n"
 import {
 	getLocalStorageItem,
@@ -71,15 +74,13 @@ function SettingToggle({
 }
 
 export function ClientTab({ authToken }: ClientTabProps) {
-	const [sensitivity, setSensitivity] = useState<number>(() => {
-		const saved = getLocalStorageItem("rein_sensitivity")
-		const parsed = saved ? Number.parseFloat(saved) : Number.NaN
-		return Number.isFinite(parsed) ? parsed : 1.0
-	})
+	const [sensitivity, setSensitivity] = useState<number>(
+		() => readClientInputConfig().sensitivity,
+	)
 
-	const [invertScroll, setInvertScroll] = useState<boolean>(() => {
-		return getLocalStorageItem("rein_invert") === "true"
-	})
+	const [invertScroll, setInvertScroll] = useState<boolean>(
+		() => readClientInputConfig().invertScroll,
+	)
 
 	const [mirrorPaused, setMirrorPaused] = useState<boolean>(() => {
 		return getLocalStorageItem("rein_mirror_paused") === "true"
@@ -113,25 +114,10 @@ export function ClientTab({ authToken }: ClientTabProps) {
 
 		if (timerRef.current) clearTimeout(timerRef.current)
 		timerRef.current = setTimeout(() => {
-			fetch("/api/config", {
-				method: "POST",
-				headers: {
-					"Content-Type": "application/json",
-					...getAuthHeaders(authToken),
-				},
-				redirect: "error",
-				body: JSON.stringify({
-					sensitivity: sensitivityVal,
-					invertScroll: invertedScrollVal,
-				}),
-			})
-				.then((r) => r.json())
-				.then((data) => {
-					if (!data.ok) {
-						console.error("Failed to update config on server:", data.error)
-					}
-				})
-				.catch((err) => console.error("Error updating config:", err))
+			sendClientInputConfig(authToken, {
+				sensitivity: sensitivityVal,
+				invertScroll: invertedScrollVal,
+			}).catch((err) => console.error("Error updating config:", err))
 		}, 300)
 	}
 
