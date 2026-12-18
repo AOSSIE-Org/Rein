@@ -141,6 +141,8 @@ export const VK_MAP: Record<string, number> = {
 	"}": 0xdd,
 	"'": 0xde,
 	'"': 0xde,
+	// ISO key left of Z (<>| on German, French and Spanish layouts)
+	intlbackslash: 0xe2, // VK_OEM_102
 }
 
 export const LINUX_KEY_MAP: Record<string, number> = {
@@ -284,6 +286,9 @@ export const LINUX_KEY_MAP: Record<string, number> = {
 	numpadsubtract: 0x4a, // KEY_KPMINUS
 	numpaddecimal: 0x53, // KEY_KPDOT
 	numpaddivide: 0x62, // KEY_KPSLASH
+
+	// ISO key left of Z (<>| on German, French and Spanish layouts)
+	intlbackslash: 0x56, // KEY_102ND
 }
 
 export const MAC_KEY_MAP: Record<string, number> = {
@@ -424,6 +429,7 @@ export const MAC_KEY_MAP: Record<string, number> = {
 	numpadenter: 0x4c,
 	numpadsubtract: 0x4e,
 	numpadequals: 0x51,
+	intlbackslash: 0x0a, // kVK_ISO_Section
 }
 
 export const SHIFTED_CHARS: Record<string, string> = {
@@ -560,6 +566,7 @@ export const VK_TO_SCANCODE: Record<number, number> = {
 	220: 0x2b, // \
 	221: 0x1b, // ]
 	222: 0x28, // '
+	226: 0x56, // OEM_102 (ISO key left of Z)
 }
 
 export const EXTENDED_KEY_VKS = new Set<number>([

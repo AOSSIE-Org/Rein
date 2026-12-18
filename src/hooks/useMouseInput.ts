@@ -92,9 +92,13 @@ const DOM_CODE_MAP: Record<string, string> = {
 	NumpadDivide: "numpaddivide",
 	NumpadDecimal: "numpaddecimal",
 	NumpadEnter: "enter",
+
+	// ISO key left of Z. Its e.key is "<" on German layouts, which the host
+	// would type as the comma key, so send the physical key instead.
+	IntlBackslash: "intlbackslash",
 }
 
-function domEventToKey(e: KeyboardEvent): string {
+export function domEventToKey(e: KeyboardEvent): string {
 	if (e.code) {
 		const mapped = DOM_CODE_MAP[e.code]
 		if (mapped) return mapped
