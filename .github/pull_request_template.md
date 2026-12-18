@@ -81,7 +81,7 @@ Fixes #(issue number)
 
 - [ ] I have joined the [AOSSIE Discord](https://discord.com/invite/C8wHmwtczs) and I will share a link to this PR with the project maintainers there
 
-- [ ] I have read the [Contributing Guidelines](../CONTRIBUTING.md)
+- [ ] I have read the [Contributing Guidelines](https://github.com/AOSSIE-Org/Rein/blob/HEAD/CONTRIBUTING.md)
 
 - [ ] Once I submit my PR, CodeRabbit AI will automatically review it and I will address CodeRabbit's comments.
 
