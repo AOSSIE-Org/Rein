@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react"
-import { TriangleAlert } from "lucide-react"
+import { Monitor, Smartphone, TriangleAlert } from "lucide-react"
 import { APP_CONFIG } from "../../config"
 import { getAuthHeaders } from "../../utils/net"
 import { t } from "../../utils/i18n"
@@ -234,44 +234,87 @@ export function ServerTab({ ip, setIp, authToken }: ServerTabProps) {
 					</span>
 				</div>
 				<div className="flex flex-col gap-2">
-					{displayOptions.map((opt) => (
-						<label
-							key={opt.value}
-							htmlFor={`display-opt-${opt.value}`}
-							className={[
-								"flex items-start gap-3 p-3 rounded-lg border-2",
-								"cursor-pointer transition-all",
-								(opt.value === 0 ? monitorIndex === 0 : monitorIndex > 0)
-									? "border-primary bg-primary/10"
-									: "border-base-300 hover:border-primary/50",
-							].join(" ")}
-						>
-							<input
-								id={`display-opt-${opt.value}`}
-								type="radio"
-								name="display-mode"
-								className="radio radio-primary mt-0.5 shrink-0"
-								value={opt.value}
-								checked={
-									opt.value === 0 ? monitorIndex === 0 : monitorIndex > 0
-								}
-								onChange={() => setMonitorIndex(opt.value)}
-							/>
-							<div className="flex-1 min-w-0">
-								<div className="font-semibold text-sm wrap-break-word">
-									{opt.label}
+					{displayOptions.map((opt) => {
+						const isSelected =
+							opt.value === 0 ? monitorIndex === 0 : monitorIndex > 0
+						const isActiveDisplay =
+							opt.value === 0
+								? loadedMonitorIndex === 0
+								: loadedMonitorIndex > 0
+						return (
+							<label
+								key={opt.value}
+								htmlFor={`display-opt-${opt.value}`}
+								className={[
+									"flex items-start gap-3 p-3 rounded-lg border-2",
+									"cursor-pointer transition-all",
+									isSelected
+										? "border-primary bg-primary/10"
+										: "border-base-300 hover:border-primary/50",
+								].join(" ")}
+							>
+								<input
+									id={`display-opt-${opt.value}`}
+									type="radio"
+									name="display-mode"
+									className="radio radio-primary mt-0.5 shrink-0"
+									value={opt.value}
+									checked={isSelected}
+									onChange={() => setMonitorIndex(opt.value)}
+								/>
+								<div className="flex-1 min-w-0">
+									<div className="flex items-center justify-between gap-2">
+										<div className="flex items-center gap-1.5 min-w-0">
+											<Monitor className="w-3.5 h-3.5 opacity-70 shrink-0" />
+											<span className="font-semibold text-sm wrap-break-word">
+												{opt.label}
+											</span>
+										</div>
+										{isActiveDisplay && (
+											<span className="badge badge-primary badge-xs shrink-0">
+												Active
+											</span>
+										)}
+									</div>
+									<div className="text-xs opacity-60 wrap-break-word whitespace-normal mt-0.5">
+										{opt.desc}
+									</div>
+									{isActiveDisplay && (
+										<div className="flex flex-wrap items-center gap-1.5 mt-2 pt-2 border-t border-base-content/10">
+											{connectedSessions.length > 0 ? (
+												connectedSessions.map((s) => (
+													<span
+														key={s.sessionId}
+														className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-base-200/80 border border-base-300 text-[11px] font-mono"
+													>
+														<Smartphone className="w-3 h-3 opacity-70" />
+														<span
+															className={[
+																"w-1.5 h-1.5 rounded-full",
+																s.hasInputConnection
+																	? "bg-success"
+																	: "bg-warning",
+															].join(" ")}
+														/>
+														{s.sessionId.slice(0, 6)}
+													</span>
+												))
+											) : (
+												<span className="text-[11px] opacity-50">
+													No clients connected
+												</span>
+											)}
+										</div>
+									)}
 								</div>
-								<div className="text-xs opacity-60 wrap-break-word whitespace-normal">
-									{opt.desc}
-								</div>
-							</div>
-						</label>
-					))}
+							</label>
+						)
+					})}
 				</div>
 				{monitorIndex > 0 && (
 					<div
 						className={[
-							"alert alert-info text-xs mt-2 p-3 shadow-sm",
+							"rounded-lg border border-info/30 bg-info/10 text-base-content/80 text-xs mt-2 p-3",
 							"wrap-break-word whitespace-normal text-left",
 						].join(" ")}
 					>
@@ -288,91 +331,6 @@ export function ServerTab({ ip, setIp, authToken }: ServerTabProps) {
 				>
 					{t("serverTab", "displaySourceHelp")}
 				</p>
-
-				{/* Visualise active displays and connected clients */}
-				<div className="mt-3 p-3 rounded-lg border border-base-300 bg-base-200/40">
-					<div className="flex items-center justify-between mb-2">
-						<span className="text-xs font-semibold opacity-80">
-							Displays &amp; Connected Clients
-						</span>
-						<span className="text-xs opacity-60">
-							{connectedSessions.length}{" "}
-							{connectedSessions.length === 1 ? "client" : "clients"}
-						</span>
-					</div>
-					<div
-						className={[
-							"grid gap-2",
-							loadedMonitorIndex > 0 || monitorIndex > 0
-								? "grid-cols-2"
-								: "grid-cols-1",
-						].join(" ")}
-					>
-						{[
-							{ idx: 0, title: "Display 1 (Primary)" },
-							...(loadedMonitorIndex > 0 || monitorIndex > 0
-								? [{ idx: 1, title: "Display 2 (Extended)" }]
-								: []),
-						].map((disp) => {
-							const isActive =
-								disp.idx === 0
-									? loadedMonitorIndex === 0
-									: loadedMonitorIndex > 0
-							return (
-								<div
-									key={disp.idx}
-									className={[
-										"rounded-md border p-2.5 flex flex-col gap-1.5 min-h-20",
-										isActive
-											? "border-primary bg-primary/10"
-											: "border-base-300 bg-base-100/50 opacity-70",
-									].join(" ")}
-								>
-									<div className="flex items-center justify-between gap-1">
-										<span className="text-xs font-medium truncate">
-											{disp.title}
-										</span>
-										{isActive && (
-											<span className="badge badge-primary badge-xs">
-												Streaming
-											</span>
-										)}
-									</div>
-									{isActive ? (
-										connectedSessions.length > 0 ? (
-											<div className="flex flex-wrap gap-1 mt-1">
-												{connectedSessions.map((s) => (
-													<span
-														key={s.sessionId}
-														className="badge badge-sm badge-outline gap-1 font-mono text-[10px]"
-													>
-														<span
-															className={[
-																"w-1.5 h-1.5 rounded-full",
-																s.hasInputConnection
-																	? "bg-success"
-																	: "bg-warning",
-															].join(" ")}
-														/>
-														{s.sessionId.slice(0, 6)}
-													</span>
-												))}
-											</div>
-										) : (
-											<span className="text-[11px] opacity-50 mt-1">
-												No clients connected
-											</span>
-										)
-									) : (
-										<span className="text-[11px] opacity-50 mt-1">
-											Inactive
-										</span>
-									)}
-								</div>
-							)
-						})}
-					</div>
-				</div>
 			</div>
 
 			{/* Stream Quality */}
