@@ -3,6 +3,30 @@ import os from "node:os"
 import path from "node:path"
 import { fileURLToPath } from "node:url"
 
+export const MAX_FRAMERATE = 240
+
+/**
+ * Validates that a framerate override is either null (native/unlimited)
+ * or a positive integer up to MAX_FRAMERATE (GStreamer caps require integers).
+ */
+export function isValidFramerate(value: unknown): value is number | null {
+	if (value === null) return true
+	return (
+		typeof value === "number" &&
+		Number.isInteger(value) &&
+		value > 0 &&
+		value <= MAX_FRAMERATE
+	)
+}
+
+/**
+ * Normalizes a persisted or incoming framerate to a supported integer or null
+ * (native rate) so GET, POST restart detection, and GstManager stay aligned.
+ */
+export function normalizeFramerate(value: unknown): number | null {
+	return isValidFramerate(value) ? value : null
+}
+
 export interface ServerConfig {
 	host?: string
 	frontendPort?: number

@@ -20,7 +20,10 @@ import {
 	parseRequestUrl,
 } from "./utils.ts"
 import {
+	isValidFramerate,
 	loadServerConfig,
+	MAX_FRAMERATE,
+	normalizeFramerate,
 	saveServerConfig,
 	type ServerConfig,
 } from "../../utils/configHelper.ts"
@@ -405,7 +408,7 @@ export function attachSignalingRoutes(server: any): void {
 				json(res, 200, {
 					ok: true,
 					config: {
-						framerate: framerate ?? null,
+						framerate: normalizeFramerate(framerate),
 						streamQuality: streamQuality ?? "performance",
 						frontendPort: frontendPort ?? null,
 						uploadDir: uploadDir ?? null,
@@ -443,10 +446,23 @@ export function attachSignalingRoutes(server: any): void {
 							json(res, 400, { ok: false, error: "Invalid sessionId" })
 							return
 						}
+						if (
+							"framerate" in config &&
+							framerate !== undefined &&
+							!isValidFramerate(framerate)
+						) {
+							json(res, 400, {
+								ok: false,
+								error: `Invalid framerate: must be a positive integer (1-${MAX_FRAMERATE}) or null`,
+							})
+							return
+						}
 						webrtcManager?.updateConfig(inputConfig, sessionId)
 						// GStreamer and server fields are persisted to writable config and take effect on restart
 						const gstFields: Partial<ServerConfig> = {}
-						if ("framerate" in config) gstFields.framerate = framerate ?? null
+						if ("framerate" in config && framerate !== undefined) {
+							gstFields.framerate = framerate
+						}
 						if ("uploadDir" in config && typeof uploadDir === "string") {
 							const trimmedDir = uploadDir.trim()
 							if (trimmedDir && !trimmedDir.includes("\0")) {
@@ -474,7 +490,8 @@ export function attachSignalingRoutes(server: any): void {
 						const currentCfg = loadServerConfig()
 						const hasGstChange =
 							("framerate" in config &&
-								(framerate ?? null) !== (currentCfg.framerate ?? null)) ||
+								framerate !== undefined &&
+								framerate !== normalizeFramerate(currentCfg.framerate)) ||
 							("streamQuality" in config &&
 								streamQuality !== undefined &&
 								streamQuality !== (currentCfg.streamQuality ?? "performance"))

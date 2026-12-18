@@ -15,6 +15,7 @@ import {
 import { RTP_HOST, RTP_PORT, RTP_PORT_AUDIO } from "../constants.ts"
 import {
 	loadServerConfig,
+	normalizeFramerate,
 	type ServerConfig,
 } from "../../utils/configHelper.ts"
 
@@ -156,10 +157,7 @@ export class GstManager {
 		const cfg = loadServerConfig()
 		// framerate: null/undefined → omit videorate and the framerate cap so
 		// GStreamer passes frames at the source's native rate.
-		const framerate =
-			typeof cfg.framerate === "number" && cfg.framerate > 0
-				? cfg.framerate
-				: null
+		const framerate = normalizeFramerate(cfg.framerate)
 
 		args.push(
 			"!",

@@ -2,6 +2,7 @@ import { execSync, spawnSync } from "node:child_process"
 import os from "node:os"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import { GstManager, probeGstreamer } from "@/server/gstreamer/gstManager.ts"
+import { loadServerConfig } from "@/utils/configHelper.ts"
 
 vi.mock("node:child_process", () => ({
 	spawn: vi.fn(),
@@ -18,12 +19,18 @@ vi.mock("@/utils/logger.ts", () => ({
 	},
 }))
 
-vi.mock("@/utils/configHelper.ts", () => ({
-	loadServerConfig: vi.fn(() => ({})),
-}))
+vi.mock("@/utils/configHelper.ts", async (importOriginal) => {
+	const actual =
+		await importOriginal<typeof import("@/utils/configHelper.ts")>()
+	return {
+		...actual,
+		loadServerConfig: vi.fn(() => ({})),
+	}
+})
 
 interface GstManagerPrivate {
 	getAudioSourceBlocks: (cfg: Record<string, unknown>) => string[]
+	buildPipelineArgs: (sourceBlocks: string[]) => string[]
 }
 
 function spawnResult(
@@ -135,4 +142,45 @@ describe("GstManager - Audio source detection on Linux", () => {
 		})
 		expect(blocks).toEqual(["customaudiosrc", "device=hw:0"])
 	})
+})
+
+describe("GstManager - Framerate caps", () => {
+	beforeEach(() => {
+		vi.clearAllMocks()
+	})
+
+	it("emits integer framerate caps when config framerate is valid", () => {
+		vi.mocked(loadServerConfig).mockReturnValue({
+			framerate: 60,
+			streamQuality: "performance",
+		})
+
+		const manager = new GstManager()
+		const args = (manager as unknown as GstManagerPrivate).buildPipelineArgs([
+			"videotestsrc",
+		])
+
+		expect(args).toContain("videorate")
+		expect(args).toContain("video/x-raw,framerate=60/1")
+	})
+
+	it.each([30.5, -5, 0, 241, null])(
+		"omits videorate and framerate caps for invalid or null framerate %j",
+		(badFramerate) => {
+			vi.mocked(loadServerConfig).mockReturnValue({
+				framerate: badFramerate,
+				streamQuality: "performance",
+			})
+
+			const manager = new GstManager()
+			const args = (manager as unknown as GstManagerPrivate).buildPipelineArgs([
+				"videotestsrc",
+			])
+
+			expect(args).not.toContain("videorate")
+			expect(args.some((a) => a.startsWith("video/x-raw,framerate="))).toBe(
+				false,
+			)
+		},
+	)
 })
