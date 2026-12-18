@@ -12,6 +12,7 @@ import {
 
 vi.mock("node:child_process", () => ({
 	execFile: vi.fn(),
+	execFileSync: vi.fn(),
 }))
 
 const mockInitializeDbus = vi.fn().mockResolvedValue(undefined)
@@ -244,6 +245,68 @@ describe("Linux headless virtual display management", () => {
 			os.platform = () => "linux"
 			expect(await setupLinuxHeadlessDisplay()).toBeNull()
 			expect(execFile).not.toHaveBeenCalled()
+		})
+
+		it("configures Hyprland headless output to match primary monitor resolution and scale", async () => {
+			os.platform = () => "linux"
+			process.env.HYPRLAND_INSTANCE_SIGNATURE = "instance_123"
+			mockExecFileSequence([
+				JSON.stringify([
+					{
+						name: "eDP-1",
+						width: 2560,
+						height: 1600,
+						refreshRate: 120.0,
+						scale: 1.5,
+						focused: true,
+					},
+				]),
+				"HEADLESS-1",
+				"ok\n",
+			])
+
+			const handle = await setupLinuxHeadlessDisplay()
+			expect(handle).toEqual({
+				type: "hyprland",
+				outputName: "HEADLESS-1",
+			})
+			expect(execFile).toHaveBeenNthCalledWith(
+				3,
+				"hyprctl",
+				["keyword", "monitor", "HEADLESS-1,2560x1600@120,auto,1.5"],
+				expect.objectContaining({ encoding: "utf-8", timeout: 2000 }),
+				expect.any(Function),
+			)
+		})
+
+		it("configures Sway headless output to match primary monitor resolution and scale", async () => {
+			os.platform = () => "linux"
+			process.env.SWAYSOCK = "/run/user/1000/sway.sock"
+			mockExecFileSequence([
+				JSON.stringify([
+					{
+						name: "DP-1",
+						focused: true,
+						scale: 2,
+						current_mode: { width: 3840, height: 2160, refresh: 60000 },
+					},
+				]),
+				"HEADLESS-1",
+				"",
+			])
+
+			const handle = await setupLinuxHeadlessDisplay()
+			expect(handle).toEqual({
+				type: "sway",
+				outputName: "HEADLESS-1",
+			})
+			expect(execFile).toHaveBeenNthCalledWith(
+				3,
+				"swaymsg",
+				["output", "HEADLESS-1", "mode", "3840x2160", "scale", "2"],
+				expect.objectContaining({ encoding: "utf-8", timeout: 2000 }),
+				expect.any(Function),
+			)
 		})
 	})
 

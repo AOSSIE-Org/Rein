@@ -5,7 +5,7 @@
  * Portal for Linux, AVFoundation for macOS) and supplies the GStreamer source pipeline blocks.
  */
 
-import { execFile } from "node:child_process"
+import { execFile, execFileSync } from "node:child_process"
 import os from "node:os"
 import { promisify } from "node:util"
 import logger from "../../utils/logger.ts"
@@ -25,9 +25,52 @@ export interface HeadlessDisplayHandle {
 	outputName: string
 }
 
-async function listCompositorOutputs(
+interface CompositorOutputInfo {
+	name?: string
+	width?: number
+	height?: number
+	refreshRate?: number
+	scale?: number
+	focused?: boolean
+	current_mode?: { width?: number; height?: number; refresh?: number }
+}
+
+interface PrimaryDisplayMode {
+	width: number
+	height: number
+	refreshRate: number
+	scale: number
+}
+
+const activeHeadlessDisplays = new Map<string, HeadlessDisplayHandle>()
+
+function headlessKey(handle: HeadlessDisplayHandle): string {
+	return `${handle.type}:${handle.outputName}`
+}
+
+function getTeardownCommand(handle: HeadlessDisplayHandle): [string, string[]] {
+	return handle.type === "hyprland"
+		? ["hyprctl", ["output", "remove", handle.outputName]]
+		: ["swaymsg", ["output", handle.outputName, "unplug"]]
+}
+
+function cleanupAllHeadlessDisplaysSync(): void {
+	for (const [key, handle] of activeHeadlessDisplays) {
+		try {
+			const [cmd, args] = getTeardownCommand(handle)
+			execFileSync(cmd, args, { timeout: COMPOSITOR_TIMEOUT_MS })
+		} catch {}
+		activeHeadlessDisplays.delete(key)
+	}
+}
+
+if (typeof process !== "undefined") {
+	process.once("exit", cleanupAllHeadlessDisplaysSync)
+}
+
+async function listCompositorOutputDetails(
 	type: "hyprland" | "sway",
-): Promise<Set<string>> {
+): Promise<CompositorOutputInfo[]> {
 	try {
 		const [cmd, args] =
 			type === "hyprland"
@@ -37,74 +80,152 @@ async function listCompositorOutputs(
 			encoding: "utf-8",
 			timeout: COMPOSITOR_TIMEOUT_MS,
 		})
-		const parsed = JSON.parse(stdout) as Array<{ name?: string }>
-		return new Set(
-			parsed
-				.map((entry) => entry.name)
-				.filter((name): name is string => typeof name === "string"),
-		)
+		const parsed = JSON.parse(stdout)
+		return Array.isArray(parsed) ? (parsed as CompositorOutputInfo[]) : []
 	} catch {
-		return new Set()
+		return []
 	}
+}
+
+function extractPrimaryMode(
+	outputs: CompositorOutputInfo[],
+): PrimaryDisplayMode | null {
+	const physical = outputs.filter(
+		(o) => typeof o.name === "string" && !/^HEADLESS-\d+$/i.test(o.name),
+	)
+	const target = physical.find((o) => o.focused) ?? physical[0]
+	if (!target) return null
+
+	const width = target.width ?? target.current_mode?.width
+	const height = target.height ?? target.current_mode?.height
+	if (
+		typeof width !== "number" ||
+		typeof height !== "number" ||
+		width <= 0 ||
+		height <= 0
+	) {
+		return null
+	}
+
+	const rawRefresh =
+		target.refreshRate ??
+		(typeof target.current_mode?.refresh === "number"
+			? target.current_mode.refresh / 1000
+			: 60)
+	const refreshRate =
+		typeof rawRefresh === "number" &&
+		Number.isFinite(rawRefresh) &&
+		rawRefresh > 0
+			? Math.round(rawRefresh)
+			: 60
+	const scale =
+		typeof target.scale === "number" &&
+		Number.isFinite(target.scale) &&
+		target.scale > 0
+			? target.scale
+			: 1
+
+	return { width, height, refreshRate, scale }
+}
+
+async function configureHeadlessOutput(
+	handle: HeadlessDisplayHandle,
+	mode: PrimaryDisplayMode | null,
+): Promise<void> {
+	if (!mode) return
+	try {
+		if (handle.type === "hyprland") {
+			await execFileAsync(
+				"hyprctl",
+				[
+					"keyword",
+					"monitor",
+					`${handle.outputName},${mode.width}x${mode.height}@${mode.refreshRate},auto,${mode.scale}`,
+				],
+				{ encoding: "utf-8", timeout: COMPOSITOR_TIMEOUT_MS },
+			)
+		} else {
+			await execFileAsync(
+				"swaymsg",
+				[
+					"output",
+					handle.outputName,
+					"mode",
+					`${mode.width}x${mode.height}`,
+					"scale",
+					String(mode.scale),
+				],
+				{ encoding: "utf-8", timeout: COMPOSITOR_TIMEOUT_MS },
+			)
+		}
+	} catch (err) {
+		logger.warn(
+			`Failed to configure headless display (${handle.outputName}): ${err}`,
+		)
+	}
+}
+
+async function createCompositorHeadlessOutput(
+	type: "hyprland" | "sway",
+	cmd: string,
+	args: string[],
+): Promise<HeadlessDisplayHandle | null> {
+	const beforeDetails = await listCompositorOutputDetails(type)
+	const before = new Set(
+		beforeDetails
+			.map((entry) => entry.name)
+			.filter((name): name is string => typeof name === "string"),
+	)
+	const primaryMode = extractPrimaryMode(beforeDetails)
+
+	const { stdout } = await execFileAsync(cmd, args, {
+		encoding: "utf-8",
+		timeout: COMPOSITOR_TIMEOUT_MS,
+	})
+	const match = stdout.trim().match(/HEADLESS-\d+/i)
+	let outputName: string | undefined = match?.[0]
+	if (!outputName) {
+		const afterDetails = await listCompositorOutputDetails(type)
+		outputName = afterDetails
+			.map((entry) => entry.name)
+			.filter((name): name is string => typeof name === "string")
+			.find((name) => !before.has(name) && /^HEADLESS-\d+$/i.test(name))
+	}
+	if (!outputName) {
+		const label = type === "hyprland" ? "Hyprland" : "Sway"
+		logger.warn(
+			`${label} created headless output but name could not be determined`,
+		)
+		return null
+	}
+	const handle: HeadlessDisplayHandle = { type, outputName }
+	activeHeadlessDisplays.set(headlessKey(handle), handle)
+	await configureHeadlessOutput(handle, primaryMode)
+	const label = type === "hyprland" ? "Hyprland" : "Sway"
+	logger.info(`Auto-created ${label} headless output: ${outputName}`)
+	return handle
 }
 
 export async function setupLinuxHeadlessDisplay(): Promise<HeadlessDisplayHandle | null> {
 	if (os.platform() !== "linux") return null
 
-	// Hyprland compositor
 	if (process.env.HYPRLAND_INSTANCE_SIGNATURE) {
 		try {
-			const before = await listCompositorOutputs("hyprland")
-			const { stdout } = await execFileAsync(
-				"hyprctl",
-				["output", "create", "headless"],
-				{ encoding: "utf-8", timeout: COMPOSITOR_TIMEOUT_MS },
-			)
-			const match = stdout.trim().match(/HEADLESS-\d+/i)
-			let outputName: string | undefined = match?.[0]
-			if (!outputName) {
-				const after = await listCompositorOutputs("hyprland")
-				outputName = [...after].find(
-					(name) => !before.has(name) && /^HEADLESS-\d+$/i.test(name),
-				)
-			}
-			if (!outputName) {
-				logger.warn(
-					"Hyprland created headless output but name could not be determined",
-				)
-				return null
-			}
-			logger.info(`Auto-created Hyprland headless output: ${outputName}`)
-			return { type: "hyprland", outputName }
+			return await createCompositorHeadlessOutput("hyprland", "hyprctl", [
+				"output",
+				"create",
+				"headless",
+			])
 		} catch (err) {
 			logger.warn(`Failed to auto-create Hyprland headless output: ${err}`)
 		}
 	}
 
-	// Sway / wlroots compositor
 	if (process.env.SWAYSOCK) {
 		try {
-			const before = await listCompositorOutputs("sway")
-			const { stdout } = await execFileAsync("swaymsg", ["create_output"], {
-				encoding: "utf-8",
-				timeout: COMPOSITOR_TIMEOUT_MS,
-			})
-			const match = stdout.trim().match(/HEADLESS-\d+/i)
-			let outputName: string | undefined = match?.[0]
-			if (!outputName) {
-				const after = await listCompositorOutputs("sway")
-				outputName = [...after].find(
-					(name) => !before.has(name) && /^HEADLESS-\d+$/i.test(name),
-				)
-			}
-			if (!outputName) {
-				logger.warn(
-					"Sway created headless output but name could not be determined",
-				)
-				return null
-			}
-			logger.info(`Auto-created Sway headless output: ${outputName}`)
-			return { type: "sway", outputName }
+			return await createCompositorHeadlessOutput("sway", "swaymsg", [
+				"create_output",
+			])
 		} catch (err) {
 			logger.warn(`Failed to auto-create Sway headless output: ${err}`)
 		}
@@ -117,18 +238,14 @@ export async function teardownLinuxHeadlessDisplay(
 	handle: HeadlessDisplayHandle | null,
 ): Promise<void> {
 	if (!handle) return
+	activeHeadlessDisplays.delete(headlessKey(handle))
 	try {
-		if (handle.type === "hyprland") {
-			await execFileAsync("hyprctl", ["output", "remove", handle.outputName], {
-				timeout: COMPOSITOR_TIMEOUT_MS,
-			})
-			logger.info(`Removed Hyprland headless output: ${handle.outputName}`)
-		} else if (handle.type === "sway") {
-			await execFileAsync("swaymsg", ["output", handle.outputName, "unplug"], {
-				timeout: COMPOSITOR_TIMEOUT_MS,
-			})
-			logger.info(`Removed Sway headless output: ${handle.outputName}`)
-		}
+		const [cmd, args] = getTeardownCommand(handle)
+		await execFileAsync(cmd, args, {
+			timeout: COMPOSITOR_TIMEOUT_MS,
+		})
+		const label = handle.type === "hyprland" ? "Hyprland" : "Sway"
+		logger.info(`Removed ${label} headless output: ${handle.outputName}`)
 	} catch (err) {
 		logger.warn(
 			`Failed to teardown headless display (${handle.outputName}): ${err}`,

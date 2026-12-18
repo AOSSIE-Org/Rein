@@ -715,4 +715,17 @@ function registerShutdownHandlers(): void {
 	process.once("SIGTERM", () => {
 		handleExitSignal("SIGTERM")
 	})
+	const parentPort = (
+		process as NodeJS.Process & {
+			parentPort?: {
+				on: (event: string, cb: (e: { data?: unknown }) => void) => void
+			}
+		}
+	).parentPort
+	parentPort?.on("message", (event) => {
+		const data = event?.data as { type?: string } | undefined
+		if (data?.type === "shutdown") {
+			handleExitSignal("shutdown")
+		}
+	})
 }

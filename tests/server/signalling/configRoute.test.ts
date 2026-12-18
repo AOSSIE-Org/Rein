@@ -16,7 +16,8 @@ vi.mock("@/utils/logger.ts", () => ({
 }))
 
 vi.mock("@/utils/configHelper.ts", async (importOriginal) => {
-	const actual = await importOriginal<typeof import("@/utils/configHelper.ts")>()
+	const actual =
+		await importOriginal<typeof import("@/utils/configHelper.ts")>()
 	return {
 		...actual,
 		loadServerConfig: () => ({ frontendPort: 3000 }),

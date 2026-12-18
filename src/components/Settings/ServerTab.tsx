@@ -23,6 +23,9 @@ export function ServerTab({ ip, setIp, authToken }: ServerTabProps) {
 	const [monitorIndex, setMonitorIndex] = useState<number>(0)
 	const [serverConfigSaved, setServerConfigSaved] = useState(false)
 	const [serverConfigSaving, setServerConfigSaving] = useState(false)
+	const [connectedSessions, setConnectedSessions] = useState<
+		Array<{ sessionId: string; hasInputConnection: boolean }>
+	>([])
 
 	// Track if any server setting changed from the loaded values
 	const [loadedStreamQuality, setLoadedStreamQuality] =
@@ -128,6 +131,30 @@ export function ServerTab({ ip, setIp, authToken }: ServerTabProps) {
 				}
 			})
 			.catch((e) => console.error("Config fetch error:", e))
+	}, [authToken])
+
+	useEffect(() => {
+		if (typeof window === "undefined") return
+		let cancelled = false
+		const fetchSessions = () => {
+			fetch("/api/debug/sessions", {
+				headers: getAuthHeaders(authToken),
+				redirect: "error",
+			})
+				.then((r) => r.json())
+				.then((data) => {
+					if (!cancelled && Array.isArray(data?.sessions)) {
+						setConnectedSessions(data.sessions)
+					}
+				})
+				.catch(() => {})
+		}
+		fetchSessions()
+		const timer = setInterval(fetchSessions, 5000)
+		return () => {
+			cancelled = true
+			clearInterval(timer)
+		}
 	}, [authToken])
 
 	const handleSaveServerConfig = () => {
@@ -261,6 +288,91 @@ export function ServerTab({ ip, setIp, authToken }: ServerTabProps) {
 				>
 					{t("serverTab", "displaySourceHelp")}
 				</p>
+
+				{/* Visualise active displays and connected clients */}
+				<div className="mt-3 p-3 rounded-lg border border-base-300 bg-base-200/40">
+					<div className="flex items-center justify-between mb-2">
+						<span className="text-xs font-semibold opacity-80">
+							Displays &amp; Connected Clients
+						</span>
+						<span className="text-xs opacity-60">
+							{connectedSessions.length}{" "}
+							{connectedSessions.length === 1 ? "client" : "clients"}
+						</span>
+					</div>
+					<div
+						className={[
+							"grid gap-2",
+							loadedMonitorIndex > 0 || monitorIndex > 0
+								? "grid-cols-2"
+								: "grid-cols-1",
+						].join(" ")}
+					>
+						{[
+							{ idx: 0, title: "Display 1 (Primary)" },
+							...(loadedMonitorIndex > 0 || monitorIndex > 0
+								? [{ idx: 1, title: "Display 2 (Extended)" }]
+								: []),
+						].map((disp) => {
+							const isActive =
+								disp.idx === 0
+									? loadedMonitorIndex === 0
+									: loadedMonitorIndex > 0
+							return (
+								<div
+									key={disp.idx}
+									className={[
+										"rounded-md border p-2.5 flex flex-col gap-1.5 min-h-20",
+										isActive
+											? "border-primary bg-primary/10"
+											: "border-base-300 bg-base-100/50 opacity-70",
+									].join(" ")}
+								>
+									<div className="flex items-center justify-between gap-1">
+										<span className="text-xs font-medium truncate">
+											{disp.title}
+										</span>
+										{isActive && (
+											<span className="badge badge-primary badge-xs">
+												Streaming
+											</span>
+										)}
+									</div>
+									{isActive ? (
+										connectedSessions.length > 0 ? (
+											<div className="flex flex-wrap gap-1 mt-1">
+												{connectedSessions.map((s) => (
+													<span
+														key={s.sessionId}
+														className="badge badge-sm badge-outline gap-1 font-mono text-[10px]"
+													>
+														<span
+															className={[
+																"w-1.5 h-1.5 rounded-full",
+																s.hasInputConnection
+																	? "bg-success"
+																	: "bg-warning",
+															].join(" ")}
+														/>
+														{s.sessionId.slice(0, 6)}
+													</span>
+												))}
+											</div>
+										) : (
+											<span className="text-[11px] opacity-50 mt-1">
+												No clients connected
+											</span>
+										)
+									) : (
+										<span className="text-[11px] opacity-50 mt-1">
+											Inactive
+										</span>
+									)}
+								</div>
+							)
+						})}
+					</div>
+				</div>
 			</div>
 
 			{/* Stream Quality */}
