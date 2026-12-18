@@ -22,6 +22,8 @@ export const ACCEL_FACTOR = 0.8
 export const ACCEL_EXPONENT = 1.2
 export const ICE_PORT_MIN = 4000
 export const ICE_PORT_MAX = 4050
+/** Limit the STUN wait to half a second so LAN clients can connect promptly. */
+export const ICE_STUN_GATHER_TIMEOUT_SECONDS = 0.5
 export const RTP_HOST = "127.0.0.1"
 export const RTP_PORT = 5004
 export const RTP_PORT_AUDIO = 5006

@@ -1,11 +1,14 @@
+import { IncomingMessage, ServerResponse } from "node:http"
+import { Socket } from "node:net"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { WebRTCManager } from "@/server/signalling/webRTC.ts"
 
 const HANDSHAKE_TIMEOUT_MS = 30_000
 
-const { logger, peers } = vi.hoisted(() => ({
+const { logger, peers, applyLocal } = vi.hoisted(() => ({
 	logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn() },
-	peers: [] as unknown[],
+	peers: [] as FakePeer[],
+	applyLocal: vi.fn<() => Promise<void>>(),
 }))
 
 vi.mock("@/utils/logger.ts", () => ({ default: logger }))
@@ -53,7 +56,7 @@ vi.mock("werift", () => {
 		readonly connectionStateChange = new FakeEvent<[string]>()
 		readonly onIceCandidate = new FakeEvent<[unknown]>()
 
-		constructor() {
+		constructor(readonly config: unknown) {
 			peers.push(this)
 		}
 		addTrack() {}
@@ -65,7 +68,9 @@ vi.mock("werift", () => {
 		}
 		async setLocalDescription() {
 			this.setIce("checking")
+			await applyLocal()
 			this.setIce("completed")
+			this.onIceCandidate.execute(undefined)
 		}
 		close() {
 			this.connectionState = "closed"
@@ -89,7 +94,13 @@ vi.mock("werift", () => {
 	return { RTCPeerConnection, MediaStreamTrack, RTCRtpCodecParameters }
 })
 
-type FakePeer = { connect(): void; close(): void }
+type FakePeer = {
+	config: unknown
+	connectionState: string
+	onIceCandidate: { execute(candidate: unknown): void }
+	connect(): void
+	close(): void
+}
 
 const timeoutWarning = (sessionId: string) =>
 	`WebRTC handshake timed out for session: ${sessionId}`
@@ -97,15 +108,18 @@ const timeoutWarning = (sessionId: string) =>
 async function openSession(manager: WebRTCManager) {
 	const offer = await manager.handleOffer("127.0.0.1", undefined, null)
 	if (!offer.ok) throw new Error("offer was rejected")
-	return { sessionId: offer.sessionId, peer: peers.at(-1) as FakePeer }
+	const peer = peers.at(-1)
+	if (!peer) throw new Error("missing peer")
+	return { sessionId: offer.sessionId, peer }
 }
 
-describe("WebRTCManager handshake watchdog", () => {
+describe("WebRTCManager handshake", () => {
 	let manager: WebRTCManager
 
 	beforeEach(() => {
 		vi.useFakeTimers()
 		peers.length = 0
+		applyLocal.mockReset()
 		logger.info.mockClear()
 		logger.warn.mockClear()
 		logger.error.mockClear()
@@ -115,6 +129,68 @@ describe("WebRTCManager handshake watchdog", () => {
 	afterEach(async () => {
 		await manager.shutdown()
 		vi.useRealTimers()
+	})
+
+	it("bounds STUN gathering while preserving the STUN server and ICE ports", async () => {
+		const { peer } = await openSession(manager)
+		expect(peer.config).toMatchObject({
+			iceServers: [{ urls: "stun:stun.l.google.com:19302" }],
+			iceStunGatherTimeout: 0.5,
+			icePortRange: [4000, 4050],
+		})
+	})
+
+	it("waits for the local description before returning the offer", async () => {
+		let release!: () => void
+		applyLocal.mockReturnValueOnce(
+			new Promise<void>((resolve) => {
+				release = resolve
+			}),
+		)
+		const settled = vi.fn()
+		const offer = manager.handleOffer("127.0.0.1", undefined, null)
+		void offer.then(settled)
+		await vi.advanceTimersByTimeAsync(0)
+		expect(applyLocal).toHaveBeenCalledOnce()
+		expect(settled).not.toHaveBeenCalled()
+
+		release()
+		await expect(offer).resolves.toMatchObject({ ok: true })
+	})
+
+	it("closes the session and clears the watchdog if the local description fails", async () => {
+		applyLocal.mockRejectedValueOnce(new Error("invalid SDP"))
+		const result = await manager.handleOffer("127.0.0.1", undefined, null)
+		expect(result).toEqual({
+			ok: false,
+			status: 500,
+			error: "Failed to create WebRTC offer",
+		})
+		expect(peers[0].connectionState).toBe("closed")
+		expect(manager.getSessions()).toHaveLength(0)
+		expect(vi.getTimerCount()).toBe(0)
+	})
+
+	it("forwards a late server-reflexive candidate over SSE after gathering completes", async () => {
+		const { sessionId, peer } = await openSession(manager)
+		const socket = new Socket()
+		const res = new ServerResponse(new IncomingMessage(socket))
+		const write = vi.spyOn(res, "write")
+		try {
+			manager.handleSessionSse("127.0.0.1", undefined, null, sessionId, res)
+			const candidate = {
+				candidate: "candidate:1 1 udp 100 192.0.2.1 4000 typ srflx",
+				sdpMid: "0",
+			}
+			peer.onIceCandidate.execute({ toJSON: () => candidate })
+			expect(write).toHaveBeenCalledWith(
+				`data: ${JSON.stringify({ type: "ice", candidate })}\n\n`,
+			)
+		} finally {
+			write.mockRestore()
+			res.emit("close")
+			socket.destroy()
+		}
 	})
 
 	it("removes an offer that is never answered and logs the timeout", async () => {
