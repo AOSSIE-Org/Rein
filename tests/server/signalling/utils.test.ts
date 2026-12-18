@@ -1,7 +1,17 @@
 import type { IncomingMessage } from "node:http"
 import { PassThrough } from "node:stream"
 import { describe, expect, it } from "vitest"
-import { parseJsonBody, parseRequestUrl } from "@/server/signalling/utils.ts"
+import {
+	MAX_SCREEN_DIMENSION,
+	MAX_SENSITIVITY,
+	MIN_SCREEN_DIMENSION,
+	MIN_SENSITIVITY,
+} from "@/server/constants.ts"
+import {
+	parseInputConfig,
+	parseJsonBody,
+	parseRequestUrl,
+} from "@/server/signalling/utils.ts"
 
 function mockRequest(chunks: Buffer[]): IncomingMessage {
 	const stream = new PassThrough()
@@ -55,5 +65,86 @@ describe("parseRequestUrl", () => {
 		} as IncomingMessage
 
 		expect(parseRequestUrl(req)).toBeNull()
+	})
+})
+
+describe("parseInputConfig", () => {
+	it("accepts valid InputConfig fields including boundary values", () => {
+		expect(
+			parseInputConfig({
+				sensitivity: MIN_SENSITIVITY,
+				invertScroll: true,
+				acceleration: false,
+				screenWidth: MIN_SCREEN_DIMENSION,
+				screenHeight: MAX_SCREEN_DIMENSION,
+			}),
+		).toEqual({
+			ok: true,
+			config: {
+				sensitivity: MIN_SENSITIVITY,
+				invertScroll: true,
+				acceleration: false,
+				screenWidth: MIN_SCREEN_DIMENSION,
+				screenHeight: MAX_SCREEN_DIMENSION,
+			},
+		})
+
+		expect(
+			parseInputConfig({
+				sensitivity: MAX_SENSITIVITY,
+			}),
+		).toEqual({
+			ok: true,
+			config: { sensitivity: MAX_SENSITIVITY },
+		})
+	})
+
+	it("drops unknown keys and ignores undefined fields", () => {
+		expect(
+			parseInputConfig({
+				sensitivity: 2.1,
+				invertScroll: undefined,
+				extraFlag: "ignored",
+			}),
+		).toEqual({
+			ok: true,
+			config: { sensitivity: 2.1 },
+		})
+	})
+
+	it.each([
+		"fast",
+		null,
+		0,
+		-1,
+		MIN_SENSITIVITY - 0.01,
+		MAX_SENSITIVITY + 0.1,
+		Number.NaN,
+		Number.POSITIVE_INFINITY,
+		1e9,
+	])("rejects invalid sensitivity: %j", (sensitivity) => {
+		const res = parseInputConfig({ sensitivity })
+		expect(res.ok).toBe(false)
+	})
+
+	it.each(["false", "true", 1, 0, null, {}])(
+		"rejects non-boolean invertScroll and acceleration: %j",
+		(value) => {
+			expect(parseInputConfig({ invertScroll: value }).ok).toBe(false)
+			expect(parseInputConfig({ acceleration: value }).ok).toBe(false)
+		},
+	)
+
+	it.each([
+		0,
+		-1920,
+		1920.5,
+		MAX_SCREEN_DIMENSION + 1,
+		"1920",
+		Number.NaN,
+		null,
+	])("rejects invalid screenWidth and screenHeight: %j", (value) => {
+		expect(parseInputConfig({ screenWidth: value }).ok).toBe(false)
+		expect(parseInputConfig({ screenHeight: value }).ok).toBe(false)
 	})
 })

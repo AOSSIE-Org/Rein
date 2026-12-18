@@ -1,6 +1,13 @@
 import { isKnownToken } from "../tokenStore.ts"
 import type { IncomingMessage, ServerResponse } from "node:http"
 import { isLoopbackAddress } from "../../utils/net.ts"
+import {
+	MAX_SCREEN_DIMENSION,
+	MAX_SENSITIVITY,
+	MIN_SCREEN_DIMENSION,
+	MIN_SENSITIVITY,
+} from "../constants.ts"
+import type { InputConfig } from "../types.ts"
 
 const MAX_BODY_BYTES = 1024 * 1024 // 1 MB
 
@@ -132,4 +139,70 @@ export function requireAuth(
 		return false
 	}
 	return true
+}
+
+const BOOLEAN_INPUT_KEYS = ["invertScroll", "acceleration"] as const
+const SCREEN_DIMENSION_KEYS = ["screenWidth", "screenHeight"] as const
+
+export type ParseInputConfigResult =
+	| { ok: true; config: Partial<InputConfig> }
+	| { ok: false; error: string }
+
+/**
+ * Validates and whitelists runtime InputConfig fields from an untrusted
+ * request body, dropping unknown keys and rejecting mistyped or out-of-range values.
+ */
+export function parseInputConfig(
+	raw: Record<string, unknown>,
+): ParseInputConfigResult {
+	const config: Partial<InputConfig> = {}
+
+	if (Object.hasOwn(raw, "sensitivity") && raw.sensitivity !== undefined) {
+		const val = raw.sensitivity
+		if (
+			typeof val !== "number" ||
+			!Number.isFinite(val) ||
+			val < MIN_SENSITIVITY ||
+			val > MAX_SENSITIVITY
+		) {
+			return {
+				ok: false,
+				error: `Invalid sensitivity: must be a finite number between ${MIN_SENSITIVITY} and ${MAX_SENSITIVITY}`,
+			}
+		}
+		config.sensitivity = val
+	}
+
+	for (const key of BOOLEAN_INPUT_KEYS) {
+		if (Object.hasOwn(raw, key) && raw[key] !== undefined) {
+			const val = raw[key]
+			if (typeof val !== "boolean") {
+				return {
+					ok: false,
+					error: `Invalid ${key}: must be a boolean`,
+				}
+			}
+			config[key] = val
+		}
+	}
+
+	for (const key of SCREEN_DIMENSION_KEYS) {
+		if (Object.hasOwn(raw, key) && raw[key] !== undefined) {
+			const val = raw[key]
+			if (
+				typeof val !== "number" ||
+				!Number.isInteger(val) ||
+				val < MIN_SCREEN_DIMENSION ||
+				val > MAX_SCREEN_DIMENSION
+			) {
+				return {
+					ok: false,
+					error: `Invalid ${key}: must be an integer between ${MIN_SCREEN_DIMENSION} and ${MAX_SCREEN_DIMENSION}`,
+				}
+			}
+			config[key] = val
+		}
+	}
+
+	return { ok: true, config }
 }
