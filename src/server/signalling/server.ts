@@ -11,7 +11,14 @@ import {
 } from "../InputHandler.ts"
 import type { InputConfig } from "../types.ts"
 import { getLanIp, isLoopbackAddress } from "../../utils/net.ts"
-import { requireAuth, parseJsonBody, json } from "./utils.ts"
+import {
+	requireAuth,
+	parseJsonBody,
+	json,
+	respondIfPayloadTooLarge,
+	PayloadTooLargeError,
+	parseRequestUrl,
+} from "./utils.ts"
 import {
 	loadServerConfig,
 	resolveDisplayConfig,
@@ -135,6 +142,7 @@ export function attachSignalingRoutes(server: any): void {
 	}
 
 	const httpServer = server.httpServer || server
+	if (!storedHttpServer) registerShutdownHandlers()
 	storedHttpServer = httpServer
 
 	try {
@@ -175,10 +183,11 @@ export function attachSignalingRoutes(server: any): void {
 			res: ServerResponse,
 			next?: () => void,
 		) => {
-			const url = new URL(
-				req.url ?? "",
-				`http://${req.headers.host ?? "localhost"}`,
-			)
+			const url = parseRequestUrl(req)
+			if (!url) {
+				json(res, 400, { error: "Invalid request URL" })
+				return
+			}
 			const { pathname } = url
 
 			if (!pathname.startsWith("/api/")) {
@@ -325,7 +334,10 @@ export function attachSignalingRoutes(server: any): void {
 			if (pathname === "/api/clipboard/copy" && req.method === "POST") {
 				if (!requireAuth(req, res)) return
 				parseJsonBody<{ sessionId?: string }>(req)
-					.catch(() => ({}) as { sessionId?: string })
+					.catch((err) => {
+						if (err instanceof PayloadTooLargeError) throw err
+						return {} as { sessionId?: string }
+					})
 					.then(async (body) => {
 						try {
 							const handler = webrtcManager?.getInputHandler(body.sessionId)
@@ -344,6 +356,11 @@ export function attachSignalingRoutes(server: any): void {
 							logger.error(`Error in /api/clipboard/copy: ${String(err)}`)
 							json(res, 500, { ok: false, error: "Failed to copy clipboard" })
 						}
+					})
+					.catch((err) => {
+						if (respondIfPayloadTooLarge(res, err)) return
+						logger.error(`Error in /api/clipboard/copy: ${String(err)}`)
+						json(res, 400, { ok: false, error: "Failed to copy clipboard" })
 					})
 				return
 			}
@@ -374,6 +391,7 @@ export function attachSignalingRoutes(server: any): void {
 						}
 					})
 					.catch((err) => {
+						if (respondIfPayloadTooLarge(res, err)) return
 						json(res, 400, { ok: false, error: String(err) })
 					})
 				return
@@ -409,6 +427,7 @@ export function attachSignalingRoutes(server: any): void {
 						uploadDir?: string
 						displayMode?: "duplicate" | "extended"
 						monitorIndex?: number
+						sessionId?: string
 					}
 				>(req)
 					.then(async (config) => {
@@ -419,9 +438,19 @@ export function attachSignalingRoutes(server: any): void {
 							uploadDir,
 							displayMode,
 							monitorIndex,
+							sessionId,
 							...inputConfig
 						} = config
-						webrtcManager?.updateConfig(inputConfig)
+						// With a sessionId, only that session's input settings change, so a
+						// malformed one must not fall through to updating every session.
+						if (
+							"sessionId" in config &&
+							(typeof sessionId !== "string" || sessionId === "")
+						) {
+							json(res, 400, { ok: false, error: "Invalid sessionId" })
+							return
+						}
+						webrtcManager?.updateConfig(inputConfig, sessionId)
 						// GStreamer and server fields are persisted to writable config and take effect on restart
 						const gstFields: Partial<ServerConfig> = {}
 						if ("framerate" in config) gstFields.framerate = framerate ?? null
@@ -469,6 +498,14 @@ export function attachSignalingRoutes(server: any): void {
 								gstFields.streamQuality = q
 							}
 						}
+						if (
+							typeof frontendPort === "number" &&
+							Number.isInteger(frontendPort) &&
+							frontendPort >= 1 &&
+							frontendPort <= 65535
+						) {
+							gstFields.frontendPort = frontendPort
+						}
 						const currentCfg = loadServerConfig()
 						const {
 							displayMode: currentDisplayMode,
@@ -508,6 +545,7 @@ export function attachSignalingRoutes(server: any): void {
 						json(res, 200, { ok: true })
 					})
 					.catch((err) => {
+						if (respondIfPayloadTooLarge(res, err)) return
 						json(res, 400, { ok: false, error: String(err) })
 					})
 				return
@@ -654,7 +692,7 @@ export async function restartServer(): Promise<void> {
 	return restart
 }
 
-if (typeof process !== "undefined") {
+function registerShutdownHandlers(): void {
 	const handleExitSignal = async (signal: string) => {
 		logger.info(`Received ${signal}, shutting down server...`)
 		try {

@@ -2,7 +2,7 @@ import type { IncomingMessage, ServerResponse } from "node:http"
 import { randomUUID } from "node:crypto"
 import fs from "node:fs"
 import path from "node:path"
-import { json, requireAuth } from "../utils.ts"
+import { json, parseRequestUrl, requireAuth } from "../utils.ts"
 import logger from "../../../utils/logger.ts"
 import { getUploadDir } from "../../../utils/configHelper.ts"
 
@@ -17,7 +17,7 @@ export interface SharedFile {
 	mimeType: string
 	uploadedAt: number
 	uploadedBy: string
-	data: Buffer
+	diskPath: string
 }
 
 export interface DirectoryItem {
@@ -27,6 +27,59 @@ export interface DirectoryItem {
 	size: number
 	mimeType: string
 	modifiedAt: number
+}
+
+export type BrowseSortBy = "modifiedAt" | "name" | "size" | "type"
+export type BrowseSortOrder = "asc" | "desc"
+
+const VALID_SORT_BY = new Set<BrowseSortBy>([
+	"modifiedAt",
+	"name",
+	"size",
+	"type",
+])
+
+function parseSortBy(raw: string | null): BrowseSortBy {
+	return raw && VALID_SORT_BY.has(raw as BrowseSortBy)
+		? (raw as BrowseSortBy)
+		: "modifiedAt"
+}
+
+function parseSortOrder(raw: string | null): BrowseSortOrder {
+	return raw === "asc" ? "asc" : "desc"
+}
+
+export function sortDirectoryItems(
+	items: DirectoryItem[],
+	sortBy: BrowseSortBy = "modifiedAt",
+	sortOrder: BrowseSortOrder = "desc",
+): DirectoryItem[] {
+	const dir = sortOrder === "asc" ? 1 : -1
+	return [...items].sort((a, b) => {
+		if (sortBy === "type") {
+			if (a.isDir && !b.isDir) return -1
+			if (!a.isDir && b.isDir) return 1
+			if (!a.isDir && !b.isDir) {
+				const mimeDiff = a.mimeType.localeCompare(b.mimeType)
+				if (mimeDiff !== 0) return mimeDiff * dir
+			}
+			return a.name.localeCompare(b.name) * dir
+		}
+
+		if (sortBy === "modifiedAt") {
+			const diff = a.modifiedAt - b.modifiedAt
+			if (diff !== 0) return diff * dir
+			return a.name.localeCompare(b.name)
+		}
+
+		if (sortBy === "size") {
+			const diff = a.size - b.size
+			if (diff !== 0) return diff * dir
+			return a.name.localeCompare(b.name)
+		}
+
+		return a.name.localeCompare(b.name) * dir
+	})
 }
 
 const fileStore = new Map<string, SharedFile>()
@@ -201,12 +254,13 @@ export async function handleFileUpload(
 			return
 		}
 
-		const filePath = path.join(uploadDir, safeName)
+		const id = randomUUID()
+		const targetDir = path.join(uploadDir, id)
+		await fs.promises.mkdir(targetDir, { recursive: true })
+		const filePath = path.join(targetDir, safeName)
 
 		// Save uploaded file to host disk asynchronously
 		await fs.promises.writeFile(filePath, data)
-
-		const id = randomUUID()
 		const file: SharedFile = {
 			id,
 			name: safeName,
@@ -214,7 +268,7 @@ export async function handleFileUpload(
 			size: data.length,
 			uploadedAt: Date.now(),
 			uploadedBy,
-			data,
+			diskPath: filePath,
 		}
 		fileStore.set(id, file)
 		logger.info(
@@ -248,10 +302,16 @@ export async function handleFileBrowse(
 	req: IncomingMessage,
 	res: ServerResponse,
 ): Promise<void> {
+	const url = parseRequestUrl(req)
+	if (!url) {
+		json(res, 400, { error: "Invalid request URL" })
+		return
+	}
 	if (!requireAuth(req, res)) return
 
-	const url = new URL(req.url ?? "", `http://${req.headers.host}`)
 	const reqPath = url.searchParams.get("path")
+	const sortBy = parseSortBy(url.searchParams.get("sortBy"))
+	const sortOrder = parseSortOrder(url.searchParams.get("sortOrder"))
 	const defaultDir = getUploadDir()
 
 	let targetPath = reqPath ? path.resolve(reqPath) : defaultDir
@@ -292,18 +352,14 @@ export async function handleFileBrowse(
 			}
 		}
 
-		items.sort((a, b) => {
-			if (a.isDir && !b.isDir) return -1
-			if (!a.isDir && b.isDir) return 1
-			return a.name.localeCompare(b.name)
-		})
+		const sortedItems = sortDirectoryItems(items, sortBy, sortOrder)
 
 		const parentPath = path.dirname(targetPath)
 
 		json(res, 200, {
 			currentPath: targetPath,
 			parentPath: parentPath !== targetPath ? parentPath : null,
-			items,
+			items: sortedItems,
 		})
 	} catch (err) {
 		logger.error(`File browse error: ${String(err)}`)
@@ -333,8 +389,12 @@ export function handleFileDownload(
 	req: IncomingMessage,
 	res: ServerResponse,
 ): void {
+	const url = parseRequestUrl(req)
+	if (!url) {
+		json(res, 400, { error: "Invalid request URL" })
+		return
+	}
 	if (!requireAuth(req, res)) return
-	const url = new URL(req.url ?? "", `http://${req.headers.host}`)
 	const filePathParam = url.searchParams.get("path")
 	const fileId = url.searchParams.get("fileId")
 
@@ -361,6 +421,9 @@ export function handleFileDownload(
 			"Content-Disposition": `attachment; filename="${encodeURIComponent(fileName)}"; filename*=UTF-8''${encodeURIComponent(fileName)}`,
 		})
 		const readStream = fs.createReadStream(targetPath)
+		res.on("close", () => {
+			readStream.destroy()
+		})
 		readStream.on("error", (err) => {
 			logger.error(`Download stream error for ${targetPath}: ${err}`)
 			if (!res.headersSent) {
@@ -383,12 +446,37 @@ export function handleFileDownload(
 		json(res, 404, { error: "File not found" })
 		return
 	}
+
+	let stat: fs.Stats
+	try {
+		stat = fs.statSync(file.diskPath)
+	} catch {
+		json(res, 404, { error: "File not found on disk" })
+		return
+	}
+	if (!stat.isFile()) {
+		json(res, 404, { error: "File not found on disk" })
+		return
+	}
+
 	res.writeHead(200, {
 		"Content-Type": file.mimeType,
-		"Content-Length": file.data.length,
-		"Content-Disposition": `attachment; filename="${encodeURIComponent(file.name)}"`,
+		"Content-Length": stat.size,
+		"Content-Disposition": `attachment; filename="${encodeURIComponent(file.name)}"; filename*=UTF-8''${encodeURIComponent(file.name)}`,
 	})
-	res.end(file.data)
+	const readStream = fs.createReadStream(file.diskPath)
+	res.on("close", () => {
+		readStream.destroy()
+	})
+	readStream.on("error", (err) => {
+		logger.error(`Download stream error for fileId ${fileId}: ${err}`)
+		if (!res.headersSent) {
+			json(res, 500, { error: "Failed to stream file" })
+		} else {
+			res.destroy()
+		}
+	})
+	readStream.pipe(res)
 	logger.info(`File downloaded: ${file.name} (${file.id})`)
 }
 
@@ -397,8 +485,12 @@ export function handleFileDelete(
 	req: IncomingMessage,
 	res: ServerResponse,
 ): void {
+	const url = parseRequestUrl(req)
+	if (!url) {
+		json(res, 400, { error: "Invalid request URL" })
+		return
+	}
 	if (!requireAuth(req, res)) return
-	const url = new URL(req.url ?? "", `http://${req.headers.host}`)
 	const fileId = url.searchParams.get("fileId")
 	if (!fileId) {
 		json(res, 400, { error: "Missing fileId" })

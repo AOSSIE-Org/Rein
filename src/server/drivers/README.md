@@ -1,6 +1,6 @@
 # Drivers
 
-Cross-platform input injection layer used by the server to generate native mouse, keyboard, and touch input events on Windows, Linux, and macOS.
+Cross-platform input injection layer used by the server to generate native mouse, keyboard, and touch input events on Windows and Linux.
 
 ## Structure
 
@@ -19,15 +19,6 @@ Implements input injection using `@imxade/inject/linux` (**uinput** subsystem).
 - **touch.ts** – Multi-touch input handling using the Linux MT slot protocol.
 - **gamepad.ts** – Linux virtual gamepad device injection.
 - **constants.ts** – Linux-specific constants and event codes.
-
-### macOS (`mac/`)
-
-Implements input injection using `@imxade/inject/mac` (**CoreGraphics**) and IOHIDUserDevice.
-- **index.ts** – Main macOS input injector.
-- **keyboard.ts** – Keyboard, Unicode text, and media key injection.
-- **touch.ts** – Touch gesture translation (drag, scroll, pinch zoom).
-- **gamepad.ts** – Virtual HID gamepad device injection.
-- **constants.ts** – CoreGraphics constants and event definitions.
 
 ### Windows (`windows/`)
 

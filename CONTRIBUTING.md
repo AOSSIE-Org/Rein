@@ -4,6 +4,8 @@
 
 We welcome contributions from everyone. By participating in this project, you agree to abide by our Code of Conduct.
 
+**Platform support:** Windows and Linux are the supported host platforms. Please limit issues and pull requests to supported host platforms and the browser client.
+
 ## 🚨 IMPORTANT: Discord Communication is Mandatory
 
 **All project communication MUST happen on Discord. We do not pay attention to GitHub notifications.**
@@ -49,7 +51,7 @@ Feature suggestions are welcome! Please:
 ### Contributing Code
 
 1. **Submit an Issue First**: For features, bugs, or enhancements, create an issue first
-2. **Get Assigned**: Wait to be assigned before starting work(preferable)
+2. **Get Assigned**: Wait to be assigned before starting work (preferably)
 3. **Submit Your PR**: Once assigned, create a PR addressing the issue
 4. **Unrelated PRs**: Pull requests unrelated to issues may be closed or take longer to review
 
@@ -71,9 +73,9 @@ What we expect:
 
 ### Prerequisites
 
-- [Node.js](https://nodejs.org/) (v18 or higher recommended)
+- [Node.js](https://nodejs.org/) (v22.12.0 or later, required by the project dependencies)
 - npm (comes with Node.js)
-- Access to Windows and Linux (either on bare metal or via VM) is expected for full cross-platform validation; macOS testing is best-effort and sponsorship-dependent.
+- Access to Windows and Linux (either on bare metal or via VM) is expected for cross-platform validation.
 
 ### Setup
 
@@ -133,6 +135,9 @@ We use Vitest for testing and Biome for formatting/linting:
 # Run tests
 npm run test
 
+# Type-check (tsc --noEmit)
+npm run typecheck
+
 # Format & Lint code
 npm run check
 
@@ -178,6 +183,7 @@ git push origin feature/your-feature-name
 ### Before Submitting
 
 - [ ] Your code follows the project's style guidelines (`npm run check`)
+- [ ] Your code type-checks (`npm run typecheck`)
 - [ ] You've tested your changes thoroughly (`npm run test`)
 - [ ] You've updated relevant documentation
 - [ ] Your commits are clean and well-organized
@@ -268,10 +274,6 @@ When testing Rein inside a Virtual Machine (VirtualBox), the VM must allow devic
 
 This allows devices on the same LAN to connect to the Rein server running inside the VM.
 
-### For MacOS
-
-Grant Accessibility permission to your terminal/IDE in System Settings → Privacy & Security → Accessibility.
-
 ## 🌟 Community Guidelines
 
 ### Communication
@@ -296,7 +298,7 @@ Grant Accessibility permission to your terminal/IDE in System Settings → Priva
 
 ## 🎯 Issue Assignment
 
-- One contributor per issue, unless labeled `Opem to All` or specified otherwise.
+- One contributor per issue, unless labeled `Open to All` or specified otherwise.
 - Do not ask for assignment. If an issue has no PR activity for 2+ days, and you have the clarity to handle it, share your approach under the issue and begin.
 - Author can immediately start working on the issues they open.
 - Avoid working on issues which are assigned to someone, even if they are inactive

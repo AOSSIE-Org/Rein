@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
-import { InputHandler } from "./InputHandler.ts"
-import { DEFAULT_CONFIG } from "./constants.ts"
-import type { InputConfig, PlatformInjector } from "./types.ts"
+import { InputHandler } from "@/server/InputHandler.ts"
+import { DEFAULT_CONFIG } from "@/server/constants.ts"
+import type { InputConfig, PlatformInjector } from "@/server/types.ts"
 
 // Force the stub injector so these tests never touch real input devices.
 vi.mock("node:os", async (importOriginal) => {
@@ -11,7 +11,7 @@ vi.mock("node:os", async (importOriginal) => {
 
 /**
  * Fake injector that applies `invertScroll` to the wheel exactly like the real
- * drivers do in `injectMouseWheel` (linux, mac and windows), and records both
+ * drivers do in `injectMouseWheel` (Linux and Windows), and records both
  * the raw call and the direction the OS finally receives.
  */
 function setup(invertScroll: boolean) {

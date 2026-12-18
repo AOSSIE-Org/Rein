@@ -24,7 +24,7 @@ jobs:
               "",
               `Instead of commenting here, go to [the Discord channel](${discordUrl}).`,
               "",
-              "macOS and macOS-related issues are not supported at the moment. We are looking for funding to support macOS and would appreciate sponsorships.",
+              "Windows and Linux are the supported host platforms. Please limit issues and contributions to these platforms and the browser client.",
               "",
               "If you find this project useful, a GitHub star would be appreciated.",
               "",
