@@ -280,29 +280,36 @@ export function ServerTab({ ip, setIp, authToken }: ServerTabProps) {
 										{opt.desc}
 									</div>
 									{isActiveDisplay && (
-										<div className="flex flex-wrap items-center gap-1.5 mt-2 pt-2 border-t border-base-content/10">
+										<div className="mt-2.5 pt-2 border-t border-base-content/10">
 											{connectedSessions.length > 0 ? (
-												connectedSessions.map((s) => (
-													<span
-														key={s.sessionId}
-														className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-base-200/80 border border-base-300 text-[11px] font-mono"
-													>
-														<Smartphone className="w-3 h-3 opacity-70" />
-														<span
-															className={[
-																"w-1.5 h-1.5 rounded-full",
-																s.hasInputConnection
-																	? "bg-success"
-																	: "bg-warning",
-															].join(" ")}
-														/>
-														{s.sessionId.slice(0, 6)}
-													</span>
-												))
+												<div className="flex flex-wrap items-center gap-1.5">
+													{connectedSessions.map((s) => (
+														<div
+															key={s.sessionId}
+															className="inline-flex items-center gap-1.5 px-2 py-1 rounded-md bg-base-200 border border-primary/40 text-xs font-mono text-base-content"
+														>
+															<Smartphone className="w-3.5 h-3.5 text-primary shrink-0" />
+															<span>{s.sessionId.slice(0, 6)}</span>
+															<span
+																className={[
+																	"text-[10px] uppercase tracking-wide font-sans font-semibold",
+																	s.hasInputConnection
+																		? "text-success"
+																		: "text-warning",
+																].join(" ")}
+															>
+																{s.hasInputConnection ? "input" : "view"}
+															</span>
+														</div>
+													))}
+												</div>
 											) : (
-												<span className="text-[11px] opacity-50">
-													No clients connected
-												</span>
+												<div className="inline-flex items-center gap-2 px-2.5 py-1 rounded-md bg-base-200/70 border border-base-300 text-xs text-base-content/80">
+													<span className="loading loading-bars loading-xs text-primary" />
+													<span className="font-medium">
+														Waiting for clients
+													</span>
+												</div>
 											)}
 										</div>
 									)}
