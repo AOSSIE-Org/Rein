@@ -10,7 +10,11 @@ import { InputHandler } from "../InputHandler.ts"
 import logger from "../../utils/logger.ts"
 import type { InputMessage, InputConfig } from "../types.ts"
 import { isKnownToken } from "../tokenStore.ts"
-import { ICE_PORT_MAX, ICE_PORT_MIN } from "../constants.ts"
+import {
+	ICE_PORT_MAX,
+	ICE_PORT_MIN,
+	ICE_STUN_GATHER_TIMEOUT_SECONDS,
+} from "../constants.ts"
 import { loadServerConfig } from "../../utils/configHelper.ts"
 import { isLoopbackAddress } from "../../utils/net.ts"
 import { UdpSocketManager } from "./handlers/udpSocket.ts"
@@ -95,8 +99,8 @@ export class WebRTCManager {
 
 		const pc = new RTCPeerConnection({
 			iceServers: [{ urls: "stun:stun.l.google.com:19302" }],
-			// Limit the STUN wait to half a second so LAN clients can connect promptly.
-			iceStunGatherTimeout: 0.5,
+			// Limit the STUN wait so LAN clients can connect promptly.
+			iceStunGatherTimeout: ICE_STUN_GATHER_TIMEOUT_SECONDS,
 			icePortRange: [ICE_PORT_MIN, ICE_PORT_MAX],
 			codecs: {
 				video: [
