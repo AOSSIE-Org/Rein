@@ -201,7 +201,8 @@ app.whenReady().then(async () => {
   createWindow();
 });
 
-let isQuitting = false;
+let shutdownPromise = null;
+let shutdownDone = false;
 
 function shutdownServerGracefully(timeoutMs = 2000) {
   return new Promise((resolve) => {
@@ -236,12 +237,16 @@ function shutdownServerGracefully(timeoutMs = 2000) {
   });
 }
 
-app.on('before-quit', async (event) => {
-  if (serverProcess && !isQuitting) {
+app.on('before-quit', (event) => {
+  if (shutdownDone) return;
+  if (serverProcess || shutdownPromise) {
     event.preventDefault();
-    isQuitting = true;
-    await shutdownServerGracefully();
-    app.quit();
+    if (!shutdownPromise) {
+      shutdownPromise = shutdownServerGracefully().finally(() => {
+        shutdownDone = true;
+        app.quit();
+      });
+    }
   }
 });
 

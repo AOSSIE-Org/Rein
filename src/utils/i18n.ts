@@ -119,6 +119,10 @@ export const i18n = {
 				"Note: Workspace / Extension Mode requires a secondary display or " +
 				"virtual display driver. If not detected, Rein streams the " +
 				"primary desktop.",
+			displayActive: "Active",
+			clientConnected: "Connected",
+			clientConnecting: "Connecting",
+			waitingForClients: "Waiting for clients",
 			saveConfigFailed: "Failed to save configuration: {error}",
 			connectServerFailed: "Failed to connect to the server: {error}",
 			unknownError: "Unknown error",

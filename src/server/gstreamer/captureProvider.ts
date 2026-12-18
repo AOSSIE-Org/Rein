@@ -43,6 +43,10 @@ interface PrimaryDisplayMode {
 }
 
 const activeHeadlessDisplays = new Map<string, HeadlessDisplayHandle>()
+const pendingHeadlessCreations = new Set<{
+	type: "hyprland" | "sway"
+	before: Set<string>
+}>()
 
 function headlessKey(handle: HeadlessDisplayHandle): string {
 	return `${handle.type}:${handle.outputName}`
@@ -54,13 +58,51 @@ function getTeardownCommand(handle: HeadlessDisplayHandle): [string, string[]] {
 		: ["swaymsg", ["output", handle.outputName, "unplug"]]
 }
 
+function listCompositorOutputsSync(
+	type: "hyprland" | "sway",
+): CompositorOutputInfo[] {
+	const [cmd, args] =
+		type === "hyprland"
+			? ["hyprctl", ["monitors", "-j"]]
+			: ["swaymsg", ["-t", "get_outputs"]]
+	const stdout = execFileSync(cmd, args, {
+		encoding: "utf-8",
+		timeout: COMPOSITOR_TIMEOUT_MS,
+	})
+	const parsed = JSON.parse(stdout)
+	return Array.isArray(parsed) ? (parsed as CompositorOutputInfo[]) : []
+}
+
+function reconcilePendingCreationsSync(): void {
+	for (const pending of [...pendingHeadlessCreations]) {
+		try {
+			const details = listCompositorOutputsSync(pending.type)
+			const outputName = details
+				.map((entry) => entry.name)
+				.filter((name): name is string => typeof name === "string")
+				.find(
+					(name) => !pending.before.has(name) && /^HEADLESS-\d+$/i.test(name),
+				)
+			pendingHeadlessCreations.delete(pending)
+			if (outputName) {
+				const handle: HeadlessDisplayHandle = {
+					type: pending.type,
+					outputName,
+				}
+				activeHeadlessDisplays.set(headlessKey(handle), handle)
+			}
+		} catch {}
+	}
+}
+
 function cleanupAllHeadlessDisplaysSync(): void {
+	reconcilePendingCreationsSync()
 	for (const [key, handle] of activeHeadlessDisplays) {
 		try {
 			const [cmd, args] = getTeardownCommand(handle)
 			execFileSync(cmd, args, { timeout: COMPOSITOR_TIMEOUT_MS })
+			activeHeadlessDisplays.delete(key)
 		} catch {}
-		activeHeadlessDisplays.delete(key)
 	}
 }
 
@@ -181,7 +223,10 @@ async function createCompositorHeadlessOutput(
 	const match = stdout.trim().match(/HEADLESS-\d+/i)
 	let outputName: string | undefined = match?.[0]
 	if (!outputName) {
+		const pending = { type, before }
+		pendingHeadlessCreations.add(pending)
 		const afterDetails = await listCompositorOutputDetails(type)
+		pendingHeadlessCreations.delete(pending)
 		outputName = afterDetails
 			.map((entry) => entry.name)
 			.filter((name): name is string => typeof name === "string")
@@ -233,13 +278,35 @@ export async function setupLinuxHeadlessDisplay(): Promise<HeadlessDisplayHandle
 export async function teardownLinuxHeadlessDisplay(
 	handle: HeadlessDisplayHandle | null,
 ): Promise<void> {
+	if (pendingHeadlessCreations.size > 0) {
+		for (const pending of [...pendingHeadlessCreations]) {
+			try {
+				const details = await listCompositorOutputDetails(pending.type)
+				const outputName = details
+					.map((entry) => entry.name)
+					.filter((name): name is string => typeof name === "string")
+					.find(
+						(name) =>
+							!pending.before.has(name) && /^HEADLESS-\d+$/i.test(name),
+					)
+				pendingHeadlessCreations.delete(pending)
+				if (outputName) {
+					const discovered: HeadlessDisplayHandle = {
+						type: pending.type,
+						outputName,
+					}
+					activeHeadlessDisplays.set(headlessKey(discovered), discovered)
+				}
+			} catch {}
+		}
+	}
 	if (!handle) return
-	activeHeadlessDisplays.delete(headlessKey(handle))
 	try {
 		const [cmd, args] = getTeardownCommand(handle)
 		await execFileAsync(cmd, args, {
 			timeout: COMPOSITOR_TIMEOUT_MS,
 		})
+		activeHeadlessDisplays.delete(headlessKey(handle))
 		const label = handle.type === "hyprland" ? "Hyprland" : "Sway"
 		logger.info(`Removed ${label} headless output: ${handle.outputName}`)
 	} catch (err) {

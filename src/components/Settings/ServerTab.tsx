@@ -245,11 +245,11 @@ export function ServerTab({ ip, setIp, authToken }: ServerTabProps) {
 					{displayOptions.map((opt) => {
 						const isSelected =
 							opt.value === 0 ? monitorIndex === 0 : monitorIndex > 0
-						const liveMonitorIndex = activeDisplay
-							? activeDisplay.monitorIndex
-							: loadedMonitorIndex
 						const isActiveDisplay =
-							opt.value === 0 ? liveMonitorIndex === 0 : liveMonitorIndex > 0
+							activeDisplay !== null &&
+							(opt.value === 0
+								? activeDisplay.monitorIndex === 0
+								: activeDisplay.monitorIndex > 0)
 						return (
 							<label
 								key={opt.value}
@@ -281,7 +281,7 @@ export function ServerTab({ ip, setIp, authToken }: ServerTabProps) {
 										</div>
 										{isActiveDisplay && (
 											<span className="badge badge-primary badge-xs shrink-0">
-												Active
+												{t("serverTab", "displayActive")}
 											</span>
 										)}
 									</div>
@@ -304,8 +304,8 @@ export function ServerTab({ ip, setIp, authToken }: ServerTabProps) {
 															<span className="text-white/60">·</span>
 															<span className="font-medium text-white">
 																{s.hasInputConnection
-																	? "Connected"
-																	: "Connecting"}
+																	? t("serverTab", "clientConnected")
+																	: t("serverTab", "clientConnecting")}
 															</span>
 														</div>
 													))}
@@ -314,7 +314,7 @@ export function ServerTab({ ip, setIp, authToken }: ServerTabProps) {
 												<div className="inline-flex items-center gap-2 px-2.5 py-1 rounded-md bg-base-200/70 border border-base-300 text-xs text-base-content/80">
 													<span className="loading loading-bars loading-xs text-primary" />
 													<span className="font-medium">
-														Waiting for clients
+														{t("serverTab", "waitingForClients")}
 													</span>
 												</div>
 											)}
