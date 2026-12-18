@@ -286,8 +286,7 @@ export async function teardownLinuxHeadlessDisplay(
 					.map((entry) => entry.name)
 					.filter((name): name is string => typeof name === "string")
 					.find(
-						(name) =>
-							!pending.before.has(name) && /^HEADLESS-\d+$/i.test(name),
+						(name) => !pending.before.has(name) && /^HEADLESS-\d+$/i.test(name),
 					)
 				pendingHeadlessCreations.delete(pending)
 				if (outputName) {
