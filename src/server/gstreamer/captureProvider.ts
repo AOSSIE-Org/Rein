@@ -71,20 +71,16 @@ if (typeof process !== "undefined") {
 async function listCompositorOutputDetails(
 	type: "hyprland" | "sway",
 ): Promise<CompositorOutputInfo[]> {
-	try {
-		const [cmd, args] =
-			type === "hyprland"
-				? ["hyprctl", ["monitors", "-j"]]
-				: ["swaymsg", ["-t", "get_outputs"]]
-		const { stdout } = await execFileAsync(cmd, args, {
-			encoding: "utf-8",
-			timeout: COMPOSITOR_TIMEOUT_MS,
-		})
-		const parsed = JSON.parse(stdout)
-		return Array.isArray(parsed) ? (parsed as CompositorOutputInfo[]) : []
-	} catch {
-		return []
-	}
+	const [cmd, args] =
+		type === "hyprland"
+			? ["hyprctl", ["monitors", "-j"]]
+			: ["swaymsg", ["-t", "get_outputs"]]
+	const { stdout } = await execFileAsync(cmd, args, {
+		encoding: "utf-8",
+		timeout: COMPOSITOR_TIMEOUT_MS,
+	})
+	const parsed = JSON.parse(stdout)
+	return Array.isArray(parsed) ? (parsed as CompositorOutputInfo[]) : []
 }
 
 function extractPrimaryMode(

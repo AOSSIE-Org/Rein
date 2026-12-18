@@ -206,6 +206,16 @@ describe("Linux headless virtual display management", () => {
 			expect(handle).toBeNull()
 		})
 
+		it("stops before creating output if initial Hyprland query fails", async () => {
+			os.platform = () => "linux"
+			process.env.HYPRLAND_INSTANCE_SIGNATURE = "instance_123"
+			mockExecFileSequence([new Error("hyprctl query failed")])
+
+			const handle = await setupLinuxHeadlessDisplay()
+			expect(handle).toBeNull()
+			expect(execFile).toHaveBeenCalledTimes(1)
+		})
+
 		it("creates headless output on Sway compositor with silent stdout", async () => {
 			os.platform = () => "linux"
 			process.env.SWAYSOCK = "/run/user/1000/sway.sock"

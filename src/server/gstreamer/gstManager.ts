@@ -377,7 +377,6 @@ export class GstManager {
 					await new Promise((resolve) => setTimeout(resolve, 300))
 					if (this.stopping || this.stopGeneration !== gen) {
 						this.fallbackInProgress = false
-						setActiveDisplayState(null)
 						return
 					}
 					try {
@@ -387,14 +386,12 @@ export class GstManager {
 						)
 						if (this.stopping || this.stopGeneration !== gen) {
 							this.fallbackInProgress = false
-							setActiveDisplayState(null)
 							await this.cleanup()
 							return
 						}
 						const sourceBlocks = await this.provider.getGStreamerSource()
 						if (this.stopping || this.stopGeneration !== gen) {
 							this.fallbackInProgress = false
-							setActiveDisplayState(null)
 							await this.cleanup()
 							return
 						}

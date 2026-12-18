@@ -465,9 +465,9 @@ export function attachSignalingRoutes(server: any): void {
 									Number.isFinite(monitorIndex) &&
 									monitorIndex > 0
 								) {
-									gstFields.monitorIndex = Math.min(
-										10,
-										Math.floor(monitorIndex),
+									gstFields.monitorIndex = Math.max(
+										1,
+										Math.min(10, Math.floor(monitorIndex)),
 									)
 								} else {
 									gstFields.monitorIndex = dm === "extended" ? 1 : 0
