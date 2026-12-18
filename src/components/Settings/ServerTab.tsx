@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react"
 import { Monitor, Smartphone, TriangleAlert } from "lucide-react"
 import { APP_CONFIG } from "../../config"
+import { getClientAuthToken } from "../../utils/authToken"
 import { getAuthHeaders } from "../../utils/net"
 import { t } from "../../utils/i18n"
 
@@ -24,8 +25,12 @@ export function ServerTab({ ip, setIp, authToken }: ServerTabProps) {
 	const [serverConfigSaved, setServerConfigSaved] = useState(false)
 	const [serverConfigSaving, setServerConfigSaving] = useState(false)
 	const [connectedSessions, setConnectedSessions] = useState<
-		Array<{ sessionId: string; hasInputConnection: boolean }>
+		Array<{ id: string; state: string; hasInputConnection: boolean }>
 	>([])
+	const [activeDisplay, setActiveDisplay] = useState<{
+		displayMode: "duplicate" | "extended"
+		monitorIndex: number
+	} | null>(null)
 
 	// Track if any server setting changed from the loaded values
 	const [loadedStreamQuality, setLoadedStreamQuality] =
@@ -138,19 +143,22 @@ export function ServerTab({ ip, setIp, authToken }: ServerTabProps) {
 		let cancelled = false
 		const fetchSessions = () => {
 			fetch("/api/debug/sessions", {
-				headers: getAuthHeaders(authToken),
+				headers: getAuthHeaders(authToken || getClientAuthToken() || undefined),
 				redirect: "error",
 			})
-				.then((r) => r.json())
+				.then((r) => (r.ok ? r.json() : null))
 				.then((data) => {
-					if (!cancelled && Array.isArray(data?.sessions)) {
-						setConnectedSessions(data.sessions)
+					if (!cancelled && data) {
+						if (Array.isArray(data.sessions)) {
+							setConnectedSessions(data.sessions)
+						}
+						setActiveDisplay(data.activeDisplay ?? null)
 					}
 				})
 				.catch(() => {})
 		}
 		fetchSessions()
-		const timer = setInterval(fetchSessions, 5000)
+		const timer = setInterval(fetchSessions, 1500)
 		return () => {
 			cancelled = true
 			clearInterval(timer)
@@ -237,10 +245,11 @@ export function ServerTab({ ip, setIp, authToken }: ServerTabProps) {
 					{displayOptions.map((opt) => {
 						const isSelected =
 							opt.value === 0 ? monitorIndex === 0 : monitorIndex > 0
+						const liveMonitorIndex = activeDisplay
+							? activeDisplay.monitorIndex
+							: loadedMonitorIndex
 						const isActiveDisplay =
-							opt.value === 0
-								? loadedMonitorIndex === 0
-								: loadedMonitorIndex > 0
+							opt.value === 0 ? liveMonitorIndex === 0 : liveMonitorIndex > 0
 						return (
 							<label
 								key={opt.value}
@@ -285,20 +294,18 @@ export function ServerTab({ ip, setIp, authToken }: ServerTabProps) {
 												<div className="flex flex-wrap items-center gap-1.5">
 													{connectedSessions.map((s) => (
 														<div
-															key={s.sessionId}
-															className="inline-flex items-center gap-1.5 px-2 py-1 rounded-md bg-base-200 border border-primary/40 text-xs font-mono text-base-content"
+															key={s.id}
+															className="inline-flex items-center gap-2 px-3 py-1.5 rounded-md bg-primary text-white text-xs leading-none shadow-sm"
 														>
-															<Smartphone className="w-3.5 h-3.5 text-primary shrink-0" />
-															<span>{s.sessionId.slice(0, 6)}</span>
-															<span
-																className={[
-																	"text-[10px] uppercase tracking-wide font-sans font-semibold",
-																	s.hasInputConnection
-																		? "text-success"
-																		: "text-warning",
-																].join(" ")}
-															>
-																{s.hasInputConnection ? "input" : "view"}
+															<Smartphone className="w-3.5 h-3.5 text-white shrink-0" />
+															<span className="font-mono font-semibold">
+																{s.id.slice(0, 6)}
+															</span>
+															<span className="text-white/60">·</span>
+															<span className="font-medium text-white">
+																{s.hasInputConnection
+																	? "Connected"
+																	: "Connecting"}
 															</span>
 														</div>
 													))}
