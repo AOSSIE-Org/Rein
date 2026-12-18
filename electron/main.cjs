@@ -201,8 +201,56 @@ app.whenReady().then(async () => {
   createWindow();
 });
 
+let shutdownPromise = null;
+let shutdownDone = false;
+
+function shutdownServerGracefully(timeoutMs = 2000) {
+  return new Promise((resolve) => {
+    if (!serverProcess) return resolve();
+    const proc = serverProcess;
+    serverProcess = null;
+
+    let done = false;
+    const finish = () => {
+      if (done) return;
+      done = true;
+      clearTimeout(timer);
+      resolve();
+    };
+
+    const timer = setTimeout(() => {
+      try { proc.kill(); } catch (_) {}
+      finish();
+    }, timeoutMs);
+
+    proc.once('exit', finish);
+    try {
+      if (typeof proc.postMessage === 'function') {
+        proc.postMessage({ type: 'shutdown' });
+      } else {
+        proc.kill();
+      }
+    } catch (_) {
+      try { proc.kill(); } catch (_) {}
+      finish();
+    }
+  });
+}
+
+app.on('before-quit', (event) => {
+  if (shutdownDone) return;
+  if (serverProcess || shutdownPromise) {
+    event.preventDefault();
+    if (!shutdownPromise) {
+      shutdownPromise = shutdownServerGracefully().finally(() => {
+        shutdownDone = true;
+        app.quit();
+      });
+    }
+  }
+});
+
 app.on('window-all-closed', () => {
-  if (serverProcess) serverProcess.kill();
   if (process.platform !== 'darwin') app.quit();
 });
 

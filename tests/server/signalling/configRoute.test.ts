@@ -15,11 +15,16 @@ vi.mock("@/utils/logger.ts", () => ({
 	},
 }))
 
-vi.mock("@/utils/configHelper.ts", () => ({
-	loadServerConfig: () => ({ frontendPort: 3000 }),
-	saveServerConfig,
-	getUploadDir: () => "uploads",
-}))
+vi.mock("@/utils/configHelper.ts", async (importOriginal) => {
+	const actual =
+		await importOriginal<typeof import("@/utils/configHelper.ts")>()
+	return {
+		...actual,
+		loadServerConfig: () => ({ frontendPort: 3000 }),
+		saveServerConfig,
+		getUploadDir: () => "uploads",
+	}
+})
 
 vi.mock("@/server/tokenStore.ts", () => ({
 	getOrCreateActiveToken: () => "token",
