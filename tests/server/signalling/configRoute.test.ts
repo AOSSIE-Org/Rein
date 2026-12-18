@@ -2,7 +2,11 @@ import type { IncomingMessage, ServerResponse } from "node:http"
 import { PassThrough } from "node:stream"
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest"
 import { attachSignalingRoutes } from "@/server/signalling/server.ts"
-import { isValidFramerate, MAX_FRAMERATE } from "@/utils/configHelper.ts"
+import {
+	isValidFramerate,
+	MAX_FRAMERATE,
+	normalizeFramerate,
+} from "@/utils/configHelper.ts"
 
 const { loadServerConfig, saveServerConfig, updateConfig, gstStart, gstStop } =
 	vi.hoisted(() => ({
@@ -195,6 +199,14 @@ describe("isValidFramerate", () => {
 		expect(isValidFramerate(undefined)).toBe(false)
 		expect(isValidFramerate({})).toBe(false)
 	})
+
+	it("normalizes unsupported values to null and preserves valid values", () => {
+		expect(normalizeFramerate(60)).toBe(60)
+		expect(normalizeFramerate(null)).toBeNull()
+		expect(normalizeFramerate(0)).toBeNull()
+		expect(normalizeFramerate(30.5)).toBeNull()
+		expect(normalizeFramerate(MAX_FRAMERATE + 1)).toBeNull()
+	})
 })
 
 describe("POST /api/config framerate and sessionId validation", () => {
@@ -233,6 +245,29 @@ describe("POST /api/config framerate and sessionId validation", () => {
 		expect(updateConfig).not.toHaveBeenCalled()
 		expect(saveServerConfig).not.toHaveBeenCalled()
 	})
+
+	it.each([0, -5, 30.5, MAX_FRAMERATE + 1])(
+		"normalizes legacy unsupported stored framerate %j without restarting on unrelated save",
+		async (legacyFramerate) => {
+			loadServerConfig.mockReturnValue({
+				frontendPort: 3000,
+				framerate: legacyFramerate,
+				streamQuality: "performance",
+			})
+			expect(
+				await postConfig({
+					framerate: null,
+					streamQuality: "performance",
+					uploadDir: "shared-dir",
+				}),
+			).toBe(200)
+			expect(saveServerConfig).toHaveBeenCalledWith(
+				expect.objectContaining({ framerate: null }),
+			)
+			expect(gstStop).not.toHaveBeenCalled()
+			expect(gstStart).not.toHaveBeenCalled()
+		},
+	)
 })
 
 describe("GET /api/config framerate normalization", () => {

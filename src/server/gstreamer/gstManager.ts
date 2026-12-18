@@ -14,8 +14,8 @@ import {
 } from "./captureProvider.ts"
 import { RTP_HOST, RTP_PORT, RTP_PORT_AUDIO } from "../constants.ts"
 import {
-	isValidFramerate,
 	loadServerConfig,
+	normalizeFramerate,
 	type ServerConfig,
 } from "../../utils/configHelper.ts"
 
@@ -157,10 +157,7 @@ export class GstManager {
 		const cfg = loadServerConfig()
 		// framerate: null/undefined → omit videorate and the framerate cap so
 		// GStreamer passes frames at the source's native rate.
-		const framerate =
-			isValidFramerate(cfg.framerate) && cfg.framerate !== null
-				? cfg.framerate
-				: null
+		const framerate = normalizeFramerate(cfg.framerate)
 
 		args.push(
 			"!",

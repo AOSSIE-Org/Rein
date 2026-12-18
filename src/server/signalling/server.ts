@@ -23,6 +23,7 @@ import {
 	isValidFramerate,
 	loadServerConfig,
 	MAX_FRAMERATE,
+	normalizeFramerate,
 	saveServerConfig,
 	type ServerConfig,
 } from "../../utils/configHelper.ts"
@@ -407,7 +408,7 @@ export function attachSignalingRoutes(server: any): void {
 				json(res, 200, {
 					ok: true,
 					config: {
-						framerate: isValidFramerate(framerate) ? framerate : null,
+						framerate: normalizeFramerate(framerate),
 						streamQuality: streamQuality ?? "performance",
 						frontendPort: frontendPort ?? null,
 						uploadDir: uploadDir ?? null,
@@ -490,7 +491,7 @@ export function attachSignalingRoutes(server: any): void {
 						const hasGstChange =
 							("framerate" in config &&
 								framerate !== undefined &&
-								framerate !== (currentCfg.framerate ?? null)) ||
+								framerate !== normalizeFramerate(currentCfg.framerate)) ||
 							("streamQuality" in config &&
 								streamQuality !== undefined &&
 								streamQuality !== (currentCfg.streamQuality ?? "performance"))

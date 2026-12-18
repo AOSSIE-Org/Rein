@@ -19,6 +19,14 @@ export function isValidFramerate(value: unknown): value is number | null {
 	)
 }
 
+/**
+ * Normalizes a persisted or incoming framerate to a supported integer or null
+ * (native rate) so GET, POST restart detection, and GstManager stay aligned.
+ */
+export function normalizeFramerate(value: unknown): number | null {
+	return isValidFramerate(value) ? value : null
+}
+
 export interface ServerConfig {
 	host?: string
 	frontendPort?: number
