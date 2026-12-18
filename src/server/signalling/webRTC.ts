@@ -95,6 +95,8 @@ export class WebRTCManager {
 
 		const pc = new RTCPeerConnection({
 			iceServers: [{ urls: "stun:stun.l.google.com:19302" }],
+			// Limit the STUN wait to half a second so LAN clients can connect promptly.
+			iceStunGatherTimeout: 0.5,
 			icePortRange: [ICE_PORT_MIN, ICE_PORT_MAX],
 			codecs: {
 				video: [
