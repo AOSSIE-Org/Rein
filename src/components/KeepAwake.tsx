@@ -7,10 +7,17 @@ import { t } from "../utils/i18n"
 export function KeepAwake({ active }: { active: boolean }) {
 	const [fullscreenTarget, setFullscreenTarget] = useState<Element | null>(null)
 	useEffect(() => {
-		const onFullscreen = () => setFullscreenTarget(document.fullscreenElement)
+		const onFullscreen = () =>
+			setFullscreenTarget(
+				document.fullscreenElement ?? document.webkitFullscreenElement ?? null,
+			)
 		onFullscreen()
 		document.addEventListener("fullscreenchange", onFullscreen)
-		return () => document.removeEventListener("fullscreenchange", onFullscreen)
+		document.addEventListener("webkitfullscreenchange", onFullscreen)
+		return () => {
+			document.removeEventListener("fullscreenchange", onFullscreen)
+			document.removeEventListener("webkitfullscreenchange", onFullscreen)
+		}
 	}, [])
 	const [enabled, setEnabled] = useState(
 		() => getLocalStorageItem("rein_keep_awake") !== "false",

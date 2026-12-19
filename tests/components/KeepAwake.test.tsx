@@ -60,6 +60,47 @@ it("retains the acquired lock on route rerenders during connection retries", asy
 	expect(disable).toHaveBeenCalledTimes(1)
 })
 
+it("releases the lock on a terminal error and reacquires on retry", async () => {
+	enable.mockResolvedValue(undefined)
+	const { rerender } = render(<KeepAwake active />)
+	await waitFor(() => expect(enable).toHaveBeenCalledTimes(1))
+	rerender(<KeepAwake active={false} />)
+	expect(disable).toHaveBeenCalledTimes(1)
+	rerender(<KeepAwake active />)
+	await waitFor(() => expect(enable).toHaveBeenCalledTimes(2))
+})
+
+it("moves the warning into and out of WebKit fullscreen", async () => {
+	enable.mockRejectedValue(new Error("blocked"))
+	const target = document.createElement("section")
+	document.body.appendChild(target)
+	const original = Object.getOwnPropertyDescriptor(
+		document,
+		"webkitFullscreenElement",
+	)
+	try {
+		const { findByRole, getByRole } = render(<KeepAwake active />)
+		await findByRole("status")
+		Object.defineProperty(document, "webkitFullscreenElement", {
+			configurable: true,
+			value: target,
+		})
+		fireEvent(document, new Event("webkitfullscreenchange"))
+		expect(target.contains(getByRole("status"))).toBe(true)
+		Object.defineProperty(document, "webkitFullscreenElement", {
+			configurable: true,
+			value: null,
+		})
+		fireEvent(document, new Event("webkitfullscreenchange"))
+		expect(target.contains(getByRole("status"))).toBe(false)
+	} finally {
+		if (original)
+			Object.defineProperty(document, "webkitFullscreenElement", original)
+		else Reflect.deleteProperty(document, "webkitFullscreenElement")
+		target.remove()
+	}
+})
+
 it("keeps the warning inside the fullscreen target and moves it back on exit", async () => {
 	enable.mockRejectedValue(new Error("blocked"))
 	const target = document.createElement("section")

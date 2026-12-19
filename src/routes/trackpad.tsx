@@ -380,7 +380,7 @@ function TrackpadPage() {
 
 	return (
 		<div className="flex flex-col h-full min-h-0 bg-base-300 overflow-hidden">
-			<KeepAwake active={Boolean(token)} />
+			<KeepAwake active={Boolean(token) && !error} />
 			{/* Main content row: on large screens, trackpad/screen sits left and right panel sits right */}
 			<div className="flex flex-1 min-h-0 flex-col lg:flex-row overflow-hidden">
 				{/* Left/top: screen mirror only (no control bar on desktop) */}
