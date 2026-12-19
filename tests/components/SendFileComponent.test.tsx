@@ -5,6 +5,7 @@ import {
 	render,
 	screen,
 	within,
+	waitFor,
 } from "@testing-library/react"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { FileShareOverlay } from "@/components/FileTransfer/SendFileComponent"
@@ -75,6 +76,28 @@ const sampleItems: DirectoryItem[] = [
 ]
 
 describe("FileShareOverlay", () => {
+	it("continues after a failed upload and shows the outcome for each file", async () => {
+		mockUploadFile
+			.mockRejectedValueOnce(new Error("Network error"))
+			.mockResolvedValueOnce("ok")
+		const { container } = render(<FileShareOverlay />)
+		const input = container.querySelector('input[type="file"]')
+		if (!input) throw new Error("File input missing")
+		fireEvent.change(input, {
+			target: {
+				files: [new File(["a"], "first.txt"), new File(["b"], "second.txt")],
+			},
+		})
+		await waitFor(() => expect(mockUploadFile).toHaveBeenCalledTimes(2))
+		expect(
+			await screen.findByText(/Failed: first.txt.*Network error/),
+		).toBeTruthy()
+		expect(screen.getByText("Uploaded: second.txt")).toBeTruthy()
+		fireEvent.click(
+			screen.getByRole("button", { name: "Dismiss upload results" }),
+		)
+		expect(screen.queryByText("Uploaded: second.txt")).toBeNull()
+	})
 	beforeEach(() => {
 		vi.clearAllMocks()
 		mockContextValue = {
