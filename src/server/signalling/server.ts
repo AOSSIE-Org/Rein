@@ -13,6 +13,7 @@ import type { InputConfig } from "../types.ts"
 import { getLanIp, isLoopbackAddress } from "../../utils/net.ts"
 import {
 	requireAuth,
+	rejectCrossOriginLoopback,
 	parseJsonBody,
 	json,
 	respondIfPayloadTooLarge,
@@ -297,6 +298,7 @@ export function attachSignalingRoutes(server: any): void {
 					json(res, 403, { error: "Localhost only" })
 					return
 				}
+				if (rejectCrossOriginLoopback(req, res)) return
 				json(res, 200, { token: getOrCreateActiveToken() })
 				return
 			}

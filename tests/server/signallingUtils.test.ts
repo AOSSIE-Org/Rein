@@ -50,6 +50,51 @@ describe("requireAuth", () => {
 		expect(auth(fakeReq({ remote: "127.0.0.1" }))).toBe(true)
 	})
 
+	it("allows loopback same-origin requests from localhost", () => {
+		const req = fakeReq({
+			remote: "127.0.0.1",
+			headers: {
+				host: "localhost:3000",
+				origin: "http://localhost:3000",
+				"sec-fetch-site": "same-origin",
+			},
+		})
+		expect(auth(req)).toBe(true)
+	})
+
+	it("rejects cross-origin loopback requests with 403", () => {
+		const req = fakeReq({
+			remote: "127.0.0.1",
+			headers: {
+				host: "localhost:3000",
+				origin: "http://evil.example",
+			},
+		})
+		expect(auth(req)).toBe(false)
+		expect(res.status).toBe(403)
+	})
+
+	it("rejects loopback requests whose Host header is not a local host", () => {
+		const req = fakeReq({
+			remote: "127.0.0.1",
+			headers: {
+				host: "evil.example:3000",
+				origin: "http://evil.example:3000",
+			},
+		})
+		expect(auth(req)).toBe(false)
+		expect(res.status).toBe(403)
+	})
+
+	it("rejects cross-site loopback requests even when Host is local", () => {
+		const req = fakeReq({
+			remote: "127.0.0.1",
+			headers: { host: "localhost:3000", "sec-fetch-site": "cross-site" },
+		})
+		expect(auth(req)).toBe(false)
+		expect(res.status).toBe(403)
+	})
+
 	it("accepts a valid Bearer token", () => {
 		const req = fakeReq({ headers: { authorization: "Bearer good-token" } })
 		expect(auth(req)).toBe(true)

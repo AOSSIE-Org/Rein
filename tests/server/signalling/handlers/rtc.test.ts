@@ -129,6 +129,28 @@ describe("RTC signaling HTTP handlers", () => {
 		}
 	})
 
+	it("rejects cross-origin loopback RTC requests before calling WebRTC", async () => {
+		const manager = managerStub()
+		const response = new FakeResponse()
+		const request = Object.assign(new EventEmitter(), {
+			url: "/api/rtc/offer",
+			headers: { host: "localhost:3000", origin: "http://evil.example" },
+			socket: { remoteAddress: "127.0.0.1" },
+		})
+
+		handleOffer(
+			request as unknown as IncomingMessage,
+			response as unknown as ServerResponse,
+			{ webrtcManager: asManager(manager) },
+		)
+
+		expect(await readResponse(response)).toEqual({
+			status: 403,
+			body: { error: "Cross-origin request forbidden" },
+		})
+		expect(manager.handleOffer).not.toHaveBeenCalled()
+	})
+
 	it("returns 503 when the WebRTC engine is unavailable", async () => {
 		const response = new FakeResponse()
 

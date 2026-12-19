@@ -5,6 +5,7 @@ import {
 	parseJsonBody,
 	parseRequestUrl,
 	json,
+	rejectCrossOriginLoopback,
 	respondIfPayloadTooLarge,
 } from "../utils.ts"
 
@@ -26,6 +27,7 @@ export function handleOffer(
 		json(res, 503, { error: "WebRTC engine not ready" })
 		return
 	}
+	if (rejectCrossOriginLoopback(req, res)) return
 	const remoteAddr = req.socket.remoteAddress
 	const authHeader = req.headers.authorization
 	const queryToken = url.searchParams.get("token")
@@ -62,6 +64,7 @@ export function handleAnswer(
 		json(res, 503, { error: "WebRTC engine not ready" })
 		return
 	}
+	if (rejectCrossOriginLoopback(req, res)) return
 	const remoteAddr = req.socket.remoteAddress
 	const authHeader = req.headers.authorization
 	const queryToken = url.searchParams.get("token")
@@ -109,6 +112,7 @@ export function handleIce(
 		json(res, 503, { error: "WebRTC engine not ready" })
 		return
 	}
+	if (rejectCrossOriginLoopback(req, res)) return
 	const remoteAddr = req.socket.remoteAddress
 	const authHeader = req.headers.authorization
 	const queryToken = url.searchParams.get("token")
@@ -153,6 +157,7 @@ export function handleSessionSSE(
 		json(res, 503, { error: "WebRTC engine not ready" })
 		return
 	}
+	if (rejectCrossOriginLoopback(req, res)) return
 	const accepted = deps.webrtcManager.handleSessionSse(
 		url.remoteAddr,
 		url.authHeader,
@@ -177,6 +182,7 @@ export function handleSessionDelete(
 		json(res, 503, { error: "WebRTC engine not ready" })
 		return
 	}
+	if (rejectCrossOriginLoopback(req, res)) return
 	// sessionId comes from the request body, not the URL — parse auth fields inline
 	const { remoteAddr, authHeader, queryToken } = requestMeta
 	const wm = deps.webrtcManager

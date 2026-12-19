@@ -102,11 +102,73 @@ export function respondIfPayloadTooLarge(
 	return true
 }
 
+const LOCAL_HOSTNAMES = new Set([
+	"localhost",
+	"127.0.0.1",
+	"[::1]",
+	"::1",
+	"[::ffff:127.0.0.1]",
+	"::ffff:127.0.0.1",
+])
+
+/**
+ * Loopback requests are trusted only when they come from a local page: the Host
+ * header must name a loopback host (DNS rebinding guard) and any Origin header
+ * must match it (CSRF guard). Non-browser local tools send neither header.
+ */
+export function isTrustedLocalRequest(req: IncomingMessage): boolean {
+	const host = req.headers.host
+	if (host) {
+		let hostname: string
+		try {
+			hostname = new URL(`http://${host}`).hostname.toLowerCase()
+		} catch {
+			return false
+		}
+		if (!LOCAL_HOSTNAMES.has(hostname)) return false
+	}
+
+	const origin = req.headers.origin
+	if (origin) {
+		if (!host) return false
+		let originHost: string
+		try {
+			originHost = new URL(origin).host.toLowerCase()
+		} catch {
+			return false
+		}
+		if (originHost !== host.toLowerCase()) return false
+	}
+
+	const fetchSite = req.headers["sec-fetch-site"]
+	if (
+		typeof fetchSite === "string" &&
+		fetchSite !== "same-origin" &&
+		fetchSite !== "none"
+	) {
+		return false
+	}
+
+	return true
+}
+
+/** Writes 403 and returns true when a loopback request is cross-origin. */
+export function rejectCrossOriginLoopback(
+	req: IncomingMessage,
+	res: ServerResponse,
+): boolean {
+	if (!isLoopbackAddress(req.socket.remoteAddress)) return false
+	if (isTrustedLocalRequest(req)) return false
+	json(res, 403, { error: "Cross-origin request forbidden" })
+	return true
+}
+
 /** Returns true when the caller is authorized (local or valid bearer token). */
 export function requireAuth(
 	req: IncomingMessage,
 	res: ServerResponse,
 ): boolean {
+	if (rejectCrossOriginLoopback(req, res)) return false
 	const addr = req.socket.remoteAddress
 	if (isLoopbackAddress(addr)) return true
 
