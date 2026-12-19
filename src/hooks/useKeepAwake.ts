@@ -1,106 +1,99 @@
 "use client"
 
-import { useEffect, useRef } from "react"
+import { useEffect, useRef, useState } from "react"
 import NoSleep from "nosleep.js"
 
 export interface UseKeepAwakeOptions {
 	onError?: (err: unknown) => void
 }
 
-/**
- * Hook to prevent display sleep across mobile and desktop browsers using NoSleep.js.
- * Handles mobile browser user-gesture requirements and clean teardown.
- */
+/** Own each acquisition through disable, reconnect, and unmount. */
 export function useKeepAwake(
 	enabled = true,
 	options: UseKeepAwakeOptions = {},
-): void {
-	const noSleepRef = useRef<NoSleep | null>(null)
-	const enabledRef = useRef(enabled)
+): boolean {
 	const onErrorRef = useRef(options.onError)
+	const generationRef = useRef(0)
+	const [failed, setFailed] = useState(false)
 
 	useEffect(() => {
-		enabledRef.current = enabled
 		onErrorRef.current = options.onError
-	}, [enabled, options.onError])
+	}, [options.onError])
 
 	useEffect(() => {
-		if (typeof window === "undefined") {
-			return
-		}
+		const generation = ++generationRef.current
+		setFailed(false)
+		if (!enabled) return
 
-		if (!noSleepRef.current) {
-			noSleepRef.current = new NoSleep()
-		}
-		const noSleep = noSleepRef.current
+		// NoSleep's native visibility/fullscreen listeners bypass our ownership
+		// and error handling. Own native requests directly; retain its fallback.
+		const nativeWakeLock = navigator.wakeLock
+		const noSleep = nativeWakeLock ? null : new NoSleep()
+		let sentinel: WakeLockSentinel | null = null
+		let acquiring = false
+		const isOwner = () => generationRef.current === generation
 
-		if (!enabled) {
-			if (noSleep.isEnabled) {
-				noSleep.disable()
-			}
-			return
-		}
-
-		let isActive = true
-		let isEnabling = false
-
-		const enableNoSleep = () => {
-			if (!enabledRef.current || !isActive || noSleep.isEnabled || isEnabling) {
-				return
-			}
-			isEnabling = true
-			noSleep
-				.enable()
-				.then(() => {
-					if (!isActive || !enabledRef.current) {
-						if (noSleep.isEnabled) {
-							noSleep.disable()
-						}
+		const acquire = async () => {
+			if (!isOwner() || sentinel || noSleep?.isEnabled || acquiring) return
+			acquiring = true
+			try {
+				if (nativeWakeLock) {
+					const lock = await nativeWakeLock.request("screen")
+					if (!isOwner()) {
+						await lock.release()
+						return
 					}
-				})
-				.catch((err: unknown) => {
-					if (isActive) {
-						onErrorRef.current?.(err)
+					sentinel = lock
+					lock.addEventListener(
+						"release",
+						() => {
+							if (sentinel === lock) sentinel = null
+						},
+						{ once: true },
+					)
+				} else if (noSleep) {
+					await noSleep.enable()
+					if (!isOwner()) {
+						noSleep.disable()
+						return
 					}
-				})
-				.finally(() => {
-					isEnabling = false
-				})
+				}
+				setFailed(false)
+			} catch (err) {
+				if (isOwner()) {
+					setFailed(true)
+					onErrorRef.current?.(err)
+				}
+			} finally {
+				acquiring = false
+			}
 		}
 
-		// Initial attempt (in case a user gesture is already active)
-		enableNoSleep()
-
-		// User gestures required by mobile browsers to unlock media playback
-		const gestureOptions: AddEventListenerOptions = {
+		const onVisible = () => {
+			if (document.visibilityState === "visible") void acquire()
+		}
+		void acquire()
+		window.addEventListener("pointerdown", acquire, {
 			capture: true,
 			passive: true,
-		}
-
-		window.addEventListener("pointerdown", enableNoSleep, gestureOptions)
-		window.addEventListener("touchstart", enableNoSleep, gestureOptions)
-
-		// Re-enable if returning to tab from background
-		const handleVisibilityChange = () => {
-			if (document.visibilityState === "visible" && enabledRef.current) {
-				enableNoSleep()
-			}
-		}
-		document.addEventListener("visibilitychange", handleVisibilityChange)
+		})
+		window.addEventListener("touchstart", acquire, {
+			capture: true,
+			passive: true,
+		})
+		document.addEventListener("visibilitychange", onVisible)
+		document.addEventListener("fullscreenchange", onVisible)
 
 		return () => {
-			isActive = false
-			window.removeEventListener("pointerdown", enableNoSleep, {
-				capture: true,
-			})
-			window.removeEventListener("touchstart", enableNoSleep, {
-				capture: true,
-			})
-			document.removeEventListener("visibilitychange", handleVisibilityChange)
-
-			if (noSleep.isEnabled) {
-				noSleep.disable()
-			}
+			generationRef.current++
+			window.removeEventListener("pointerdown", acquire, true)
+			window.removeEventListener("touchstart", acquire, true)
+			document.removeEventListener("visibilitychange", onVisible)
+			document.removeEventListener("fullscreenchange", onVisible)
+			if (sentinel) void sentinel.release().catch(() => {})
+			if (noSleep?.isEnabled) noSleep.disable()
 		}
 	}, [enabled])
+
+	return enabled && failed
 }
