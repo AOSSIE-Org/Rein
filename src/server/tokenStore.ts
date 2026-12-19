@@ -2,7 +2,7 @@ import os from "node:os"
 
 import crypto from "node:crypto"
 import fs from "node:fs"
-import { mkdir, writeFile } from "node:fs/promises"
+import { mkdir, rename, unlink, writeFile } from "node:fs/promises"
 import path from "node:path"
 
 interface TokenEntry {
@@ -67,15 +67,20 @@ async function save(force = false): Promise<void> {
 		return
 	}
 
+	const tmpFile = `${TOKENS_FILE}.${process.pid}.${crypto.randomUUID()}.tmp`
 	isSaving = true
 	try {
 		await mkdir(DATA_DIR, { recursive: true })
-		await writeFile(TOKENS_FILE, JSON.stringify(tokens, null, 2), {
+		// Write to a fresh temp file so mode 0o600 is always applied on POSIX,
+		// then rename atomically to replace any existing tokens.json.
+		await writeFile(tmpFile, JSON.stringify(tokens, null, 2), {
 			encoding: "utf-8",
-			mode: 0o600, // Restricted to owner only
+			mode: 0o600,
 		})
+		await rename(tmpFile, TOKENS_FILE)
 		lastSaveTime = now
 	} catch (e) {
+		await unlink(tmpFile).catch(() => {})
 		console.error("Failed to persist tokens:", e)
 	} finally {
 		isSaving = false
