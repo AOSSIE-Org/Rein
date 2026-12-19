@@ -114,6 +114,11 @@ export function FileShareOverlay() {
 	} = useFileShare()
 
 	const [uploading, setUploading] = useState(false)
+	const uploadingRef = useRef(false)
+	const [uploadResults, setUploadResults] = useState<Array<{
+		name: string
+		error?: string
+	}> | null>(null)
 	const [dragging, setDragging] = useState(false)
 	const [searchQuery, setSearchQuery] = useState("")
 	const [prevPath, setPrevPath] = useState(currentPath)
@@ -190,15 +195,27 @@ export function FileShareOverlay() {
 
 	const processFilesUpload = useCallback(
 		async (files: FileList | File[]) => {
+			if (uploadingRef.current) return
+			uploadingRef.current = true
 			setUploading(true)
+			setUploadResults(null)
+			const results: Array<{ name: string; error?: string }> = []
 			try {
 				for (const file of Array.from(files)) {
-					await uploadFile(file)
+					try {
+						await uploadFile(file)
+						results.push({ name: file.name })
+					} catch (err) {
+						results.push({
+							name: file.name,
+							error: err instanceof Error ? err.message : String(err),
+						})
+					}
 				}
-			} catch (err) {
-				console.error("Upload error:", err)
 			} finally {
+				uploadingRef.current = false
 				setUploading(false)
+				setUploadResults(results)
 			}
 		},
 		[uploadFile],
@@ -545,6 +562,38 @@ export function FileShareOverlay() {
 					)}
 				</div>
 
+				{uploadResults && (
+					<div
+						role="status"
+						aria-live="polite"
+						className="p-4 bg-base-100 border-t border-base-300"
+					>
+						<div className="flex items-center justify-between gap-3">
+							<strong>{t("sendFile", "uploadResults")}</strong>
+							<button
+								type="button"
+								className="btn btn-ghost btn-xs"
+								onClick={() => setUploadResults(null)}
+								aria-label={t("sendFile", "dismissUploadResults")}
+							>
+								<X size={16} />
+							</button>
+						</div>
+						<ul className="max-h-32 overflow-y-auto text-sm mt-2 space-y-1">
+							{uploadResults.map((result, index) => (
+								// Results are immutable and may contain duplicate filenames.
+								// biome-ignore lint/suspicious/noArrayIndexKey: stable result order
+								<li key={`${index}-${result.name}`} className="break-all">
+									{result.error
+										? t("sendFile", "uploadFailed")
+										: t("sendFile", "uploadSucceeded")}
+									: {result.name}
+									{result.error && ` — ${result.error}`}
+								</li>
+							))}
+						</ul>
+					</div>
+				)}
 				{/* Bottom Bar */}
 				{selectedItem && !selectedItem.isDir && (
 					<div className="flex items-center justify-between px-5 py-3 bg-base-100 border-t border-base-300 shadow-lg">
