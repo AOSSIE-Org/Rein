@@ -5,7 +5,7 @@
  * via koffi (lazily loaded on win32) to map normalized display coordinates into
  * the [0, 65535] MOUSEEVENTF_VIRTUALDESK coordinate space.
  */
-import koffi from "koffi"
+import { createRequire } from "node:module"
 
 export interface DisplayRect {
 	left: number
@@ -37,8 +37,8 @@ interface Win32DisplayApi {
 		iModeNum: number,
 		lpDevMode: Record<string, unknown>,
 	) => boolean
-	DisplayDeviceW: koffi.IKoffiCType
-	DevModeW: koffi.IKoffiCType
+	devSize: number
+	dmSize: number
 }
 
 let cachedWin32Api: Win32DisplayApi | null | undefined
@@ -48,6 +48,8 @@ function getWin32DisplayApi(): Win32DisplayApi | null {
 	if (cachedWin32Api !== undefined) return cachedWin32Api
 
 	try {
+		const req = createRequire(import.meta.url)
+		const koffi = req("koffi") as typeof import("koffi")
 		const user32 = koffi.load("user32.dll")
 
 		const PointL = koffi.struct("POINTL_REIN", {
@@ -105,8 +107,8 @@ function getWin32DisplayApi(): Win32DisplayApi | null {
 			enumDisplaySettingsW: user32.func(
 				"bool EnumDisplaySettingsW(const uint16 *lpszDeviceName, uint32 iModeNum, _Inout_ DEVMODEW_REIN *lpDevMode)",
 			),
-			DisplayDeviceW,
-			DevModeW,
+			devSize: koffi.sizeof(DisplayDeviceW),
+			dmSize: koffi.sizeof(DevModeW),
 		}
 	} catch {
 		cachedWin32Api = null
@@ -133,8 +135,7 @@ export function getMonitorBounds(monitorIndex: number): DisplayRect | null {
 	if (!api) return null
 
 	const attached: Array<{ rect: DisplayRect; isPrimary: boolean }> = []
-	const devSize = koffi.sizeof(api.DisplayDeviceW)
-	const dmSize = koffi.sizeof(api.DevModeW)
+	const { devSize, dmSize } = api
 
 	for (let i = 0; i < 32; i++) {
 		const dd: Record<string, unknown> = { cb: devSize }
