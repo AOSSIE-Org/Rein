@@ -200,6 +200,7 @@ git push origin feature/your-feature-name
    - Link to related issue(s)
    - Screenshots (if UI changes)
    - Testing steps
+   - For documentation-only changes, you can use the dedicated documentation PR template by appending `?template=docs.md` to the PR creation URL.
 
 ### PR Description Template
 
