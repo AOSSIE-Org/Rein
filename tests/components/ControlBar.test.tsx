@@ -56,6 +56,7 @@ it.each(["horizontal", "vertical"] as const)(
 			// Pointer presses keep focus on the mobile text input. The ensuing
 			// click must not repeat the action.
 			expect(fireEvent.pointerDown(button)).toBe(false)
+			expect(action).toHaveBeenCalledTimes(2)
 			fireEvent.click(button, { detail: 1 })
 			expect(action).toHaveBeenCalledTimes(2)
 		}

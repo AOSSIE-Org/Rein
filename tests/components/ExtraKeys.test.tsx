@@ -36,9 +36,10 @@ it.each(["horizontal", "vertical"] as const)(
 			expect(sendKey).toHaveBeenLastCalledWith(key)
 
 			expect(fireEvent.pointerDown(button)).toBe(false)
-			fireEvent.click(button, { detail: 1 })
 			expect(sendKey).toHaveBeenCalledTimes(2)
 			expect(sendKey).toHaveBeenLastCalledWith(key)
+			fireEvent.click(button, { detail: 1 })
+			expect(sendKey).toHaveBeenCalledTimes(2)
 		}
 	},
 )
