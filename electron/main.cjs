@@ -122,7 +122,7 @@ function startServer() {
 
     log(`Starting server: ${serverPath}`);
 
-    serverProcess = utilityProcess.fork(serverPath, [], {
+    const child = utilityProcess.fork(serverPath, [], {
       stdio: 'pipe',
       env: {
         ...process.env,
@@ -131,6 +131,7 @@ function startServer() {
         REIN_DATA_DIR: app.getPath('userData'),
       },
     });
+    serverProcess = child;
 
     let serverLog = '';
     const append = (chunk) => {
@@ -139,15 +140,16 @@ function startServer() {
       try { fs.appendFileSync(logPath, chunk); } catch (_) {}
     };
 
-    if (serverProcess.stdout) serverProcess.stdout.on('data', d => append(d.toString()));
-    if (serverProcess.stderr) serverProcess.stderr.on('data', d => append(d.toString()));
+    if (child.stdout) child.stdout.on('data', d => append(d.toString()));
+    if (child.stderr) child.stderr.on('data', d => append(d.toString()));
 
     // Track whether waitForServer has already signalled readiness so the exit
     // handler can distinguish a post-ready crash from a pre-ready crash.
     let ready = false;
 
-    serverProcess.on('exit', (code) => {
+    child.on('exit', (code) => {
       log(`Server exited with code ${code}`);
+      if (serverProcess === child) serverProcess = null;
       try {
         fs.writeFileSync(
           path.join(path.dirname(process.execPath), 'server-crash.log'),

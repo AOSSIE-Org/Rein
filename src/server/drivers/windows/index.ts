@@ -31,6 +31,11 @@ import type { InputConfig, TouchContact } from "../../types.ts"
 import { WindowsKeyboard } from "./keyboard.ts"
 import { WindowsTouch } from "./touch.ts"
 import { WindowsGamepad } from "./gamepad.ts"
+import {
+	getMonitorBounds,
+	getVirtualDesktopBounds,
+	mapDisplayCoordsToVirtualDesktop,
+} from "./virtualDesktop.ts"
 
 if (process.platform !== "win32") {
 	throw new Error("WindowsInputInjector can only be used on Windows")
@@ -72,30 +77,50 @@ export class WindowsInputInjector {
 	}
 
 	/**
-	 * Checks if extended workspace mode or secondary monitor capture is active.
+	 * Resolves whether extended workspace mode is active and which monitor index is targeted.
 	 */
-	private isExtended(): boolean {
+	private getTargetDisplayState(): {
+		isExtended: boolean
+		monitorIndex: number
+	} {
 		const cfg = this.config as {
 			displayMode?: string
 			monitorIndex?: number
 		}
 		if (cfg.displayMode !== undefined) {
-			return cfg.displayMode === "extended"
+			const isExt = cfg.displayMode === "extended"
+			const idx =
+				typeof cfg.monitorIndex === "number"
+					? cfg.monitorIndex
+					: isExt
+						? 1
+						: 0
+			return { isExtended: isExt, monitorIndex: idx }
 		}
 		if (typeof cfg.monitorIndex === "number") {
-			return cfg.monitorIndex > 0
+			return {
+				isExtended: cfg.monitorIndex > 0,
+				monitorIndex: cfg.monitorIndex,
+			}
 		}
 		const active = getActiveDisplayState()
 		if (active) {
-			return active.displayMode === "extended" || active.monitorIndex > 0
+			return {
+				isExtended:
+					active.displayMode === "extended" || active.monitorIndex > 0,
+				monitorIndex: active.monitorIndex,
+			}
 		}
 		try {
 			const { displayMode, monitorIndex } = resolveDisplayConfig(
 				loadServerConfig(),
 			)
-			return displayMode === "extended" || monitorIndex > 0
+			return {
+				isExtended: displayMode === "extended" || monitorIndex > 0,
+				monitorIndex,
+			}
 		} catch {
-			return false
+			return { isExtended: false, monitorIndex: 0 }
 		}
 	}
 
@@ -104,18 +129,38 @@ export class WindowsInputInjector {
 	// or secondary displays, coordinates must be mapped across the virtual
 	// desktop using MOUSEEVENTF_VIRTUALDESK.
 	injectMouseAbsolute(x: number, y: number): void {
-		const isExt = this.isExtended()
-		const absX = isExt
-			? Math.round(
+		const { isExtended, monitorIndex } = this.getTargetDisplayState()
+		let absX: number
+		let absY: number
+
+		if (isExtended) {
+			const monitor = getMonitorBounds(monitorIndex)
+			const virtualDesktop = getVirtualDesktopBounds()
+			if (monitor && virtualDesktop) {
+				;({ absX, absY } = mapDisplayCoordsToVirtualDesktop(
+					x,
+					y,
+					this.config.screenWidth,
+					this.config.screenHeight,
+					monitor,
+					virtualDesktop,
+				))
+			} else {
+				absX = Math.round(
 					((this.config.screenWidth + x) / (this.config.screenWidth * 2)) *
 						65535,
 				)
-			: Math.round((x / this.config.screenWidth) * 65535)
-		const absY = Math.round((y / this.config.screenHeight) * 65535)
+				absY = Math.round((y / this.config.screenHeight) * 65535)
+			}
+		} else {
+			absX = Math.round((x / this.config.screenWidth) * 65535)
+			absY = Math.round((y / this.config.screenHeight) * 65535)
+		}
+
 		const dwFlags =
 			MOUSEEVENTF_MOVE |
 			MOUSEEVENTF_ABSOLUTE |
-			(isExt ? MOUSEEVENTF_VIRTUALDESK : 0)
+			(isExtended ? MOUSEEVENTF_VIRTUALDESK : 0)
 
 		sendInput([
 			{

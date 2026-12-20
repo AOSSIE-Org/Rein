@@ -225,8 +225,17 @@ async function createCompositorHeadlessOutput(
 	if (!outputName) {
 		const pending = { type, before }
 		pendingHeadlessCreations.add(pending)
-		const afterDetails = await listCompositorOutputDetails(type)
-		pendingHeadlessCreations.delete(pending)
+		let afterDetails: CompositorOutputInfo[]
+		try {
+			try {
+				afterDetails = await listCompositorOutputDetails(type)
+			} catch {
+				await new Promise((r) => setTimeout(r, 50))
+				afterDetails = await listCompositorOutputDetails(type)
+			}
+		} finally {
+			pendingHeadlessCreations.delete(pending)
+		}
 		outputName = afterDetails
 			.map((entry) => entry.name)
 			.filter((name): name is string => typeof name === "string")
@@ -275,9 +284,28 @@ export async function setupLinuxHeadlessDisplay(): Promise<HeadlessDisplayHandle
 	return null
 }
 
+async function removeHeadlessOutput(
+	handle: HeadlessDisplayHandle,
+): Promise<void> {
+	try {
+		const [cmd, args] = getTeardownCommand(handle)
+		await execFileAsync(cmd, args, {
+			timeout: COMPOSITOR_TIMEOUT_MS,
+		})
+		activeHeadlessDisplays.delete(headlessKey(handle))
+		const label = handle.type === "hyprland" ? "Hyprland" : "Sway"
+		logger.info(`Removed ${label} headless output: ${handle.outputName}`)
+	} catch (err) {
+		logger.warn(
+			`Failed to teardown headless display (${handle.outputName}): ${err}`,
+		)
+	}
+}
+
 export async function teardownLinuxHeadlessDisplay(
 	handle: HeadlessDisplayHandle | null,
 ): Promise<void> {
+	const recovered: HeadlessDisplayHandle[] = []
 	if (pendingHeadlessCreations.size > 0) {
 		for (const pending of [...pendingHeadlessCreations]) {
 			try {
@@ -295,23 +323,19 @@ export async function teardownLinuxHeadlessDisplay(
 						outputName,
 					}
 					activeHeadlessDisplays.set(headlessKey(discovered), discovered)
+					recovered.push(discovered)
 				}
 			} catch {}
 		}
 	}
-	if (!handle) return
-	try {
-		const [cmd, args] = getTeardownCommand(handle)
-		await execFileAsync(cmd, args, {
-			timeout: COMPOSITOR_TIMEOUT_MS,
-		})
-		activeHeadlessDisplays.delete(headlessKey(handle))
-		const label = handle.type === "hyprland" ? "Hyprland" : "Sway"
-		logger.info(`Removed ${label} headless output: ${handle.outputName}`)
-	} catch (err) {
-		logger.warn(
-			`Failed to teardown headless display (${handle.outputName}): ${err}`,
-		)
+	const handleKey = handle ? headlessKey(handle) : null
+	if (handle) {
+		await removeHeadlessOutput(handle)
+	}
+	for (const discovered of recovered) {
+		if (headlessKey(discovered) !== handleKey) {
+			await removeHeadlessOutput(discovered)
+		}
 	}
 }
 
