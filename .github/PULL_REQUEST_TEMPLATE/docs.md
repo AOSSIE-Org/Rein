@@ -25,7 +25,7 @@ Fixes #(issue number)
 - [ ] My PR addresses a single issue, fixes a single bug, or makes a single improvement.
 - [ ] Changes are clear, accurate, and easy to follow.
 - [ ] All links and formatting render properly in Markdown preview.
-- [ ] Only documentation files are modified (no unintended code changes).
+- [ ] Only documentation files, or comments in source files, are modified (no unintended code changes).
 - [ ] I have performed a self-review of my own code/changes.
 - [ ] My changes generate no new warnings or errors.
 - [ ] Once I submit my PR, CodeRabbit AI will automatically review it and I will address CodeRabbit's comments.
