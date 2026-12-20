@@ -29,6 +29,14 @@ Fixes #(issue number)
 - [ ] I have performed a self-review of my own code/changes.
 - [ ] My changes generate no new warnings or errors.
 - [ ] Once I submit my PR, CodeRabbit AI will automatically review it and I will address CodeRabbit's comments.
+- [ ] I have read the [Contributing Guidelines](https://github.com/AOSSIE-Org/Rein/blob/HEAD/CONTRIBUTING.md)
+- [ ] I have joined the [AOSSIE Discord](https://discord.com/invite/C8wHmwtczs) and I will share a link to this PR with the project maintainers there
+
+### Screenshots/Recordings
+<!-- Required if this change affects how a page renders (tables, images, diagrams, formatting). Optional otherwise. -->
+
+### Additional Notes
+<!-- Any extra context or notes for reviewers (optional). -->
 
 ⚠️ AI Notice - Important!
 We encourage contributors to use AI tools responsibly when creating Pull Requests. While AI can be a valuable aid, it is essential to ensure that your contributions meet the task requirements, build successfully, include relevant tests, and pass all linters. Submissions that do not meet these standards may be closed without warning to maintain the quality and integrity of the project. Please take the time to understand the changes you are proposing and their impact.
