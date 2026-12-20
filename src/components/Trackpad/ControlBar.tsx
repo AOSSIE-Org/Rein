@@ -10,6 +10,7 @@ import {
 	X,
 } from "lucide-react"
 import { t } from "@/utils/i18n"
+import { activationHandlers } from "./activationHandlers"
 
 interface ControlBarProps {
 	scrollMode: boolean
@@ -41,22 +42,6 @@ export const ControlBar: React.FC<ControlBarProps> = ({
 	buffer,
 	orientation = "horizontal",
 }) => {
-	const activationHandlers = (
-		action: () => void,
-	): Pick<
-		React.DOMAttributes<HTMLButtonElement>,
-		"onPointerDown" | "onClick"
-	> => ({
-		onPointerDown: (e) => {
-			e.preventDefault()
-			action()
-		},
-		onClick: (e) => {
-			// Keyboard and assistive activation dispatch a click without a pointer press.
-			if (e.detail === 0) action()
-		},
-	})
-
 	const getModifierLabel = () => {
 		switch (modifier) {
 			case "Active":
