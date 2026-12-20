@@ -90,11 +90,7 @@ export class WindowsInputInjector {
 		if (cfg.displayMode !== undefined) {
 			const isExt = cfg.displayMode === "extended"
 			const idx =
-				typeof cfg.monitorIndex === "number"
-					? cfg.monitorIndex
-					: isExt
-						? 1
-						: 0
+				typeof cfg.monitorIndex === "number" ? cfg.monitorIndex : isExt ? 1 : 0
 			return { isExtended: isExt, monitorIndex: idx }
 		}
 		if (typeof cfg.monitorIndex === "number") {
