@@ -15,6 +15,7 @@ import type {
 	SortBy,
 	SortOrder,
 } from "@/contexts/FileShareContext"
+import { snapshotPickedFile } from "@/utils/pickedFileSnapshot"
 
 const mockSetOverlayOpen = vi.fn()
 const mockSetSelectedItem = vi.fn()
@@ -45,6 +46,17 @@ let mockContextValue: {
 vi.mock("@/contexts/FileShareContext", () => ({
 	useFileShare: () => mockContextValue,
 }))
+
+vi.mock("@/utils/pickedFileSnapshot", async (importOriginal) => {
+	const actual =
+		await importOriginal<typeof import("@/utils/pickedFileSnapshot")>()
+	return {
+		...actual,
+		snapshotPickedFile: vi.fn(actual.snapshotPickedFile),
+	}
+})
+
+const mockSnapshotPickedFile = vi.mocked(snapshotPickedFile)
 
 const NOW = Date.now()
 const DAY = 24 * 60 * 60 * 1000
@@ -269,5 +281,146 @@ describe("FileShareOverlay", () => {
 		expect(uploadedFile.type).toBe("image/jpeg")
 		expect(uploadedFile.lastModified).toBe(1_700_000_000_000)
 		expect(await readFileText(uploadedFile)).toBe("android screenshot bytes")
+	})
+
+	it("shows a localized error and cleans up when snapshotting fails", async () => {
+		userAgentSpy.mockReturnValue(
+			"Mozilla/5.0 (Linux; Android 15; 23090RA98G) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Mobile Safari/537.36",
+		)
+		mockSnapshotPickedFile.mockRejectedValueOnce(new Error("read failed"))
+		const consoleErrorSpy = vi
+			.spyOn(console, "error")
+			.mockImplementation(() => {})
+		render(<FileShareOverlay />)
+
+		const input = document.getElementById(
+			"file-share-overlay-file-input",
+		) as HTMLInputElement
+		const file = new File(["unreadable"], "broken.jpg", {
+			type: "image/jpeg",
+		})
+		Object.defineProperty(input, "files", {
+			value: [file],
+			configurable: true,
+		})
+		let valueResetCount = 0
+		Object.defineProperty(input, "value", {
+			configurable: true,
+			get: () => "",
+			set: () => {
+				valueResetCount += 1
+			},
+		})
+		const uploadButton = screen.getByRole("button", {
+			name: "Upload",
+		}) as HTMLButtonElement
+
+		fireEvent.change(input)
+
+		await waitFor(() => {
+			expect(screen.getByRole("alert").textContent).toBe(
+				"Could not read the selected file. Please pick it again.",
+			)
+			expect(mockUploadFile).not.toHaveBeenCalled()
+			expect(uploadButton.disabled).toBe(false)
+			expect(valueResetCount).toBe(1)
+		})
+		consoleErrorSpy.mockRestore()
+	})
+
+	it("keeps upload disabled until all overlapping operations settle", async () => {
+		const resolvers: Array<(value: string) => void> = []
+		mockUploadFile.mockImplementation(
+			() =>
+				new Promise<string>((resolve) => {
+					resolvers.push(resolve)
+				}),
+		)
+		render(<FileShareOverlay />)
+
+		const input = document.getElementById(
+			"file-share-overlay-file-input",
+		) as HTMLInputElement
+		const file = new File(["picked"], "picked.txt", { type: "text/plain" })
+		Object.defineProperty(input, "files", {
+			value: [file],
+			configurable: true,
+		})
+		Object.defineProperty(input, "value", {
+			configurable: true,
+			get: () => "",
+			set: () => {},
+		})
+		const uploadButton = screen.getByRole("button", {
+			name: "Upload",
+		}) as HTMLButtonElement
+
+		fireEvent.change(input)
+		await waitFor(() => expect(mockUploadFile).toHaveBeenCalledTimes(1))
+		expect(uploadButton.disabled).toBe(true)
+
+		fireEvent.drop(screen.getByLabelText("File explorer drop zone"), {
+			dataTransfer: {
+				files: [new File(["dropped"], "dropped.txt", { type: "text/plain" })],
+			},
+		})
+		await waitFor(() => expect(mockUploadFile).toHaveBeenCalledTimes(2))
+		expect(uploadButton.disabled).toBe(true)
+
+		await act(async () => {
+			resolvers[1]("drop-id")
+		})
+		expect(uploadButton.disabled).toBe(true)
+
+		await act(async () => {
+			resolvers[0]("picker-id")
+		})
+		await waitFor(() => expect(uploadButton.disabled).toBe(false))
+	})
+
+	it("does not clear the input from an older picker operation", async () => {
+		const resolvers: Array<(value: string) => void> = []
+		mockUploadFile.mockImplementation(
+			() =>
+				new Promise<string>((resolve) => {
+					resolvers.push(resolve)
+				}),
+		)
+		render(<FileShareOverlay />)
+
+		const input = document.getElementById(
+			"file-share-overlay-file-input",
+		) as HTMLInputElement
+		let valueResetCount = 0
+		Object.defineProperty(input, "value", {
+			configurable: true,
+			get: () => "",
+			set: () => {
+				valueResetCount += 1
+			},
+		})
+		Object.defineProperty(input, "files", {
+			value: [new File(["first"], "first.txt", { type: "text/plain" })],
+			configurable: true,
+		})
+		fireEvent.change(input)
+		await waitFor(() => expect(mockUploadFile).toHaveBeenCalledTimes(1))
+
+		Object.defineProperty(input, "files", {
+			value: [new File(["second"], "second.txt", { type: "text/plain" })],
+			configurable: true,
+		})
+		fireEvent.change(input)
+		await waitFor(() => expect(mockUploadFile).toHaveBeenCalledTimes(2))
+
+		await act(async () => {
+			resolvers[0]("first-id")
+		})
+		expect(valueResetCount).toBe(0)
+
+		await act(async () => {
+			resolvers[1]("second-id")
+		})
+		await waitFor(() => expect(valueResetCount).toBe(1))
 	})
 })
