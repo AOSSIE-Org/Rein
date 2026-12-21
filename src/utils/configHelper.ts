@@ -19,6 +19,7 @@ export interface ServerConfig {
 	uploadDir?: string
 }
 let cachedConfig: ServerConfig | null = null
+let cachedUploadDir: { resolved: string; ensured: string } | null = null
 
 export function getUploadDir(): string {
 	const cfg = loadServerConfig()
@@ -26,8 +27,14 @@ export function getUploadDir(): string {
 	const rawDir = cfg.uploadDir?.trim() || defaultDir
 	const resolved = path.resolve(rawDir)
 
+	// Avoid repeating synchronous mkdirSync on every browse/upload request once ensured.
+	if (cachedUploadDir?.resolved === resolved) {
+		return cachedUploadDir.ensured
+	}
+
 	try {
 		fs.mkdirSync(resolved, { recursive: true })
+		cachedUploadDir = { resolved, ensured: resolved }
 		return resolved
 	} catch (err) {
 		console.warn(
@@ -37,6 +44,7 @@ export function getUploadDir(): string {
 		try {
 			const fallbackResolved = path.resolve(defaultDir)
 			fs.mkdirSync(fallbackResolved, { recursive: true })
+			cachedUploadDir = { resolved, ensured: fallbackResolved }
 			return fallbackResolved
 		} catch {
 			return resolved
@@ -153,4 +161,5 @@ export function saveServerConfig(partial: Partial<ServerConfig>): void {
 	})
 	fs.renameSync(tmpPath, writePath)
 	cachedConfig = null
+	cachedUploadDir = null
 }

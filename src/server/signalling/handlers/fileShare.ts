@@ -297,6 +297,74 @@ export async function handleFileUpload(
 	}
 }
 
+export const BROWSE_STAT_CONCURRENCY = 16
+
+function isNotFoundError(err: unknown): boolean {
+	return (
+		typeof err === "object" &&
+		err !== null &&
+		"code" in err &&
+		err.code === "ENOENT"
+	)
+}
+
+async function statDefaultDir(defaultDir: string): Promise<fs.Stats> {
+	try {
+		return await fs.promises.stat(defaultDir)
+	} catch (err) {
+		if (isNotFoundError(err)) {
+			await fs.promises.mkdir(defaultDir, { recursive: true })
+			return await fs.promises.stat(defaultDir)
+		}
+		throw err
+	}
+}
+
+async function resolveBrowseDirectory(
+	reqPath: string | null,
+	defaultDir: string,
+): Promise<string> {
+	let targetPath = reqPath ? path.resolve(reqPath) : defaultDir
+	let stat: fs.Stats
+
+	if (targetPath === defaultDir) {
+		stat = await statDefaultDir(defaultDir)
+	} else {
+		try {
+			stat = await fs.promises.stat(targetPath)
+		} catch {
+			targetPath = defaultDir
+			stat = await statDefaultDir(defaultDir)
+		}
+	}
+
+	return stat.isDirectory() ? targetPath : path.dirname(targetPath)
+}
+
+// Bound stat concurrency so large directories do not flood libuv or stall the event loop.
+async function mapWithConcurrency<T, R>(
+	items: readonly T[],
+	concurrency: number,
+	mapper: (item: T) => Promise<R | null>,
+): Promise<R[]> {
+	const results: R[] = []
+	let nextIndex = 0
+	const workerCount = Math.min(concurrency, items.length)
+
+	async function worker(): Promise<void> {
+		while (nextIndex < items.length) {
+			const currentIndex = nextIndex++
+			const mapped = await mapper(items[currentIndex])
+			if (mapped !== null) {
+				results.push(mapped)
+			}
+		}
+	}
+
+	await Promise.all(Array.from({ length: workerCount }, () => worker()))
+	return results
+}
+
 /** GET /api/files/browse?path=<dirPath>  — list host files and directories */
 export async function handleFileBrowse(
 	req: IncomingMessage,
@@ -314,43 +382,37 @@ export async function handleFileBrowse(
 	const sortOrder = parseSortOrder(url.searchParams.get("sortOrder"))
 	const defaultDir = getUploadDir()
 
-	let targetPath = reqPath ? path.resolve(reqPath) : defaultDir
-
-	if (!fs.existsSync(targetPath)) {
-		targetPath = defaultDir
-	}
-
 	try {
-		const stat = fs.statSync(targetPath)
-		if (!stat.isDirectory()) {
-			targetPath = path.dirname(targetPath)
-		}
+		const targetPath = await resolveBrowseDirectory(reqPath, defaultDir)
 
 		const entries = await fs.promises.readdir(targetPath, {
 			withFileTypes: true,
 		})
-		const items: DirectoryItem[] = []
-
-		for (const entry of entries) {
-			if (entry.name.startsWith(".")) continue
-
-			const fullPath = path.join(targetPath, entry.name)
-
-			try {
-				const entryStat = fs.statSync(fullPath)
-				const isDir = entry.isDirectory()
-				items.push({
-					name: entry.name,
-					path: fullPath,
-					isDir,
-					size: isDir ? 0 : entryStat.size,
-					mimeType: isDir ? "directory" : getMimeType(entry.name),
-					modifiedAt: entryStat.mtimeMs,
-				})
-			} catch {
-				// Skip unreadable files/symlinks
-			}
-		}
+		const visibleEntries = entries.filter(
+			(entry) => !entry.name.startsWith("."),
+		)
+		const items = await mapWithConcurrency(
+			visibleEntries,
+			BROWSE_STAT_CONCURRENCY,
+			async (entry): Promise<DirectoryItem | null> => {
+				const fullPath = path.join(targetPath, entry.name)
+				try {
+					const entryStat = await fs.promises.stat(fullPath)
+					const isDir = entryStat.isDirectory()
+					return {
+						name: entry.name,
+						path: fullPath,
+						isDir,
+						size: isDir ? 0 : entryStat.size,
+						mimeType: isDir ? "directory" : getMimeType(entry.name),
+						modifiedAt: entryStat.mtimeMs,
+					}
+				} catch {
+					// Skip unreadable files/symlinks
+					return null
+				}
+			},
+		)
 
 		const sortedItems = sortDirectoryItems(items, sortBy, sortOrder)
 
