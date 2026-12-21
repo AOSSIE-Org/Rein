@@ -106,6 +106,18 @@ describe("file upload names", () => {
 		expect(path.basename(res.body().path ?? "")).toBe("résumé.pdf")
 	})
 
+	it("keeps an escaped quote in the file name", async () => {
+		const res = await upload(`filename="a\\"b.txt"`)
+
+		expect(path.basename(res.body().path ?? "")).toBe('a"b.txt')
+	})
+
+	it("still strips a Windows path sent as the file name", async () => {
+		const res = await upload(`filename="C:\\Users\\me\\résumé.pdf"`)
+
+		expect(path.basename(res.body().path ?? "")).toBe("résumé.pdf")
+	})
+
 	it("keeps binary file data byte for byte", async () => {
 		const data = Buffer.from([0x00, 0xc3, 0xa9, 0xff, 0x80, 0x0d, 0x0a, 0x7f])
 		await upload(`filename="blob.bin"`, data)
@@ -118,6 +130,28 @@ describe("parseFilename", () => {
 	it("falls back to the plain filename when filename* is malformed", () => {
 		expect(
 			parseFilename(`form-data; filename="a.txt"; filename*=UTF-8''%E0%A4`),
+		).toBe("a.txt")
+	})
+
+	it("ignores filename* text inside a quoted plain filename", () => {
+		expect(
+			parseFilename(
+				`form-data; name="file"; filename="filename*=UTF-8''notes.txt"`,
+			),
+		).toBe("filename*=UTF-8''notes.txt")
+	})
+
+	it("keeps a semicolon inside a quoted filename", () => {
+		expect(parseFilename(`form-data; filename="report; final.pdf"`)).toBe(
+			"report; final.pdf",
+		)
+	})
+
+	it("reads the Content-Disposition line of a full header block", () => {
+		expect(
+			parseFilename(
+				`Content-Disposition: form-data; name="file"; filename="a.txt"\r\nContent-Type: text/plain`,
+			),
 		).toBe("a.txt")
 	})
 
