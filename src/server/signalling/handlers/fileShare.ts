@@ -146,6 +146,29 @@ function broadcastFileEvent(event: unknown): void {
 	}
 }
 
+/**
+ * Read the file name from a part's Content-Disposition header.
+ * Prefers the RFC 5987 `filename*=UTF-8''...` form when present.
+ */
+export function parseFilename(headerBlock: string): string | null {
+	const extended = headerBlock.match(/filename\*\s*=\s*([^;\r\n]+)/i)
+	if (extended) {
+		const value = extended[1].trim().replace(/^"|"$/g, "")
+		const parts = value.match(/^([\w-]+)'[^']*'(.*)$/)
+		if (parts && parts[1].toLowerCase() === "utf-8") {
+			try {
+				const decoded = decodeURIComponent(parts[2])
+				if (decoded) return decoded
+			} catch {
+				// Malformed percent-encoding: fall back to the plain filename.
+			}
+		}
+	}
+
+	const plain = headerBlock.match(/filename\s*=\s*"([^"]+)"/i)
+	return plain ? plain[1] : null
+}
+
 /** Parse a multipart/form-data body and return the first file field. */
 function parseMultipart(
 	req: IncomingMessage,
@@ -202,11 +225,14 @@ function parseMultipart(
 				const headerEnd = bodyStr.indexOf("\r\n\r\n", headerStart)
 				if (headerEnd === -1) throw new Error("Malformed multipart headers")
 
-				const headerBlock = bodyStr.slice(headerStart, headerEnd)
+				// bodyStr holds one character per byte, so these indexes are byte
+				// offsets. Decode the part headers as UTF-8: browsers send the
+				// file name as raw UTF-8 bytes, which latin1 would mangle.
+				const headerBlock = body
+					.subarray(headerStart, headerEnd)
+					.toString("utf8")
 
-				// Extract filename from Content-Disposition
-				const nameMatch = headerBlock.match(/filename="([^"]+)"/)
-				const name = nameMatch ? nameMatch[1] : "file"
+				const name = parseFilename(headerBlock) ?? "file"
 
 				// Extract Content-Type
 				const ctMatch = headerBlock.match(/Content-Type:\s*([^\r\n]+)/i)
