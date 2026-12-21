@@ -117,7 +117,8 @@ export function FileShareOverlay() {
 		uploadFile,
 	} = useFileShare()
 
-	const [uploading, setUploading] = useState(false)
+	const [activeOperations, setActiveOperations] = useState(0)
+	const [uploadError, setUploadError] = useState<string | null>(null)
 	const [dragging, setDragging] = useState(false)
 	const [searchQuery, setSearchQuery] = useState("")
 	const [prevPath, setPrevPath] = useState(currentPath)
@@ -136,12 +137,15 @@ export function FileShareOverlay() {
 	const dropZoneRef = useRef<HTMLDivElement>(null)
 	const filterRef = useRef<HTMLDivElement>(null)
 	const filterButtonRef = useRef<HTMLButtonElement>(null)
+	const pickerOperationIdRef = useRef(0)
+	const uploading = activeOperations > 0
 
 	useEffect(() => {
 		if (!overlayOpen) {
 			setSelectedItem(null)
 			setSearchQuery("")
 			setFilterOpen(false)
+			setUploadError(null)
 		}
 	}, [overlayOpen, setSelectedItem])
 
@@ -194,15 +198,12 @@ export function FileShareOverlay() {
 
 	const processFilesUpload = useCallback(
 		async (files: FileList | File[]) => {
-			setUploading(true)
 			try {
 				for (const file of Array.from(files)) {
 					await uploadFile(file)
 				}
 			} catch (err) {
 				console.error("Upload error:", err)
-			} finally {
-				setUploading(false)
 			}
 		},
 		[uploadFile],
@@ -212,9 +213,17 @@ export function FileShareOverlay() {
 		(e: React.DragEvent) => {
 			e.preventDefault()
 			setDragging(false)
-			if (e.dataTransfer.files.length) {
-				processFilesUpload(e.dataTransfer.files)
-			}
+			const files = e.dataTransfer.files
+			if (!files.length) return
+			setUploadError(null)
+			setActiveOperations((count) => count + 1)
+			void (async () => {
+				try {
+					await processFilesUpload(files)
+				} finally {
+					setActiveOperations((count) => Math.max(0, count - 1))
+				}
+			})()
 		},
 		[processFilesUpload],
 	)
@@ -225,7 +234,9 @@ export function FileShareOverlay() {
 			const files = Array.from(input.files ?? [])
 			if (!files.length) return
 
-			setUploading(true)
+			const operationId = ++pickerOperationIdRef.current
+			setUploadError(null)
+			setActiveOperations((count) => count + 1)
 			void (async () => {
 				try {
 					let preparedFiles = files
@@ -238,9 +249,14 @@ export function FileShareOverlay() {
 					await processFilesUpload(preparedFiles)
 				} catch (err) {
 					console.error("Upload error:", err)
+					if (pickerOperationIdRef.current === operationId) {
+						setUploadError(t("sendFile", "uploadReadError"))
+					}
 				} finally {
-					setUploading(false)
-					input.value = ""
+					setActiveOperations((count) => Math.max(0, count - 1))
+					if (pickerOperationIdRef.current === operationId) {
+						input.value = ""
+					}
 				}
 			})()
 		},
@@ -342,6 +358,15 @@ export function FileShareOverlay() {
 						</button>
 					</div>
 				</div>
+
+				{uploadError && (
+					<div
+						role="alert"
+						className="px-4 py-2 text-xs font-medium text-error bg-error/10 border-b border-error/20"
+					>
+						{uploadError}
+					</div>
+				)}
 
 				<div className="flex items-center gap-1.5 px-4 py-2.5 bg-base-200/50 border-b border-base-300 text-xs overflow-x-auto select-none">
 					<button
