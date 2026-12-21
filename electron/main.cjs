@@ -122,7 +122,7 @@ function startServer() {
 
     log(`Starting server: ${serverPath}`);
 
-    serverProcess = utilityProcess.fork(serverPath, [], {
+    const child = utilityProcess.fork(serverPath, [], {
       stdio: 'pipe',
       env: {
         ...process.env,
@@ -131,6 +131,7 @@ function startServer() {
         REIN_DATA_DIR: app.getPath('userData'),
       },
     });
+    serverProcess = child;
 
     let serverLog = '';
     const append = (chunk) => {
@@ -139,15 +140,16 @@ function startServer() {
       try { fs.appendFileSync(logPath, chunk); } catch (_) {}
     };
 
-    if (serverProcess.stdout) serverProcess.stdout.on('data', d => append(d.toString()));
-    if (serverProcess.stderr) serverProcess.stderr.on('data', d => append(d.toString()));
+    if (child.stdout) child.stdout.on('data', d => append(d.toString()));
+    if (child.stderr) child.stderr.on('data', d => append(d.toString()));
 
     // Track whether waitForServer has already signalled readiness so the exit
     // handler can distinguish a post-ready crash from a pre-ready crash.
     let ready = false;
 
-    serverProcess.on('exit', (code) => {
+    child.on('exit', (code) => {
       log(`Server exited with code ${code}`);
+      if (serverProcess === child) serverProcess = null;
       try {
         fs.writeFileSync(
           path.join(path.dirname(process.execPath), 'server-crash.log'),
@@ -201,8 +203,56 @@ app.whenReady().then(async () => {
   createWindow();
 });
 
+let shutdownPromise = null;
+let shutdownDone = false;
+
+function shutdownServerGracefully(timeoutMs = 2000) {
+  return new Promise((resolve) => {
+    if (!serverProcess) return resolve();
+    const proc = serverProcess;
+    serverProcess = null;
+
+    let done = false;
+    const finish = () => {
+      if (done) return;
+      done = true;
+      clearTimeout(timer);
+      resolve();
+    };
+
+    const timer = setTimeout(() => {
+      try { proc.kill(); } catch (_) {}
+      finish();
+    }, timeoutMs);
+
+    proc.once('exit', finish);
+    try {
+      if (typeof proc.postMessage === 'function') {
+        proc.postMessage({ type: 'shutdown' });
+      } else {
+        proc.kill();
+      }
+    } catch (_) {
+      try { proc.kill(); } catch (_) {}
+      finish();
+    }
+  });
+}
+
+app.on('before-quit', (event) => {
+  if (shutdownDone) return;
+  if (serverProcess || shutdownPromise) {
+    event.preventDefault();
+    if (!shutdownPromise) {
+      shutdownPromise = shutdownServerGracefully().finally(() => {
+        shutdownDone = true;
+        app.quit();
+      });
+    }
+  }
+});
+
 app.on('window-all-closed', () => {
-  if (serverProcess) serverProcess.kill();
   if (process.platform !== 'darwin') app.quit();
 });
 
