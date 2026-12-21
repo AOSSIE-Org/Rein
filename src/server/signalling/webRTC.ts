@@ -198,6 +198,15 @@ export class WebRTCManager {
 					if (dc.readyState === "open") dc.send(pong)
 					return
 				}
+				if (parsed.type === "media" && typeof parsed.paused === "boolean") {
+					if (session) {
+						session.mediaPaused = parsed.paused
+						logger.info(
+							`Media ${parsed.paused ? "paused" : "resumed"} for session: ${sessionId}`,
+						)
+					}
+					return
+				}
 				inputHandler.handleMessage(parsed as InputMessage).catch((err) => {
 					logger.error(`Input handler error [${sessionId}]: ${String(err)}`)
 				})
@@ -224,6 +233,7 @@ export class WebRTCManager {
 			sessionSseRes: null,
 			pendingEvents: [],
 			createdAt: Date.now(),
+			mediaPaused: false,
 		}
 		this.clients.set(sessionId, session)
 

@@ -15,6 +15,7 @@ export interface RtpClientSession {
 	videoTrack: Pick<ClientSession["videoTrack"], "writeRtp">
 	audioTrack: Pick<ClientSession["audioTrack"], "writeRtp">
 	bytesSent: number
+	mediaPaused?: boolean
 }
 
 /**
@@ -131,7 +132,7 @@ export class UdpSocketManager {
 			if (this.clients.size === 0) return
 
 			for (const client of this.clients.values()) {
-				if (!isClientReadyForMedia(client)) {
+				if (!isClientReadyForMedia(client) || client.mediaPaused) {
 					continue
 				}
 

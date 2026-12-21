@@ -186,4 +186,38 @@ describe("UdpSocketManager RTP forwarding", () => {
 		expect(healthyClient.bytesSent).toBe(packet.length)
 		expect(throwingClient.bytesSent).toBe(0)
 	})
+
+	it("skips RTP forwarding for mediaPaused sessions without affecting unpaused peers", async () => {
+		const pausedClient = makeSession("connected", "connected")
+		pausedClient.mediaPaused = true
+		const activeClient = makeSession("connected", "connected")
+
+		const clients = new Map<string, RtpClientSession>([
+			["paused-1", pausedClient],
+			["active-1", activeClient],
+		])
+
+		manager = new UdpSocketManager(clients)
+		await vi.waitFor(() => expect(sockets).toHaveLength(2))
+
+		const [videoSocket, audioSocket] = sockets
+		const videoPacket = Buffer.from([0x80, 0x60, 0x00, 0x01])
+		const audioPacket = Buffer.from([0x80, 0xef, 0x00, 0x02, 0xaa])
+
+		videoSocket.emit("message", videoPacket)
+		audioSocket.emit("message", audioPacket)
+
+		expect(pausedClient.videoTrack.writeRtp).not.toHaveBeenCalled()
+		expect(pausedClient.audioTrack.writeRtp).not.toHaveBeenCalled()
+		expect(pausedClient.bytesSent).toBe(0)
+
+		expect(activeClient.videoTrack.writeRtp).toHaveBeenCalledTimes(1)
+		expect(activeClient.audioTrack.writeRtp).toHaveBeenCalledTimes(1)
+		expect(activeClient.bytesSent).toBe(videoPacket.length + audioPacket.length)
+
+		pausedClient.mediaPaused = false
+		videoSocket.emit("message", videoPacket)
+		expect(pausedClient.videoTrack.writeRtp).toHaveBeenCalledTimes(1)
+		expect(pausedClient.bytesSent).toBe(videoPacket.length)
+	})
 })
