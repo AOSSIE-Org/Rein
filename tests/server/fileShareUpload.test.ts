@@ -1,0 +1,127 @@
+import { EventEmitter } from "node:events"
+import fs from "node:fs"
+import type { IncomingMessage, ServerResponse } from "node:http"
+import path from "node:path"
+import { Readable } from "node:stream"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import {
+	handleFileUpload,
+	parseFilename,
+} from "@/server/signalling/handlers/fileShare.ts"
+
+vi.mock("@/utils/configHelper.ts", () => ({
+	getUploadDir: () => "/tmp/rein-test-uploads",
+}))
+
+vi.mock("@/utils/logger.ts", () => ({
+	default: { info: vi.fn(), error: vi.fn(), warn: vi.fn(), debug: vi.fn() },
+}))
+
+const BOUNDARY = "X-BOUNDARY"
+
+/** Build an upload request whose part headers and data are raw bytes, as a browser sends them. */
+function uploadRequest(disposition: string, data: Buffer): IncomingMessage {
+	const body = Buffer.concat([
+		Buffer.from(`--${BOUNDARY}\r\n`),
+		Buffer.from(
+			`Content-Disposition: form-data; name="file"; ${disposition}\r\nContent-Type: application/octet-stream\r\n\r\n`,
+			"utf8",
+		),
+		data,
+		Buffer.from(`\r\n--${BOUNDARY}--\r\n`),
+	])
+	const req = Readable.from([body]) as unknown as IncomingMessage
+	Object.assign(req, {
+		url: "/api/files/upload",
+		headers: {
+			host: "localhost",
+			"content-type": `multipart/form-data; boundary=${BOUNDARY}`,
+		},
+		socket: { remoteAddress: "127.0.0.1" },
+	})
+	return req
+}
+
+class FakeResponse extends EventEmitter {
+	statusCode = 0
+	writes: string[] = []
+	writeHead(status: number) {
+		this.statusCode = status
+		return this
+	}
+	write(chunk: string) {
+		this.writes.push(String(chunk))
+		return true
+	}
+	end(chunk?: string) {
+		if (chunk) this.writes.push(String(chunk))
+	}
+	body(): { ok: boolean; path?: string } {
+		return JSON.parse(this.writes.join(""))
+	}
+}
+
+describe("file upload names", () => {
+	let writeFile: ReturnType<typeof vi.spyOn>
+
+	beforeEach(() => {
+		vi.spyOn(fs.promises, "mkdir").mockResolvedValue(undefined)
+		writeFile = vi.spyOn(fs.promises, "writeFile").mockResolvedValue(undefined)
+	})
+
+	afterEach(() => {
+		vi.restoreAllMocks()
+	})
+
+	async function upload(disposition: string, data = Buffer.from("hello")) {
+		const res = new FakeResponse()
+		await handleFileUpload(
+			uploadRequest(disposition, data),
+			res as unknown as ServerResponse,
+			"phone",
+		)
+		return res
+	}
+
+	it.each([
+		"résumé.pdf",
+		"Fotos März.jpg",
+		"मेरी फ़ाइल.txt",
+		"ഫയൽ.png",
+		"写真.jpeg",
+		"party 🎉.mp4",
+	])("keeps the UTF-8 file name %s", async (name) => {
+		const res = await upload(`filename="${name}"`)
+
+		expect(res.statusCode).toBe(200)
+		expect(path.basename(res.body().path ?? "")).toBe(name)
+		expect(path.basename(String(writeFile.mock.calls[0][0]))).toBe(name)
+	})
+
+	it("decodes an RFC 5987 filename* parameter", async () => {
+		const res = await upload(
+			`filename="resume.pdf"; filename*=UTF-8''r%C3%A9sum%C3%A9.pdf`,
+		)
+
+		expect(path.basename(res.body().path ?? "")).toBe("résumé.pdf")
+	})
+
+	it("keeps binary file data byte for byte", async () => {
+		const data = Buffer.from([0x00, 0xc3, 0xa9, 0xff, 0x80, 0x0d, 0x0a, 0x7f])
+		await upload(`filename="blob.bin"`, data)
+
+		expect(Buffer.compare(writeFile.mock.calls[0][1] as Buffer, data)).toBe(0)
+	})
+})
+
+describe("parseFilename", () => {
+	it("falls back to the plain filename when filename* is malformed", () => {
+		expect(
+			parseFilename(`form-data; filename="a.txt"; filename*=UTF-8''%E0%A4`),
+		).toBe("a.txt")
+	})
+
+	it("returns null when the part has no file name", () => {
+		expect(parseFilename(`form-data; name="file"`)).toBeNull()
+	})
+})
