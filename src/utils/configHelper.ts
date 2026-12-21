@@ -18,8 +18,14 @@ export interface ServerConfig {
 	version?: string
 	uploadDir?: string
 }
+export const UPLOAD_DIR_FALLBACK_RETRY_MS = 30_000
+
 let cachedConfig: ServerConfig | null = null
-let cachedUploadDir: { resolved: string; ensured: string } | null = null
+let cachedUploadDir: {
+	resolved: string
+	ensured: string
+	retryAt: number | null
+} | null = null
 
 export function getUploadDir(): string {
 	const cfg = loadServerConfig()
@@ -27,14 +33,18 @@ export function getUploadDir(): string {
 	const rawDir = cfg.uploadDir?.trim() || defaultDir
 	const resolved = path.resolve(rawDir)
 
-	// Avoid repeating synchronous mkdirSync on every browse/upload request once ensured.
-	if (cachedUploadDir?.resolved === resolved) {
+	// Avoid repeating synchronous mkdirSync on every browse/upload request once ensured,
+	// while letting cached fallbacks retry once the cooldown expires.
+	if (
+		cachedUploadDir?.resolved === resolved &&
+		(cachedUploadDir.retryAt === null || Date.now() < cachedUploadDir.retryAt)
+	) {
 		return cachedUploadDir.ensured
 	}
 
 	try {
 		fs.mkdirSync(resolved, { recursive: true })
-		cachedUploadDir = { resolved, ensured: resolved }
+		cachedUploadDir = { resolved, ensured: resolved, retryAt: null }
 		return resolved
 	} catch (err) {
 		console.warn(
@@ -44,7 +54,11 @@ export function getUploadDir(): string {
 		try {
 			const fallbackResolved = path.resolve(defaultDir)
 			fs.mkdirSync(fallbackResolved, { recursive: true })
-			cachedUploadDir = { resolved, ensured: fallbackResolved }
+			cachedUploadDir = {
+				resolved,
+				ensured: fallbackResolved,
+				retryAt: Date.now() + UPLOAD_DIR_FALLBACK_RETRY_MS,
+			}
 			return fallbackResolved
 		} catch {
 			return resolved

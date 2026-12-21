@@ -15,6 +15,7 @@ describe("getUploadDir", () => {
 	})
 
 	afterEach(() => {
+		vi.useRealTimers()
 		vi.restoreAllMocks()
 		if (prevDataDir === undefined) {
 			delete process.env.REIN_DATA_DIR
@@ -113,5 +114,89 @@ describe("getUploadDir", () => {
 		expect(
 			mkdirSpy.mock.calls.filter(([dir]) => String(dir) === fallbackDir),
 		).toHaveLength(1)
+	})
+
+	it("invalidates cached fallback when saving the same uploadDir again", async () => {
+		const fakeHome = path.join(tempRoot, "home")
+		vi.spyOn(os, "homedir").mockReturnValue(fakeHome)
+		vi.spyOn(console, "warn").mockImplementation(() => {})
+		const recoverableDir = path.resolve(path.join(tempRoot, "recoverable-save"))
+		const fallbackDir = path.resolve(
+			path.join(fakeHome, "Downloads", "ReinShared"),
+		)
+
+		const { getUploadDir, saveServerConfig } = await import(
+			"@/utils/configHelper.ts"
+		)
+		saveServerConfig({ uploadDir: recoverableDir })
+
+		const origMkdirSync = fs.mkdirSync.bind(fs)
+		const mkdirSpy = vi
+			.spyOn(fs, "mkdirSync")
+			.mockImplementation((target, options) => {
+				if (String(target) === recoverableDir) {
+					throw new Error("EACCES")
+				}
+				return origMkdirSync(target, options)
+			})
+
+		expect(getUploadDir()).toBe(fallbackDir)
+		expect(getUploadDir()).toBe(fallbackDir)
+
+		mkdirSpy.mockRestore()
+		saveServerConfig({ uploadDir: recoverableDir })
+
+		expect(getUploadDir()).toBe(recoverableDir)
+		expect(fs.existsSync(recoverableDir)).toBe(true)
+	})
+
+	it("automatically retries and recovers a cached fallback after the retry window", async () => {
+		vi.useFakeTimers()
+		vi.setSystemTime(new Date("2026-01-01T00:00:00.000Z"))
+
+		const fakeHome = path.join(tempRoot, "home")
+		vi.spyOn(os, "homedir").mockReturnValue(fakeHome)
+		vi.spyOn(console, "warn").mockImplementation(() => {})
+		const recoverableDir = path.resolve(path.join(tempRoot, "recoverable-ttl"))
+		const fallbackDir = path.resolve(
+			path.join(fakeHome, "Downloads", "ReinShared"),
+		)
+
+		const { UPLOAD_DIR_FALLBACK_RETRY_MS, getUploadDir, saveServerConfig } =
+			await import("@/utils/configHelper.ts")
+		saveServerConfig({ uploadDir: recoverableDir })
+
+		let shouldFail = true
+		const origMkdirSync = fs.mkdirSync.bind(fs)
+		const mkdirSpy = vi
+			.spyOn(fs, "mkdirSync")
+			.mockImplementation((target, options) => {
+				if (shouldFail && String(target) === recoverableDir) {
+					throw new Error("EACCES")
+				}
+				return origMkdirSync(target, options)
+			})
+
+		expect(getUploadDir()).toBe(fallbackDir)
+		expect(getUploadDir()).toBe(fallbackDir)
+		expect(
+			mkdirSpy.mock.calls.filter(([dir]) => String(dir) === recoverableDir),
+		).toHaveLength(1)
+
+		// Even once creatable, requests within the cooldown use the cached fallback.
+		shouldFail = false
+		vi.advanceTimersByTime(UPLOAD_DIR_FALLBACK_RETRY_MS - 1)
+		expect(getUploadDir()).toBe(fallbackDir)
+		expect(
+			mkdirSpy.mock.calls.filter(([dir]) => String(dir) === recoverableDir),
+		).toHaveLength(1)
+
+		// After the cooldown elapses, the configured path is retried and cached on success.
+		vi.advanceTimersByTime(1)
+		expect(getUploadDir()).toBe(recoverableDir)
+		expect(getUploadDir()).toBe(recoverableDir)
+		expect(
+			mkdirSpy.mock.calls.filter(([dir]) => String(dir) === recoverableDir),
+		).toHaveLength(2)
 	})
 })
