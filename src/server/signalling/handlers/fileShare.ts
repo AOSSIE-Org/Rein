@@ -147,14 +147,60 @@ function broadcastFileEvent(event: unknown): void {
 }
 
 /**
+ * Split the parameters of a Content-Disposition value, honouring quoted
+ * strings so that `;` or `filename*=` inside a quoted name stays part of it.
+ * Only `\"` is unescaped: other backslashes are kept, since some clients send
+ * Windows paths such as `C:\Users\a.txt` unescaped.
+ */
+function parseDispositionParams(value: string): Map<string, string> {
+	const params = new Map<string, string>()
+	let i = value.indexOf(";")
+	while (i !== -1 && i < value.length) {
+		i++ // skip ";"
+		const eq = value.indexOf("=", i)
+		const nextSemi = value.indexOf(";", i)
+		if (eq === -1 || (nextSemi !== -1 && nextSemi < eq)) {
+			i = nextSemi
+			continue
+		}
+		const name = value.slice(i, eq).trim().toLowerCase()
+		let j = eq + 1
+		while (value[j] === " " || value[j] === "\t") j++
+		let paramValue = ""
+		if (value[j] === '"') {
+			j++
+			while (j < value.length && value[j] !== '"') {
+				if (value[j] === "\\" && value[j + 1] === '"') {
+					paramValue += '"'
+					j += 2
+				} else {
+					paramValue += value[j]
+					j++
+				}
+			}
+			j++ // skip closing quote
+			i = value.indexOf(";", j)
+		} else {
+			const end = value.indexOf(";", j)
+			paramValue = (end === -1 ? value.slice(j) : value.slice(j, end)).trim()
+			i = end
+		}
+		if (name && !params.has(name)) params.set(name, paramValue)
+	}
+	return params
+}
+
+/**
  * Read the file name from a part's Content-Disposition header.
  * Prefers the RFC 5987 `filename*=UTF-8''...` form when present.
  */
 export function parseFilename(headerBlock: string): string | null {
-	const extended = headerBlock.match(/filename\*\s*=\s*([^;\r\n]+)/i)
+	const line = headerBlock.match(/^\s*content-disposition:([^\r\n]*)/im)
+	const params = parseDispositionParams(line ? line[1] : headerBlock)
+
+	const extended = params.get("filename*")
 	if (extended) {
-		const value = extended[1].trim().replace(/^"|"$/g, "")
-		const parts = value.match(/^([\w-]+)'[^']*'(.*)$/)
+		const parts = extended.match(/^([\w-]+)'[^']*'(.*)$/)
 		if (parts && parts[1].toLowerCase() === "utf-8") {
 			try {
 				const decoded = decodeURIComponent(parts[2])
@@ -165,8 +211,7 @@ export function parseFilename(headerBlock: string): string | null {
 		}
 	}
 
-	const plain = headerBlock.match(/filename\s*=\s*"([^"]+)"/i)
-	return plain ? plain[1] : null
+	return params.get("filename") || null
 }
 
 /** Parse a multipart/form-data body and return the first file field. */
