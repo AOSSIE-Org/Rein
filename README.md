@@ -269,6 +269,8 @@ gst-launch-1.0 --version
 
 ### Quick Start
 
+You need [Node.js](https://nodejs.org/) v22.12.0 or later (required by the project dependencies) and npm (comes with Node.js). Contributors are expected to have access to both Windows and Linux (on bare metal or in a VM) for cross-platform validation.
+
 1. Install GStreamer for your platform (see [Prerequisites: GStreamer](#prerequisites-gstreamer) above).
 
 2. Install Node.js dependencies:
@@ -367,3 +369,47 @@ The architecture separates the browser-based client from the host-side services,
 For a deeper look at the architecture, communication flow, WebRTC,
 screen capture, input handling, and platform-specific implementation,
 see the **[Rein Wiki](../../wiki)**.
+
+---
+
+## Contributing
+
+Please read the [AOSSIE contribution guide](./CONTRIBUTING.md). Rein adds these rules:
+
+**Platform scope:** Windows and Linux are the supported host platforms. Limit issues and pull requests to supported host platforms and the browser client.
+
+### Tests and Code Style
+
+Rein uses Vitest for tests and [Biome](https://biomejs.dev/) for formatting and linting. Before submitting a PR:
+
+```bash
+npm run test       # run tests
+npm run typecheck  # type-check (tsc --noEmit)
+npm run check      # format & lint
+npm run check:fix  # auto-fix formatting & linting issues
+```
+
+- **Priority:** simplicity, modularity, and realtime behavior (i.e. failure over delay).
+- Avoid hardcoded values.
+- Maintain type safety; avoid `any` when possible.
+- If your PR adds a new feature or behavior, add it to the functionality checklist in the PR template.
+
+### Issue Assignment
+
+- One contributor per issue, unless labeled `Open to All` or specified otherwise.
+- Do not ask for assignment. If an issue has no PR activity for 2+ days, and you have the clarity to handle it, share your approach under the issue and begin.
+- Authors can immediately start working on the issues they open.
+- Avoid working on issues assigned to someone, even if they are inactive.
+- Check for existing PRs before starting, as some PRs don't mention the related issue.
+- Check pinned issues for issues needing immediate attention.
+- Avoid working on issues labeled as "questions" unless there is a justified urgent need.
+- Locked issues are mainly for GSoC, aiming for working prototypes before going ahead with a defined approach. Share the prototype/video in the Discord channel for feedback.
+- Mark duplicate issues and PRs, and reference the original ones.
+
+### AI Use
+
+- Understand the project beyond what an LLM can provide. PR count matters less than real understanding. Do not let LLMs define the "how".
+- Avoid LLM-suggested bounties.
+- Be careful when addressing changes suggested by CodeRabbit, as they can be problematic.
+
+We are looking for long-term maintainers, not just GSoC participants. Initiative and the ability to guide others matter.
