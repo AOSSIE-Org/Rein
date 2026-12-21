@@ -13,10 +13,14 @@ import {
 } from "../../utils/fileShareGrouping"
 import { t } from "../../utils/i18n"
 import {
+	isAndroidChromium,
+	snapshotPickedFile,
+} from "../../utils/pickedFileSnapshot"
+import {
 	Upload,
 	X,
 	Folder,
-	File,
+	File as FileIcon,
 	FileText,
 	FileImage,
 	FileVideo,
@@ -91,7 +95,7 @@ function ItemIcon({ item, size = 20 }: { item: DirectoryItem; size?: number }) {
 		return <FileText size={size} className="text-info shrink-0" />
 	if (mime.includes("archive") || mime.includes("zip"))
 		return <Archive size={size} className="text-error shrink-0" />
-	return <File size={size} className="opacity-60 shrink-0" />
+	return <FileIcon size={size} className="opacity-60 shrink-0" />
 }
 
 export function FileShareOverlay() {
@@ -217,10 +221,28 @@ export function FileShareOverlay() {
 
 	const handleFileInput = useCallback(
 		(e: React.ChangeEvent<HTMLInputElement>) => {
-			if (e.target.files?.length) {
-				processFilesUpload(e.target.files)
-				e.target.value = ""
-			}
+			const input = e.target
+			const files = Array.from(input.files ?? [])
+			if (!files.length) return
+
+			setUploading(true)
+			void (async () => {
+				try {
+					let preparedFiles = files
+					if (isAndroidChromium(navigator.userAgent)) {
+						preparedFiles = []
+						for (const file of files) {
+							preparedFiles.push(await snapshotPickedFile(file))
+						}
+					}
+					await processFilesUpload(preparedFiles)
+				} catch (err) {
+					console.error("Upload error:", err)
+				} finally {
+					setUploading(false)
+					input.value = ""
+				}
+			})()
 		},
 		[processFilesUpload],
 	)
