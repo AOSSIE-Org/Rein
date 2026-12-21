@@ -2,6 +2,7 @@ import { EventEmitter } from "node:events"
 import { Agent, createServer, request as httpRequest } from "node:http"
 import type { IncomingMessage, ServerResponse } from "node:http"
 import type { Socket } from "node:net"
+import os from "node:os"
 import { PassThrough } from "node:stream"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 
@@ -306,6 +307,24 @@ describe("requireAuth", () => {
 		const req = fakeReq({
 			remote: "127.0.0.1",
 			headers: { host: "localhost:3000", origin: "http://localhost:3000" },
+		})
+		expect(auth(req)).toBe(true)
+	})
+
+	it("allows access by the machine's own hostname", () => {
+		// Opening Rein as http://<machine-name>:port must not 403 on the Host check.
+		const req = fakeReq({
+			remote: "127.0.0.1",
+			headers: { host: os.hostname() },
+		})
+		expect(auth(req)).toBe(true)
+	})
+
+	it("treats a default port on Host as same-origin with a portless Origin", () => {
+		// URL parsing drops :80 from the Origin; Host keeps it — these are equivalent.
+		const req = fakeReq({
+			remote: "127.0.0.1",
+			headers: { host: "localhost:80", origin: "http://localhost" },
 		})
 		expect(auth(req)).toBe(true)
 	})

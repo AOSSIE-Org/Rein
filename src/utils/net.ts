@@ -54,6 +54,12 @@ export function getAuthHeaders(authToken?: string): Record<string, string> {
 function getAllowedHostnames(): Set<string> {
 	const names = new Set<string>(["localhost", "127.0.0.1", "::1", "[::1]"])
 
+	// The machine's own hostname, so opening Rein by machine name (not just
+	// localhost/IP) still passes the Host check.
+	try {
+		names.add(os.hostname().toLowerCase())
+	} catch {}
+
 	const ifaces = os.networkInterfaces()
 	for (const list of Object.values(ifaces)) {
 		if (!list) continue
@@ -106,12 +112,18 @@ export function isSameOrigin(
 ): boolean {
 	if (!originHeader) return true
 	if (originHeader === "null") return false // opaque origin (file://, sandboxed iframe)
-	let originAuthority: string
+	let originUrl: URL
 	try {
-		originAuthority = new URL(originHeader).host.toLowerCase()
+		originUrl = new URL(originHeader)
 	} catch {
 		return false
 	}
-	const host = (hostHeader ?? "").trim().toLowerCase()
+	// URL parsing drops the scheme's default port from the Origin (http://localhost
+	// has no :80), while a Host header keeps it. Strip the matching default port
+	// from Host so equivalent authorities compare equal; a differing port still fails.
+	const originAuthority = originUrl.host.toLowerCase()
+	const defaultPort = originUrl.protocol === "https:" ? ":443" : ":80"
+	let host = (hostHeader ?? "").trim().toLowerCase()
+	if (host.endsWith(defaultPort)) host = host.slice(0, -defaultPort.length)
 	return originAuthority === host && isAllowedHost(hostHeader)
 }
