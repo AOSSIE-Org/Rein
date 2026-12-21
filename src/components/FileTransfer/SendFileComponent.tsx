@@ -142,6 +142,7 @@ export function FileShareOverlay() {
 
 	useEffect(() => {
 		if (!overlayOpen) {
+			pickerOperationIdRef.current += 1
 			setSelectedItem(null)
 			setSearchQuery("")
 			setFilterOpen(false)

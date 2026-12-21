@@ -378,6 +378,50 @@ describe("FileShareOverlay", () => {
 		await waitFor(() => expect(uploadButton.disabled).toBe(false))
 	})
 
+	it("does not show a read error from an operation closed before it settled", async () => {
+		userAgentSpy.mockReturnValue(
+			"Mozilla/5.0 (Linux; Android 15; 23090RA98G) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Mobile Safari/537.36",
+		)
+		let rejectSnapshot!: (reason?: unknown) => void
+		mockSnapshotPickedFile.mockImplementationOnce(
+			() =>
+				new Promise<File>((_, reject) => {
+					rejectSnapshot = reject
+				}),
+		)
+		const consoleErrorSpy = vi
+			.spyOn(console, "error")
+			.mockImplementation(() => {})
+		const { rerender } = render(<FileShareOverlay />)
+
+		const input = document.getElementById(
+			"file-share-overlay-file-input",
+		) as HTMLInputElement
+		Object.defineProperty(input, "files", {
+			value: [new File(["pending"], "pending.jpg", { type: "image/jpeg" })],
+			configurable: true,
+		})
+		Object.defineProperty(input, "value", {
+			configurable: true,
+			get: () => "",
+			set: () => {},
+		})
+		fireEvent.change(input)
+		await waitFor(() => expect(mockSnapshotPickedFile).toHaveBeenCalledTimes(1))
+
+		mockContextValue = { ...mockContextValue, overlayOpen: false }
+		rerender(<FileShareOverlay />)
+		await act(async () => {
+			rejectSnapshot(new Error("read failed"))
+		})
+
+		mockContextValue = { ...mockContextValue, overlayOpen: true }
+		rerender(<FileShareOverlay />)
+		expect(screen.queryByRole("alert")).toBeNull()
+		expect(mockUploadFile).not.toHaveBeenCalled()
+		consoleErrorSpy.mockRestore()
+	})
+
 	it("does not clear the input from an older picker operation", async () => {
 		const resolvers: Array<(value: string) => void> = []
 		mockUploadFile.mockImplementation(
