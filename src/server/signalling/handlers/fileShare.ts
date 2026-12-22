@@ -255,7 +255,8 @@ export async function handleFileUpload(
 		let safeName = path.basename(normalizedName)
 		if (process.platform === "win32") {
 			// Windows programs can't open names that end in a dot or space.
-			safeName = safeName.replace(/[. ]+$/, "")
+			// The lookbehind keeps this fast for names with long runs of dots.
+			safeName = safeName.replace(/(?<![. ])[. ]+$/, "")
 		}
 		if (!safeName || safeName === "." || safeName === "..") {
 			json(res, 400, { ok: false, error: "Invalid file name" })
