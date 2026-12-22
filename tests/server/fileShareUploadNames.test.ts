@@ -68,6 +68,9 @@ describe("upload file names on a Windows host", () => {
 		["what? <a|b> *.txt", "what_ _a_b_ _.txt"],
 		["C:\\Users\\me\\notes.txt", "notes.txt"],
 		["plain name.txt", "plain name.txt"],
+		["notes.", "notes"],
+		["notes ", "notes"],
+		["what?. .", "what_"],
 	])("saves %s as %s with its contents", async (sent, saved) => {
 		const result = await upload(sent)
 
@@ -77,7 +80,7 @@ describe("upload file names on a Windows host", () => {
 		expect(fs.readFileSync(result.path, "utf8")).toBe("hello")
 	})
 
-	it("still rejects a name that is only a parent folder", async () => {
-		expect(await upload("..")).toMatchObject({ status: 400, ok: false })
+	it.each(["..", "docs/..", "..."])("rejects %s", async (sent) => {
+		expect(await upload(sent)).toMatchObject({ status: 400, ok: false })
 	})
 })

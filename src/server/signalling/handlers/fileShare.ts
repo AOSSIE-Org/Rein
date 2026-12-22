@@ -252,7 +252,11 @@ export async function handleFileUpload(
 			// Windows can't store these; it saves "10:30.txt" as an empty file "10".
 			normalizedName = normalizedName.replace(/[<>:"|?*]/g, "_")
 		}
-		const safeName = path.basename(normalizedName)
+		let safeName = path.basename(normalizedName)
+		if (process.platform === "win32") {
+			// Windows programs can't open names that end in a dot or space.
+			safeName = safeName.replace(/[. ]+$/, "")
+		}
 		if (!safeName || safeName === "." || safeName === "..") {
 			json(res, 400, { ok: false, error: "Invalid file name" })
 			return
