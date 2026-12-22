@@ -289,13 +289,15 @@ function TrackpadPage() {
 		}
 
 		if (inputType === "deleteContentBackward" || val.length === 0) {
-			broadcastMessage({ type: "key", key: "backspace" })
+			if (modifier !== "Release") handleModifier("backspace")
+			else broadcastMessage({ type: "key", key: "backspace" })
 			resetInput()
 			return
 		}
 
 		if (inputType === "insertLineBreak" || inputType === "insertParagraph") {
-			broadcastMessage({ type: "key", key: "enter" })
+			if (modifier !== "Release") handleModifier("enter")
+			else broadcastMessage({ type: "key", key: "enter" })
 			resetInput()
 			return
 		}
@@ -344,12 +346,6 @@ function TrackpadPage() {
 	const handleKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
 		const key = e.key.toLowerCase()
 
-		if (key === "enter") {
-			broadcastMessage({ type: "key", key: "enter" })
-			if (hiddenInputRef.current) hiddenInputRef.current.value = " "
-			return
-		}
-
 		if (modifier !== "Release") {
 			if (key === "escape") {
 				e.preventDefault()
@@ -362,6 +358,12 @@ function TrackpadPage() {
 				handleModifier(key)
 				return
 			}
+		}
+
+		if (key === "enter") {
+			broadcastMessage({ type: "key", key: "enter" })
+			if (hiddenInputRef.current) hiddenInputRef.current.value = " "
+			return
 		}
 
 		if (
