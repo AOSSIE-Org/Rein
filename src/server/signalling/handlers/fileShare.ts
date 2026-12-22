@@ -247,7 +247,11 @@ export async function handleFileUpload(
 
 		const uploadDir = getUploadDir()
 		// Normalize Windows slashes and extract safe basename
-		const normalizedName = name.replace(/\\/g, "/")
+		let normalizedName = name.replace(/\\/g, "/")
+		if (process.platform === "win32") {
+			// Windows can't store these; it saves "10:30.txt" as an empty file "10".
+			normalizedName = normalizedName.replace(/[<>:"|?*]/g, "_")
+		}
 		const safeName = path.basename(normalizedName)
 		if (!safeName || safeName === "." || safeName === "..") {
 			json(res, 400, { ok: false, error: "Invalid file name" })
