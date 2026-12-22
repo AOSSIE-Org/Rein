@@ -1,11 +1,18 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { WebRTCManager } from "@/server/signalling/webRTC.ts"
+import type { ClientSession } from "@/server/signalling/handlers/sessionStore.ts"
 
 const HANDSHAKE_TIMEOUT_MS = 30_000
 
-const { logger, peers } = vi.hoisted(() => ({
+const { logger, peers, localDescription } = vi.hoisted(() => ({
 	logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn() },
 	peers: [] as unknown[],
+	// Lets one test hold setLocalDescription pending and settle it by hand.
+	localDescription: {
+		controlled: false,
+		resolve: null as (() => void) | null,
+		reject: null as ((reason?: unknown) => void) | null,
+	},
 }))
 
 vi.mock("@/utils/logger.ts", () => ({ default: logger }))
@@ -63,9 +70,16 @@ vi.mock("werift", () => {
 		async createOffer() {
 			return { type: "offer", sdp: "v=0" }
 		}
-		async setLocalDescription() {
-			this.setIce("checking")
-			this.setIce("completed")
+		setLocalDescription() {
+			if (!localDescription.controlled) {
+				this.setIce("checking")
+				this.setIce("completed")
+				return Promise.resolve()
+			}
+			return new Promise<void>((resolve, reject) => {
+				localDescription.resolve = resolve
+				localDescription.reject = reject
+			})
 		}
 		close() {
 			this.connectionState = "closed"
@@ -89,7 +103,11 @@ vi.mock("werift", () => {
 	return { RTCPeerConnection, MediaStreamTrack, RTCRtpCodecParameters }
 })
 
-type FakePeer = { connect(): void; close(): void }
+type FakePeer = {
+	connect(): void
+	close(): void
+	onIceCandidate: { execute(candidate: unknown): void }
+}
 
 const timeoutWarning = (sessionId: string) =>
 	`WebRTC handshake timed out for session: ${sessionId}`
@@ -106,6 +124,9 @@ describe("WebRTCManager handshake watchdog", () => {
 	beforeEach(() => {
 		vi.useFakeTimers()
 		peers.length = 0
+		localDescription.controlled = false
+		localDescription.resolve = null
+		localDescription.reject = null
 		logger.info.mockClear()
 		logger.warn.mockClear()
 		logger.error.mockClear()
@@ -162,4 +183,46 @@ describe("WebRTCManager handshake watchdog", () => {
 			expect(logger.warn).not.toHaveBeenCalled()
 		},
 	)
+
+	it("returns the offer while the local description is pending, keeps candidates buffered for SSE, and cleans up when setting it later fails", async () => {
+		localDescription.controlled = true
+
+		// handleOffer must resolve although setLocalDescription has not settled:
+		// ICE gathering is streamed over SSE and must not block the offer response.
+		const { sessionId, peer } = await openSession(manager)
+		expect(localDescription.resolve).not.toBeNull()
+
+		// A candidate gathered while the local description is pending still
+		// reaches the session's SSE buffer instead of being dropped.
+		peer.onIceCandidate.execute({
+			toJSON: () => ({
+				candidate: "candidate:1 1 UDP 1 127.0.0.1 5000 typ host",
+				sdpMid: "0",
+				sdpMLineIndex: 0,
+			}),
+		})
+		const clients = (
+			manager as unknown as { clients: Map<string, ClientSession> }
+		).clients
+		expect(clients.get(sessionId)?.pendingEvents).toEqual([
+			{
+				type: "ice",
+				candidate: {
+					candidate: "candidate:1 1 UDP 1 127.0.0.1 5000 typ host",
+					sdpMid: "0",
+					sdpMLineIndex: 0,
+				},
+			},
+		])
+
+		// A later rejection removes the session and clears the handshake timer.
+		localDescription.reject?.(new Error("gathering failed"))
+		await vi.advanceTimersByTimeAsync(0)
+
+		expect(clients.has(sessionId)).toBe(false)
+		expect(vi.getTimerCount()).toBe(0)
+		expect(logger.error).toHaveBeenCalledWith(
+			expect.stringContaining("Failed to set local description"),
+		)
+	})
 })
