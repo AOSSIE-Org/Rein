@@ -118,6 +118,13 @@ describe("file upload names", () => {
 		expect(path.basename(res.body().path ?? "")).toBe("résumé.pdf")
 	})
 
+	it("refuses a part header far larger than any real one", async () => {
+		const res = await upload(`filename="a.txt"${";".repeat(20_000)}`)
+
+		expect(res.statusCode).toBe(400)
+		expect(writeFile).not.toHaveBeenCalled()
+	})
+
 	it("keeps binary file data byte for byte", async () => {
 		const data = Buffer.from([0x00, 0xc3, 0xa9, 0xff, 0x80, 0x0d, 0x0a, 0x7f])
 		await upload(`filename="blob.bin"`, data)
@@ -153,6 +160,18 @@ describe("parseFilename", () => {
 				`Content-Disposition: form-data; name="file"; filename="a.txt"\r\nContent-Type: text/plain`,
 			),
 		).toBe("a.txt")
+	})
+
+	it("reads an escaped backslash before the closing quote", () => {
+		expect(parseFilename(`form-data; filename="a\\\\"; name="x"`)).toBe("a\\")
+	})
+
+	it("parses a header full of empty parameters in linear time", () => {
+		const header = `form-data; filename="a.txt"${";".repeat(1_000_000)}`
+		const started = performance.now()
+
+		expect(parseFilename(header)).toBe("a.txt")
+		expect(performance.now() - started).toBeLessThan(500)
 	})
 
 	it("returns null when the part has no file name", () => {
