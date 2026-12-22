@@ -83,6 +83,7 @@ export class WebRTCManager {
 		remoteAddress: string | undefined,
 		authHeader: string | undefined,
 		queryToken: string | null,
+		options?: { inputOnly?: boolean },
 	): Promise<
 		| { ok: true; sessionId: string; offer: RTCSessionDescriptionInit }
 		| { ok: false; status: number; error: string }
@@ -120,11 +121,15 @@ export class WebRTCManager {
 			},
 		})
 
-		const videoTrack = new MediaStreamTrack({ kind: "video" })
-		pc.addTrack(videoTrack)
+		const videoTrack = options?.inputOnly
+			? null
+			: new MediaStreamTrack({ kind: "video" })
+		if (videoTrack) pc.addTrack(videoTrack)
 
-		const audioTrack = new MediaStreamTrack({ kind: "audio" })
-		pc.addTrack(audioTrack)
+		const audioTrack = options?.inputOnly
+			? null
+			: new MediaStreamTrack({ kind: "audio" })
+		if (audioTrack) pc.addTrack(audioTrack)
 
 		// Errors that fire synchronously during InputHandler construction or initial
 		// health checks arrive before this session exists in this.clients.

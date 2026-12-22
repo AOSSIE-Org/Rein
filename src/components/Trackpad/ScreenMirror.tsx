@@ -254,7 +254,7 @@ export const ScreenMirror = ({
 			/>
 
 			{/* Standby Loading UI */}
-			{!trackActive && (
+			{!trackActive && !(paused && status === "connected") && (
 				<div className="absolute inset-0 flex flex-col items-center justify-center text-gray-400 gap-4 bg-base-300">
 					<div className="loading loading-spinner loading-lg text-primary" />
 					<div className="text-center px-6">
@@ -263,7 +263,7 @@ export const ScreenMirror = ({
 					</div>
 				</div>
 			)}
-			{paused && trackActive && (
+			{paused && (trackActive || status === "connected") && (
 				<div className="absolute inset-0 z-20 flex flex-col items-center justify-center gap-3 bg-base-200 transition-opacity duration-300">
 					<span className="text-base-content">
 						<ScreenShareOff className="size-12" />

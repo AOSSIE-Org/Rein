@@ -148,16 +148,16 @@ describe("UdpSocketManager RTP forwarding", () => {
 		audioSocket.emit("message", audioPacket)
 
 		for (const active of [connected, completedIce]) {
-			expect(active.videoTrack.writeRtp).toHaveBeenCalledTimes(1)
-			expect(active.videoTrack.writeRtp).toHaveBeenCalledWith(videoPacket)
-			expect(active.audioTrack.writeRtp).toHaveBeenCalledTimes(1)
-			expect(active.audioTrack.writeRtp).toHaveBeenCalledWith(audioPacket)
+			expect(active.videoTrack?.writeRtp).toHaveBeenCalledTimes(1)
+			expect(active.videoTrack?.writeRtp).toHaveBeenCalledWith(videoPacket)
+			expect(active.audioTrack?.writeRtp).toHaveBeenCalledTimes(1)
+			expect(active.audioTrack?.writeRtp).toHaveBeenCalledWith(audioPacket)
 			expect(active.bytesSent).toBe(videoPacket.length + audioPacket.length)
 		}
 
 		for (const inactive of [preDtlsConnecting, fresh, disconnected, failed]) {
-			expect(inactive.videoTrack.writeRtp).not.toHaveBeenCalled()
-			expect(inactive.audioTrack.writeRtp).not.toHaveBeenCalled()
+			expect(inactive.videoTrack?.writeRtp).not.toHaveBeenCalled()
+			expect(inactive.audioTrack?.writeRtp).not.toHaveBeenCalled()
 			expect(inactive.bytesSent).toBe(0)
 		}
 	})
@@ -166,9 +166,11 @@ describe("UdpSocketManager RTP forwarding", () => {
 		const throwingClient = makeSession("connected", "connected")
 		const healthyClient = makeSession("connected", "connected")
 
-		throwingClient.videoTrack.writeRtp = vi.fn(() => {
-			throw new Error("Track write failed")
-		})
+		if (throwingClient.videoTrack) {
+			throwingClient.videoTrack.writeRtp = vi.fn(() => {
+				throw new Error("Track write failed")
+			})
+		}
 
 		const clients = new Map<string, RtpClientSession>([
 			["throwing-1", throwingClient],
@@ -182,7 +184,7 @@ describe("UdpSocketManager RTP forwarding", () => {
 		const packet = Buffer.from([0x80, 0x60, 0x00, 0x01])
 
 		expect(() => videoSocket.emit("message", packet)).not.toThrow()
-		expect(healthyClient.videoTrack.writeRtp).toHaveBeenCalledWith(packet)
+		expect(healthyClient.videoTrack?.writeRtp).toHaveBeenCalledWith(packet)
 		expect(healthyClient.bytesSent).toBe(packet.length)
 		expect(throwingClient.bytesSent).toBe(0)
 	})

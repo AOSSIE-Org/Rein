@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from "react"
 import { useConnection } from "../contexts/ConnectionProvider"
 import { t } from "../utils/i18n"
+import { getLocalStorageItem } from "../utils/safeLocalStorage"
 
 interface UseWebRtcStreamOptions {
 	token: string | null
@@ -446,10 +447,15 @@ export function useWebRtcStream({ token }: UseWebRtcStreamOptions) {
 		;(async () => {
 			try {
 				// Step 1: request an offer from the server
+				const inputOnly = getLocalStorageItem("rein_mirror_paused") === "true"
 				const { sessionId: sid, offer } = await signalingPost<{
 					sessionId: string
 					offer: RTCSessionDescriptionInit
-				}>("/api/rtc/offer", token, {})
+				}>(
+					inputOnly ? "/api/rtc/offer?inputOnly=1" : "/api/rtc/offer",
+					token,
+					{},
+				)
 
 				if (isDisposed || isRetryingRef.current || terminalErrorRef.current) {
 					signalingDelete("/api/rtc/session", token, { sessionId: sid })
