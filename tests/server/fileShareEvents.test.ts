@@ -32,11 +32,18 @@ function loopbackRequest(
 	return req
 }
 
-function multipartUpload(name: string): IncomingMessage {
+function multipartUpload(
+	name: string,
+	content: Buffer = Buffer.from("hello"),
+): IncomingMessage {
 	const boundary = "X-BOUNDARY"
-	const body = Buffer.from(
-		`--${boundary}\r\nContent-Disposition: form-data; name="file"; filename="${name}"\r\nContent-Type: text/plain\r\n\r\nhello\r\n--${boundary}--\r\n`,
-	)
+	const body = Buffer.concat([
+		Buffer.from(
+			`--${boundary}\r\nContent-Disposition: form-data; name="file"; filename="${name}"\r\nContent-Type: text/plain\r\n\r\n`,
+		),
+		content,
+		Buffer.from(`\r\n--${boundary}--\r\n`),
+	])
 	const req = Readable.from([body]) as unknown as IncomingMessage
 	Object.assign(req, {
 		url: "/api/files/upload",
@@ -93,6 +100,40 @@ function remove(fileId: string) {
 		asResponse(res),
 	)
 }
+
+describe("file upload parsing", () => {
+	afterEach(() => vi.restoreAllMocks())
+
+	it("saves the exact bytes without turning the whole body into a string", async () => {
+		const writeFile = vi
+			.spyOn(fs.promises, "writeFile")
+			.mockResolvedValue(undefined)
+		vi.spyOn(fs.promises, "mkdir").mockResolvedValue(undefined)
+
+		// Every byte value, plus line breaks and dashes that resemble a boundary.
+		const content = Buffer.concat([
+			Buffer.from(Array.from({ length: 256 }, (_, i) => i)),
+			Buffer.from("\r\n\r\n--X-BOUND\r\n"),
+			Buffer.alloc(4096, 0xff),
+		])
+		const toStringSpy = vi.spyOn(Buffer.prototype, "toString")
+		const res = new FakeResponse()
+		await handleFileUpload(
+			multipartUpload("bytes.bin", content),
+			asResponse(res),
+			"phone",
+		)
+		const longest = Math.max(
+			0,
+			...toStringSpy.mock.results.map((r) => String(r.value).length),
+		)
+		toStringSpy.mockRestore()
+
+		expect(res.statusCode).toBe(200)
+		expect(content.equals(writeFile.mock.calls[0][1] as Buffer)).toBe(true)
+		expect(longest).toBeLessThan(content.length)
+	})
+})
 
 describe("file share event stream", () => {
 	const streams: FakeResponse[] = []

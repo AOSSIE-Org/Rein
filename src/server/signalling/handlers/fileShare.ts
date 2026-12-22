@@ -191,18 +191,19 @@ function parseMultipart(
 		req.on("end", () => {
 			if (aborted) return
 			try {
+				// Search the bytes, not a string copy: a body near MAX_FILE_BYTES is
+				// longer than the longest string Node can create.
 				const body = Buffer.concat(chunks)
-				const bodyStr = body.toString("binary")
 
 				// Find the first part header block
-				const firstBoundaryIdx = bodyStr.indexOf(boundary)
+				const firstBoundaryIdx = body.indexOf(boundary)
 				if (firstBoundaryIdx === -1) throw new Error("Malformed multipart body")
 
 				const headerStart = firstBoundaryIdx + boundary.length + 2 // skip \r\n
-				const headerEnd = bodyStr.indexOf("\r\n\r\n", headerStart)
+				const headerEnd = body.indexOf("\r\n\r\n", headerStart)
 				if (headerEnd === -1) throw new Error("Malformed multipart headers")
 
-				const headerBlock = bodyStr.slice(headerStart, headerEnd)
+				const headerBlock = body.toString("latin1", headerStart, headerEnd)
 
 				// Extract filename from Content-Disposition
 				const nameMatch = headerBlock.match(/filename="([^"]+)"/)
@@ -216,8 +217,8 @@ function parseMultipart(
 
 				// Extract binary data (between header end and next boundary)
 				const dataStart = headerEnd + 4 // skip \r\n\r\n
-				const nextBoundary = bodyStr.indexOf(`\r\n${boundary}`, dataStart)
-				const dataEnd = nextBoundary !== -1 ? nextBoundary : bodyStr.length
+				const nextBoundary = body.indexOf(`\r\n${boundary}`, dataStart)
+				const dataEnd = nextBoundary !== -1 ? nextBoundary : body.length
 
 				const data = body.slice(dataStart, dataEnd)
 				resolve({ name, mimeType, data })
