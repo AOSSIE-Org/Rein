@@ -86,6 +86,8 @@ const fileStore = new Map<string, SharedFile>()
 const notifyClients = new Set<ServerResponse>()
 
 const MAX_FILE_BYTES = 512 * 1024 * 1024 // 512 MB hard ceiling
+// Part headers are a few hundred bytes in practice; refuse anything far larger.
+const MAX_PART_HEADER_BYTES = 16 * 1024
 
 class PayloadTooLargeError extends Error {
 	constructor() {
@@ -147,43 +149,46 @@ function broadcastFileEvent(event: unknown): void {
 }
 
 /**
- * Split the parameters of a Content-Disposition value, honouring quoted
- * strings so that `;` or `filename*=` inside a quoted name stays part of it.
- * Only `\"` is unescaped: other backslashes are kept, since some clients send
- * Windows paths such as `C:\Users\a.txt` unescaped.
+ * Split the parameters of a Content-Disposition value in one left-to-right
+ * pass, honouring quoted strings so that `;` or `filename*=` inside a quoted
+ * name stays part of it. Inside quotes `\"` becomes `"` and `\\` becomes
+ * `\`; any other backslash is kept, since some clients send Windows paths
+ * such as `C:\Users\a.txt` unescaped. Each character is read once, so a
+ * malformed header costs time proportional to its length.
  */
 function parseDispositionParams(value: string): Map<string, string> {
 	const params = new Map<string, string>()
+	const len = value.length
+	// The first segment is the disposition type ("form-data"), not a parameter.
 	let i = value.indexOf(";")
-	while (i !== -1 && i < value.length) {
+	if (i === -1) return params
+	while (i < len) {
 		i++ // skip ";"
-		const eq = value.indexOf("=", i)
-		const nextSemi = value.indexOf(";", i)
-		if (eq === -1 || (nextSemi !== -1 && nextSemi < eq)) {
-			i = nextSemi
-			continue
-		}
-		const name = value.slice(i, eq).trim().toLowerCase()
-		let j = eq + 1
-		while (value[j] === " " || value[j] === "\t") j++
+		const nameStart = i
+		while (i < len && value[i] !== "=" && value[i] !== ";") i++
+		if (i >= len || value[i] === ";") continue // no "=": skip this segment
+		const name = value.slice(nameStart, i).trim().toLowerCase()
+		i++ // skip "="
+		while (value[i] === " " || value[i] === "\t") i++
 		let paramValue = ""
-		if (value[j] === '"') {
-			j++
-			while (j < value.length && value[j] !== '"') {
-				if (value[j] === "\\" && value[j + 1] === '"') {
-					paramValue += '"'
-					j += 2
+		if (value[i] === '"') {
+			i++
+			while (i < len && value[i] !== '"') {
+				const next = value[i + 1]
+				if (value[i] === "\\" && (next === '"' || next === "\\")) {
+					paramValue += next
+					i += 2
 				} else {
-					paramValue += value[j]
-					j++
+					paramValue += value[i]
+					i++
 				}
 			}
-			j++ // skip closing quote
-			i = value.indexOf(";", j)
+			i++ // skip closing quote
+			while (i < len && value[i] !== ";") i++
 		} else {
-			const end = value.indexOf(";", j)
-			paramValue = (end === -1 ? value.slice(j) : value.slice(j, end)).trim()
-			i = end
+			const valueStart = i
+			while (i < len && value[i] !== ";") i++
+			paramValue = value.slice(valueStart, i).trim()
 		}
 		if (name && !params.has(name)) params.set(name, paramValue)
 	}
@@ -268,7 +273,8 @@ function parseMultipart(
 
 				const headerStart = firstBoundaryIdx + boundary.length + 2 // skip \r\n
 				const headerEnd = bodyStr.indexOf("\r\n\r\n", headerStart)
-				if (headerEnd === -1) throw new Error("Malformed multipart headers")
+				if (headerEnd === -1 || headerEnd - headerStart > MAX_PART_HEADER_BYTES)
+					throw new Error("Malformed multipart headers")
 
 				// bodyStr holds one character per byte, so these indexes are byte
 				// offsets. Decode the part headers as UTF-8: browsers send the
