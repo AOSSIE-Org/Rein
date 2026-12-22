@@ -35,6 +35,13 @@ function GamepadPage() {
 	}, [urlToken])
 
 	const { status, send } = useRemoteConnection()
+	const [mirrorPaused, setMirrorPaused] = useState<boolean>(
+		() => getLocalStorageItem("rein_mirror_paused") === "true",
+	)
+	const [audioMuted, setAudioMuted] = useState<boolean>(
+		() => getLocalStorageItem("rein_audio_muted") === "true",
+	)
+
 	const {
 		trackActive,
 		videoStream,
@@ -42,14 +49,7 @@ function GamepadPage() {
 		errorHandle,
 		connecting,
 		reconnect,
-	} = useWebRtcStream({ token })
-
-	const [mirrorPaused, setMirrorPaused] = useState<boolean>(
-		() => getLocalStorageItem("rein_mirror_paused") === "true",
-	)
-	const [audioMuted, setAudioMuted] = useState<boolean>(
-		() => getLocalStorageItem("rein_audio_muted") === "true",
-	)
+	} = useWebRtcStream({ token, inputOnly: mirrorPaused })
 
 	useEffect(() => {
 		const onStorage = (e: StorageEvent) => {

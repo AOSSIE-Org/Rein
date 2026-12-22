@@ -3,10 +3,10 @@
 import { useCallback, useEffect, useRef, useState } from "react"
 import { useConnection } from "../contexts/ConnectionProvider"
 import { t } from "../utils/i18n"
-import { getLocalStorageItem } from "../utils/safeLocalStorage"
 
 interface UseWebRtcStreamOptions {
 	token: string | null
+	inputOnly?: boolean
 }
 
 const MAX_RETRIES = 5
@@ -89,7 +89,10 @@ function getLocalizedErrorTitle(errorType?: string): string {
 // Hook
 // ---------------------------------------------------------------------------
 
-export function useWebRtcStream({ token }: UseWebRtcStreamOptions) {
+export function useWebRtcStream({
+	token,
+	inputOnly = false,
+}: UseWebRtcStreamOptions) {
 	const [trackActive, setTrackActive] = useState(false)
 	const [videoStream, setVideoStream] = useState<MediaStream | null>(null)
 	const [error, setError] = useState<string | null>(null)
@@ -307,6 +310,10 @@ export function useWebRtcStream({ token }: UseWebRtcStreamOptions) {
 			}
 			if (dcUnordered && dcOrdered) {
 				registerDataChannel(dcUnordered, dcOrdered)
+				if (inputOnly) {
+					setConnecting(false)
+					retryCountRef.current = 0
+				}
 			}
 		}
 
@@ -447,7 +454,6 @@ export function useWebRtcStream({ token }: UseWebRtcStreamOptions) {
 		;(async () => {
 			try {
 				// Step 1: request an offer from the server
-				const inputOnly = getLocalStorageItem("rein_mirror_paused") === "true"
 				const { sessionId: sid, offer } = await signalingPost<{
 					sessionId: string
 					offer: RTCSessionDescriptionInit
@@ -604,6 +610,7 @@ export function useWebRtcStream({ token }: UseWebRtcStreamOptions) {
 		}
 	}, [
 		token,
+		inputOnly,
 		registerDataChannel,
 		handleNetworkFailure,
 		reconnectAttempt,

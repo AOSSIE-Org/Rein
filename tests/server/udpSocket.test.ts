@@ -188,4 +188,35 @@ describe("UdpSocketManager RTP forwarding", () => {
 		expect(healthyClient.bytesSent).toBe(packet.length)
 		expect(throwingClient.bytesSent).toBe(0)
 	})
+
+	it("skips input-only clients with null tracks while forwarding to ready media clients", async () => {
+		const inputOnlyClient: RtpClientSession = {
+			...makeSession("connected", "connected"),
+			videoTrack: null,
+			audioTrack: null,
+		}
+		const mediaClient = makeSession("connected", "connected")
+
+		const clients = new Map<string, RtpClientSession>([
+			["input-only-1", inputOnlyClient],
+			["media-1", mediaClient],
+		])
+
+		manager = new UdpSocketManager(clients)
+		await vi.waitFor(() => expect(sockets).toHaveLength(2))
+
+		const [videoSocket, audioSocket] = sockets
+		const videoPacket = Buffer.from([0x80, 0x60, 0x00, 0x01])
+		const audioPacket = Buffer.from([0x80, 0x6f, 0x00, 0x02])
+
+		videoSocket.emit("message", videoPacket)
+		audioSocket.emit("message", audioPacket)
+
+		expect(inputOnlyClient.bytesSent).toBe(0)
+		expect(mediaClient.videoTrack?.writeRtp).toHaveBeenCalledTimes(1)
+		expect(mediaClient.videoTrack?.writeRtp).toHaveBeenCalledWith(videoPacket)
+		expect(mediaClient.audioTrack?.writeRtp).toHaveBeenCalledTimes(1)
+		expect(mediaClient.audioTrack?.writeRtp).toHaveBeenCalledWith(audioPacket)
+		expect(mediaClient.bytesSent).toBe(videoPacket.length + audioPacket.length)
+	})
 })
