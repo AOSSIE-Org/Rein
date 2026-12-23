@@ -257,7 +257,8 @@ export function attachSignalingRoutes(server: any): void {
 
 			if (pathname === "/api/host/status" && req.method === "GET") {
 				if (!requireAuth(req, res)) return
-				const inputHealth = probeInputInjector()
+				// The gamepad is optional, so it is reported but not part of "healthy".
+				const { gamepad, ...inputHealth } = probeInputInjector()
 				const gstProbe = probeGstreamer()
 				const gstError = gstManager?.getLastError() ?? null
 				const isGstRunning = gstManager?.isRunning() ?? false
@@ -273,6 +274,7 @@ export function attachSignalingRoutes(server: any): void {
 					healthy: inputHealth.ok && gstOk && udpOk,
 					checks: {
 						inputDevice: inputHealth,
+						...(gamepad ? { gamepad } : {}),
 						gstreamer: {
 							ok: gstOk,
 							error: gstError || gstProbe.error,
