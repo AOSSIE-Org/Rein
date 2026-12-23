@@ -316,27 +316,6 @@ export const ScreenMirror = ({
 					{(retryAttempt > 0 || isRetryingNow) && (
 						// Keep the button above the z-10 gesture overlay so taps reach it.
 						<div className="relative z-20 flex flex-col items-center gap-2.5 mt-1">
-							{maxRetries > 0 && (
-								<div className="flex items-center gap-1.5" aria-hidden="true">
-									{Array.from({ length: maxRetries }, (_, index) => {
-										const step = index + 1
-										const isCurrent = step === retryAttempt && !isRetryingNow
-										const isPast = step < retryAttempt
-										return (
-											<span
-												key={step}
-												className={`h-2 rounded-full transition-all duration-300 ${
-													isCurrent
-														? "w-5 bg-primary motion-safe:animate-pulse"
-														: isPast
-															? "w-2 bg-primary/70"
-															: "w-2 bg-base-content/20"
-												}`}
-											/>
-										)
-									})}
-								</div>
-							)}
 							<p
 								className="min-h-5 text-sm text-primary font-medium tabular-nums"
 								aria-live="polite"
