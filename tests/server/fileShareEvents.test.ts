@@ -4,6 +4,7 @@ import type { IncomingMessage, ServerResponse } from "node:http"
 import { Readable } from "node:stream"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import {
+	closeFileShareEventClients,
 	handleFileDelete,
 	handleFileDownload,
 	handleFileEvents,
@@ -254,5 +255,18 @@ describe("file share event stream", () => {
 		expect(JSON.parse(res.writes.join(""))).toEqual({
 			error: "File not found on disk",
 		})
+	})
+
+	it("closes active event streams and clears keep-alive timers via closeFileShareEventClients", async () => {
+		const res = connect()
+		expect(vi.getTimerCount()).toBe(1)
+
+		closeFileShareEventClients()
+		expect(res.ended).toBe(true)
+		expect(vi.getTimerCount()).toBe(0)
+
+		const eventsBefore = res.events().length
+		await upload("after-shutdown.txt")
+		expect(res.events()).toHaveLength(eventsBefore)
 	})
 })

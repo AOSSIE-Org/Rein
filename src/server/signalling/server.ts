@@ -27,7 +27,12 @@ import {
 import { getSystemClipboard, setSystemClipboard } from "../clipboard.ts"
 
 //routes
-import { handleSessions, handleLatency, handleLogs } from "./handlers/debug.ts"
+import {
+	closeDebugSseClients,
+	handleSessions,
+	handleLatency,
+	handleLogs,
+} from "./handlers/debug.ts"
 import {
 	handleOffer,
 	handleAnswer,
@@ -36,6 +41,7 @@ import {
 	handleSessionDelete,
 } from "./handlers/rtc.ts"
 import {
+	closeFileShareEventClients,
 	handleFileUpload,
 	handleFileBrowse,
 	handleFileList,
@@ -52,7 +58,15 @@ let webrtcManager: WebRTCManager | null = null
 let hostStatus: "stopped" | "starting" | "running" | "error" = "stopped"
 const lastReportedLatencyMs: { current: number | null } = { current: null }
 let signalingAttached = false
+let shuttingDown = false
+let lifecycleEpoch = 0
 let lifecyclePromise: Promise<void> = Promise.resolve()
+
+function rejectIfShuttingDown(res: ServerResponse): boolean {
+	if (!shuttingDown) return false
+	json(res, 503, { error: "Server is shutting down" })
+	return true
+}
 
 // ---------------------------------------------------------------------------
 // SSE log transport
@@ -143,6 +157,7 @@ export function attachSignalingRoutes(server: any): void {
 	const httpServer = server.httpServer || server
 	if (!storedHttpServer) registerShutdownHandlers()
 	storedHttpServer = httpServer
+	shuttingDown = false
 
 	try {
 		// Run initial health probes to log any setup issues upfront
@@ -201,20 +216,27 @@ export function attachSignalingRoutes(server: any): void {
 			// Host lifecycle  GET/POST /api/host/*
 			if (pathname === "/api/host/start" && req.method === "POST") {
 				if (!requireAuth(req, res)) return
-				if (hostStatus === "running") {
+				if (rejectIfShuttingDown(res)) return
+				if (hostStatus === "running" || hostStatus === "starting") {
 					json(res, 200, { status: getEffectiveHostStatus() })
 					return
 				}
+				const epoch = ++lifecycleEpoch
+				hostStatus = "starting"
 				lifecyclePromise = lifecyclePromise
 					.then(async () => {
-						hostStatus = "starting"
+						if (shuttingDown || epoch !== lifecycleEpoch) return
 						if (!gstManager) gstManager = createGstManager()
 						await gstManager.start()
-						hostStatus = "running"
+						if (epoch === lifecycleEpoch && !shuttingDown) {
+							hostStatus = "running"
+						}
 					})
 					.catch((err) => {
 						logger.error(`Failed to start GStreamer: ${err}`)
-						hostStatus = "error"
+						if (epoch === lifecycleEpoch && !shuttingDown) {
+							hostStatus = "error"
+						}
 					})
 				json(res, 200, { status: getEffectiveHostStatus() })
 				return
@@ -222,12 +244,16 @@ export function attachSignalingRoutes(server: any): void {
 
 			if (pathname === "/api/host/stop" && req.method === "POST") {
 				if (!requireAuth(req, res)) return
+				const epoch = ++lifecycleEpoch
+				hostStatus = "stopped"
 				lifecyclePromise = lifecyclePromise
 					.then(async () => {
-						hostStatus = "stopped"
 						if (gstManager) {
 							await gstManager.stop()
 							gstManager = null
+						}
+						if (epoch === lifecycleEpoch) {
+							hostStatus = "stopped"
 						}
 					})
 					.then(() => {
@@ -242,14 +268,17 @@ export function attachSignalingRoutes(server: any): void {
 
 			if (pathname === "/api/host/restart" && req.method === "POST") {
 				if (!requireAuth(req, res)) return
+				if (rejectIfShuttingDown(res)) return
 				restartServer()
 					.then(() =>
 						json(res, 200, { ok: true, status: getEffectiveHostStatus() }),
 					)
 					.catch((err) =>
-						json(res, 500, {
+						json(res, shuttingDown ? 503 : 500, {
 							ok: false,
-							error: `Failed to restart server: ${String(err)}`,
+							error: shuttingDown
+								? "Server is shutting down"
+								: `Failed to restart server: ${String(err)}`,
 						}),
 					)
 				return
@@ -528,6 +557,7 @@ export function attachSignalingRoutes(server: any): void {
 			}
 
 			if (pathname === "/api/debug/logs" && req.method === "GET") {
+				if (rejectIfShuttingDown(res)) return
 				handleLogs(req, res, debugDeps)
 				return
 			}
@@ -564,6 +594,7 @@ export function attachSignalingRoutes(server: any): void {
 			}
 
 			if (pathname === "/api/files/events" && req.method === "GET") {
+				if (rejectIfShuttingDown(res)) return
 				handleFileEvents(req, res)
 				return
 			}
@@ -599,14 +630,61 @@ export function attachSignalingRoutes(server: any): void {
 	}
 }
 
-export async function stopServer() {
+export async function stopServer(): Promise<void> {
+	shuttingDown = true
 	signalingAttached = false
-	if (webrtcManager) await webrtcManager.shutdown()
-	if (gstManager) await gstManager.stop()
+	const epoch = ++lifecycleEpoch
+	hostStatus = "stopped"
+
+	// Close SSE streams immediately so httpServer.close() is not blocked behind queued lifecycle work.
+	closeDebugSseClients(sseClients)
+	closeFileShareEventClients()
+
+	const stop = lifecyclePromise.then(async () => {
+		if (epoch === lifecycleEpoch) {
+			hostStatus = "stopped"
+		}
+		closeDebugSseClients(sseClients)
+		closeFileShareEventClients()
+
+		const errors: unknown[] = []
+		if (webrtcManager) {
+			try {
+				await webrtcManager.shutdown()
+				webrtcManager = null
+			} catch (err) {
+				errors.push(err)
+			}
+		}
+		if (gstManager) {
+			try {
+				await gstManager.stop()
+				gstManager = null
+			} catch (err) {
+				errors.push(err)
+			}
+		}
+		if (errors.length === 1) throw errors[0]
+		if (errors.length > 1) {
+			throw new AggregateError(errors, "Failed to stop server cleanly")
+		}
+	})
+	lifecyclePromise = stop.catch(() => undefined)
+	return stop
 }
 
 export async function restartServer(): Promise<void> {
+	if (shuttingDown) {
+		throw new Error("Server is shutting down")
+	}
+	const epoch = ++lifecycleEpoch
 	const restart = lifecyclePromise.then(async () => {
+		if (shuttingDown) {
+			throw new Error("Server is shutting down")
+		}
+		if (epoch !== lifecycleEpoch) {
+			throw new Error("Server restart superseded")
+		}
 		logger.info("Executing full server engine restart...")
 		hostStatus = "starting"
 		clearInputInjectorProbeCache()
@@ -632,14 +710,25 @@ export async function restartServer(): Promise<void> {
 		// 200ms pause ensures OS releases bound UDP sockets (5004/5005) completely
 		await new Promise((resolve) => setTimeout(resolve, 200))
 
+		if (shuttingDown) {
+			throw new Error("Server is shutting down")
+		}
+		if (epoch !== lifecycleEpoch) {
+			throw new Error("Server restart superseded")
+		}
+
 		try {
 			webrtcManager = new WebRTCManager(getHostDiagnostics)
 			gstManager = createGstManager()
 			await gstManager.start()
-			hostStatus = "running"
+			if (epoch === lifecycleEpoch && !shuttingDown) {
+				hostStatus = "running"
+			}
 			logger.info("Server engine successfully restarted")
 		} catch (err) {
-			hostStatus = "error"
+			if (epoch === lifecycleEpoch && !shuttingDown) {
+				hostStatus = "error"
+			}
 			logger.error(`Failed to start server engine during restart: ${err}`)
 			throw err
 		}
