@@ -148,12 +148,22 @@ function broadcastFileEvent(event: unknown): void {
 	}
 }
 
+// After a `\"`, the end of the header or `; name=` means the backslash was a
+// raw one (browsers do not escape it) and the quote closes the value.
+const NEXT_PARAM = /\s*(?:$|;\s*[\w!#$%&'*+.^`|~-]+\*?\s*=)/y
+
+function closesValue(value: string, from: number): boolean {
+	NEXT_PARAM.lastIndex = from
+	return NEXT_PARAM.test(value)
+}
+
 /**
  * Split the parameters of a Content-Disposition value in one left-to-right
  * pass, honouring quoted strings so that `;` or `filename*=` inside a quoted
  * name stays part of it. Inside quotes `\"` becomes `"` and `\\` becomes
  * `\`; any other backslash is kept, since some clients send Windows paths
- * such as `C:\Users\a.txt` unescaped. Each character is read once, so a
+ * such as `C:\Users\a.txt` unescaped. A `\"` right before `; name=` or the
+ * end of the header is read as a raw backslash and the closing quote. A
  * malformed header costs time proportional to its length.
  */
 function parseDispositionParams(value: string): Map<string, string> {
@@ -175,7 +185,10 @@ function parseDispositionParams(value: string): Map<string, string> {
 			i++
 			while (i < len && value[i] !== '"') {
 				const next = value[i + 1]
-				if (value[i] === "\\" && (next === '"' || next === "\\")) {
+				if (
+					value[i] === "\\" &&
+					(next === "\\" || (next === '"' && !closesValue(value, i + 2)))
+				) {
 					paramValue += next
 					i += 2
 				} else {
@@ -217,6 +230,18 @@ export function parseFilename(headerBlock: string): string | null {
 	}
 
 	return params.get("filename") || null
+}
+
+/**
+ * The part's Content-Type, or the generic type when it is missing or holds
+ * characters that an HTTP header cannot carry: the header block is decoded as
+ * UTF-8, and the stored type is sent back later when the file is downloaded.
+ */
+function partMimeType(headerBlock: string): string {
+	const value = headerBlock.match(/Content-Type:\s*([^\r\n]+)/i)?.[1].trim()
+	return value && /^[\x20-\x7e]+$/.test(value)
+		? value
+		: "application/octet-stream"
 }
 
 /** Parse a multipart/form-data body and return the first file field. */
@@ -285,11 +310,7 @@ function parseMultipart(
 
 				const name = parseFilename(headerBlock) ?? "file"
 
-				// Extract Content-Type
-				const ctMatch = headerBlock.match(/Content-Type:\s*([^\r\n]+)/i)
-				const mimeType = ctMatch
-					? ctMatch[1].trim()
-					: "application/octet-stream"
+				const mimeType = partMimeType(headerBlock)
 
 				// Extract binary data (between header end and next boundary)
 				const dataStart = headerEnd + 4 // skip \r\n\r\n
@@ -536,11 +557,18 @@ export function handleFileDownload(
 		return
 	}
 
-	res.writeHead(200, {
-		"Content-Type": file.mimeType,
-		"Content-Length": stat.size,
-		"Content-Disposition": `attachment; filename="${encodeURIComponent(file.name)}"; filename*=UTF-8''${encodeURIComponent(file.name)}`,
-	})
+	try {
+		res.writeHead(200, {
+			"Content-Type": file.mimeType,
+			"Content-Length": stat.size,
+			"Content-Disposition": `attachment; filename="${encodeURIComponent(file.name)}"; filename*=UTF-8''${encodeURIComponent(file.name)}`,
+		})
+	} catch (err) {
+		// A header Node refuses must fail this request only, not the server.
+		logger.error(`Download header error for fileId ${fileId}: ${String(err)}`)
+		json(res, 500, { error: "Failed to send file" })
+		return
+	}
 	const readStream = fs.createReadStream(file.diskPath)
 	res.on("close", () => {
 		readStream.destroy()
