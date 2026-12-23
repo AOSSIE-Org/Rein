@@ -5,6 +5,7 @@ import path from "node:path"
 import { Readable } from "node:stream"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import {
+	handleFileList,
 	handleFileUpload,
 	parseFilename,
 } from "@/server/signalling/handlers/fileShare.ts"
@@ -20,11 +21,15 @@ vi.mock("@/utils/logger.ts", () => ({
 const BOUNDARY = "X-BOUNDARY"
 
 /** Build an upload request whose part headers and data are raw bytes, as a browser sends them. */
-function uploadRequest(disposition: string, data: Buffer): IncomingMessage {
+function uploadRequest(
+	disposition: string,
+	data: Buffer,
+	contentType = "application/octet-stream",
+): IncomingMessage {
 	const body = Buffer.concat([
 		Buffer.from(`--${BOUNDARY}\r\n`),
 		Buffer.from(
-			`Content-Disposition: form-data; name="file"; ${disposition}\r\nContent-Type: application/octet-stream\r\n\r\n`,
+			`Content-Disposition: form-data; name="file"; ${disposition}\r\nContent-Type: ${contentType}\r\n\r\n`,
 			"utf8",
 		),
 		data,
@@ -56,7 +61,12 @@ class FakeResponse extends EventEmitter {
 	end(chunk?: string) {
 		if (chunk) this.writes.push(String(chunk))
 	}
-	body(): { ok: boolean; path?: string } {
+	body(): {
+		ok: boolean
+		path?: string
+		fileId?: string
+		files?: { id: string; mimeType: string }[]
+	} {
 		return JSON.parse(this.writes.join(""))
 	}
 }
@@ -73,10 +83,14 @@ describe("file upload names", () => {
 		vi.restoreAllMocks()
 	})
 
-	async function upload(disposition: string, data = Buffer.from("hello")) {
+	async function upload(
+		disposition: string,
+		data = Buffer.from("hello"),
+		contentType?: string,
+	) {
 		const res = new FakeResponse()
 		await handleFileUpload(
-			uploadRequest(disposition, data),
+			uploadRequest(disposition, data, contentType),
 			res as unknown as ServerResponse,
 			"phone",
 		)
@@ -125,6 +139,18 @@ describe("file upload names", () => {
 		expect(writeFile).not.toHaveBeenCalled()
 	})
 
+	it("stores a Content-Type that a response header can carry", async () => {
+		const uploaded = await upload(`filename="a.txt"`, undefined, "text/中文")
+		const list = new FakeResponse()
+		handleFileList(
+			uploadRequest("", Buffer.alloc(0)),
+			list as unknown as ServerResponse,
+		)
+
+		const file = list.body().files?.find((f) => f.id === uploaded.body().fileId)
+		expect(file?.mimeType).toBe("application/octet-stream")
+	})
+
 	it("keeps binary file data byte for byte", async () => {
 		const data = Buffer.from([0x00, 0xc3, 0xa9, 0xff, 0x80, 0x0d, 0x0a, 0x7f])
 		await upload(`filename="blob.bin"`, data)
@@ -164,6 +190,16 @@ describe("parseFilename", () => {
 
 	it("reads an escaped backslash before the closing quote", () => {
 		expect(parseFilename(`form-data; filename="a\\\\"; name="x"`)).toBe("a\\")
+	})
+
+	it("reads a raw backslash before the closing quote and a later parameter", () => {
+		expect(parseFilename(`form-data; filename="dir\\"; size=1`)).toBe("dir\\")
+		expect(parseFilename(`form-data; filename="dir\\"; size="1"`)).toBe("dir\\")
+		expect(parseFilename(`form-data; filename="dir\\"`)).toBe("dir\\")
+	})
+
+	it("keeps an escaped quote followed by a semicolon inside the name", () => {
+		expect(parseFilename(`form-data; filename="a\\";b.txt"`)).toBe('a";b.txt')
 	})
 
 	it("parses a header full of empty parameters in linear time", () => {
