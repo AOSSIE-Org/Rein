@@ -42,6 +42,9 @@ function GamepadPage() {
 		errorHandle,
 		connecting,
 		reconnect,
+		retryAttempt,
+		nextRetryAt,
+		maxRetries,
 	} = useWebRtcStream({ token })
 
 	const [mirrorPaused, setMirrorPaused] = useState<boolean>(
@@ -181,6 +184,10 @@ function GamepadPage() {
 						disableFullscreen={true}
 						paused={mirrorPaused}
 						muted={audioMuted}
+						retryAttempt={retryAttempt}
+						nextRetryAt={nextRetryAt}
+						maxRetries={maxRetries}
+						onRetryNow={reconnect}
 					/>
 				)}
 
