@@ -31,6 +31,10 @@ interface ScreenMirrorProps {
 	disableFullscreen?: boolean
 	paused?: boolean
 	muted?: boolean
+	retryAttempt?: number
+	nextRetryAt?: number | null
+	maxRetries?: number
+	onRetryNow?: () => void
 }
 
 const TEXTS = {
@@ -54,11 +58,27 @@ export const ScreenMirror = ({
 	disableFullscreen = false,
 	paused = false,
 	muted: audioMuted = false,
+	retryAttempt = 0,
+	nextRetryAt = null,
+	maxRetries = 5,
+	onRetryNow,
 }: ScreenMirrorProps) => {
 	const videoElementRef = useRef<HTMLVideoElement | null>(null)
 	const [isFullscreen, setIsFullscreen] = useState(false)
+	const [now, setNow] = useState(() => Date.now())
 	const pointerTypeRef = useRef<string>("mouse")
 	const pausedRef = useRef(paused)
+
+	useEffect(() => {
+		if (!nextRetryAt) return
+		setNow(Date.now())
+		const id = setInterval(() => setNow(Date.now()), 250)
+		return () => clearInterval(id)
+	}, [nextRetryAt])
+
+	const retryInSeconds = nextRetryAt
+		? Math.max(0, Math.ceil((nextRetryAt - now) / 1000))
+		: 0
 
 	useEffect(() => {
 		pausedRef.current = paused
@@ -261,6 +281,40 @@ export const ScreenMirror = ({
 						<p className="font-semibold text-lg">{getWaitingText()}</p>
 						<p className="text-sm opacity-60">{getSubText()}</p>
 					</div>
+					{retryAttempt > 0 && (
+						// Keep the button above the z-10 gesture overlay so taps reach it.
+						<div className="relative z-20 flex flex-col items-center gap-2 mt-1">
+							<p
+								className="text-sm text-primary font-medium"
+								aria-live="polite"
+							>
+								{nextRetryAt
+									? t("screenMirror", "retryCountdown", {
+											seconds: retryInSeconds,
+											attempt: retryAttempt,
+											max: maxRetries,
+										})
+									: t("screenMirror", "retryInProgress", {
+											attempt: retryAttempt,
+											max: maxRetries,
+										})}
+							</p>
+							{onRetryNow && (
+								<button
+									type="button"
+									className="btn btn-xs btn-primary"
+									onPointerDown={(e) => e.stopPropagation()}
+									onTouchStart={(e) => e.stopPropagation()}
+									onClick={(e) => {
+										e.stopPropagation()
+										onRetryNow()
+									}}
+								>
+									{t("screenMirror", "retryNow")}
+								</button>
+							)}
+						</div>
+					)}
 				</div>
 			)}
 			{paused && trackActive && (
