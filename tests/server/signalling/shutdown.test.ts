@@ -5,7 +5,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 const mockState = vi.hoisted(() => ({
 	gstStart: vi.fn<() => Promise<void>>(),
 	gstStop: vi.fn<() => Promise<void>>(),
+	webrtcConstructed: 0,
 	webrtcShutdown: vi.fn<() => Promise<void>>(),
+	webrtcHandleOffer: vi.fn(),
 }))
 
 vi.mock("@/utils/logger.ts", () => ({
@@ -27,7 +29,11 @@ vi.mock("@/server/gstreamer/gstManager.ts", () => ({
 }))
 vi.mock("@/server/signalling/webRTC.ts", () => ({
 	WebRTCManager: class {
+		constructor() {
+			mockState.webrtcConstructed += 1
+		}
 		shutdown = mockState.webrtcShutdown
+		handleOffer = mockState.webrtcHandleOffer
 		hasError = () => false
 		broadcastError = vi.fn()
 	},
@@ -101,7 +107,13 @@ describe("signalling server lifecycle", () => {
 		vi.resetModules()
 		mockState.gstStart.mockReset().mockResolvedValue(undefined)
 		mockState.gstStop.mockReset().mockResolvedValue(undefined)
+		mockState.webrtcConstructed = 0
 		mockState.webrtcShutdown.mockReset().mockResolvedValue(undefined)
+		mockState.webrtcHandleOffer.mockReset().mockResolvedValue({
+			ok: true,
+			sessionId: "test-session",
+			offer: { type: "offer", sdp: "v=0" },
+		})
 	})
 
 	afterEach(async () => {
@@ -178,37 +190,56 @@ describe("signalling server lifecycle", () => {
 		const stopping = stopServer()
 		await flushMicrotasks()
 
-		const [startRes, restartRes, debugRes, fileRes] = await Promise.all([
-			postJson(port, "/api/host/start"),
-			postJson(port, "/api/host/restart"),
-			new Promise<number>((resolve, reject) => {
-				const req = httpRequest(
-					{ hostname: "127.0.0.1", port, path: "/api/debug/logs" },
-					(res) => {
-						res.resume()
-						resolve(res.statusCode ?? 0)
-					},
-				)
-				req.on("error", reject)
-				req.end()
-			}),
-			new Promise<number>((resolve, reject) => {
-				const req = httpRequest(
-					{ hostname: "127.0.0.1", port, path: "/api/files/events" },
-					(res) => {
-						res.resume()
-						resolve(res.statusCode ?? 0)
-					},
-				)
-				req.on("error", reject)
-				req.end()
-			}),
-		])
+		const [startRes, restartRes, offerRes, debugRes, fileRes, rtcSseRes] =
+			await Promise.all([
+				postJson(port, "/api/host/start"),
+				postJson(port, "/api/host/restart"),
+				postJson(port, "/api/rtc/offer"),
+				new Promise<number>((resolve, reject) => {
+					const req = httpRequest(
+						{ hostname: "127.0.0.1", port, path: "/api/debug/logs" },
+						(res) => {
+							res.resume()
+							resolve(res.statusCode ?? 0)
+						},
+					)
+					req.on("error", reject)
+					req.end()
+				}),
+				new Promise<number>((resolve, reject) => {
+					const req = httpRequest(
+						{ hostname: "127.0.0.1", port, path: "/api/files/events" },
+						(res) => {
+							res.resume()
+							resolve(res.statusCode ?? 0)
+						},
+					)
+					req.on("error", reject)
+					req.end()
+				}),
+				new Promise<number>((resolve, reject) => {
+					const req = httpRequest(
+						{
+							hostname: "127.0.0.1",
+							port,
+							path: "/api/rtc/session-sse?sessionId=test-session",
+						},
+						(res) => {
+							res.resume()
+							resolve(res.statusCode ?? 0)
+						},
+					)
+					req.on("error", reject)
+					req.end()
+				}),
+			])
 
 		expect(startRes.status).toBe(503)
 		expect(restartRes.status).toBe(503)
+		expect(offerRes.status).toBe(503)
 		expect(debugRes).toBe(503)
 		expect(fileRes).toBe(503)
+		expect(rtcSseRes).toBe(503)
 		await expect(restartServer()).rejects.toThrow(/shutting down/i)
 
 		shutdownGate.resolve()
@@ -285,5 +316,84 @@ describe("signalling server lifecycle", () => {
 		await Promise.all([stopReq2, stopReq3])
 		await flushMicrotasks()
 		expect(mockState.gstStart).not.toHaveBeenCalled()
+	})
+
+	it("recreates WebRTC manager when POST /api/host/start follows a stop-superseded restart", async () => {
+		const { port, restartServer } = await startHttpSignalingServer()
+		expect(mockState.webrtcConstructed).toBe(1)
+
+		const restarting = restartServer().catch((err: unknown) => err)
+		await vi.waitFor(() =>
+			expect(mockState.webrtcShutdown).toHaveBeenCalledTimes(1),
+		)
+
+		// Stop during the 200ms restart sleep so restart exits before recreating WebRTC
+		const stopRes = await postJson(port, "/api/host/stop")
+		expect(stopRes.status).toBe(200)
+		const restartError = await restarting
+		expect(restartError).toBeInstanceOf(Error)
+		expect((restartError as Error).message).toMatch(/superseded/i)
+
+		const degradedOffer = await postJson(port, "/api/rtc/offer")
+		expect(degradedOffer.status).toBe(503)
+
+		mockState.gstStart.mockClear()
+		const startRes = await postJson(port, "/api/host/start")
+		expect(startRes.body).toEqual({ status: "starting" })
+		await vi.waitFor(() => expect(mockState.gstStart).toHaveBeenCalledTimes(1))
+
+		const recoveredOffer = await postJson(port, "/api/rtc/offer")
+		expect(recoveredOffer.status).toBe(200)
+		expect(recoveredOffer.body.sessionId).toBe("test-session")
+		expect(mockState.webrtcConstructed).toBe(2)
+	})
+
+	it("starts httpServer.close() before awaiting queued lifecycle work and waits for close on exit", async () => {
+		let sigintHandler: (() => void) | undefined
+		const onceSpy = vi.spyOn(process, "once").mockImplementation(((
+			event: string,
+			listener: () => void,
+		) => {
+			if (event === "SIGINT") sigintHandler = listener
+			return process
+		}) as typeof process.once)
+		const exitSpy = vi
+			.spyOn(process, "exit")
+			.mockImplementation((() => undefined) as never)
+
+		const { server } = await startHttpSignalingServer()
+		expect(onceSpy).toHaveBeenCalled()
+		expect(sigintHandler).toBeDefined()
+
+		const originalClose = server.close.bind(server)
+		let finishClose!: () => void
+		const closeSpy = vi.spyOn(server, "close").mockImplementation(((
+			cb?: (err?: Error) => void,
+		) => {
+			originalClose(() => {
+				finishClose = () => cb?.()
+			})
+			return server
+		}) as typeof server.close)
+		const closeIdleSpy = vi.spyOn(server, "closeIdleConnections")
+
+		const stopGate = createDeferred()
+		mockState.gstStop.mockReturnValueOnce(stopGate.promise)
+
+		sigintHandler?.()
+
+		// close() must start immediately, without waiting for gstStop to settle
+		expect(closeSpy).toHaveBeenCalledTimes(1)
+		expect(closeIdleSpy).toHaveBeenCalled()
+		expect(server.listening).toBe(false)
+		await vi.waitFor(() => expect(finishClose).toBeDefined())
+		expect(exitSpy).not.toHaveBeenCalled()
+
+		stopGate.reject(new Error("stop failed"))
+		await flushMicrotasks()
+		expect(exitSpy).not.toHaveBeenCalled()
+
+		finishClose()
+		await vi.waitFor(() => expect(exitSpy).toHaveBeenCalledWith(0))
 	})
 })
