@@ -31,7 +31,8 @@ class MockRTCPeerConnection {
 	ontrack: unknown = null
 	ondatachannel: ((event: { channel: MockDataChannel }) => void) | null = null
 	onicecandidate: unknown = null
-	onconnectionstatechange: unknown = null
+	connectionState = "new"
+	onconnectionstatechange: (() => void) | null = null
 	close = vi.fn()
 	setRemoteDescription = vi.fn().mockResolvedValue(undefined)
 	createAnswer = vi.fn().mockResolvedValue({ type: "answer", sdp: "" })
@@ -352,6 +353,116 @@ describe("useWebRtcStream cleanup lifecycle", () => {
 		await act(async () => {
 			await vi.advanceTimersByTimeAsync(2000)
 		})
+		expect(lastCreatedPc).not.toBe(pc1)
+	})
+})
+
+describe("retry visibility", () => {
+	function failCurrentConnection() {
+		const pc = lastCreatedPc
+		expect(pc).not.toBeNull()
+		act(() => {
+			if (!pc) return
+			pc.connectionState = "failed"
+			pc.onconnectionstatechange?.()
+		})
+	}
+
+	beforeEach(() => {
+		vi.useFakeTimers()
+		lastCreatedPc = null
+		vi.clearAllMocks()
+		vi.spyOn(console, "log").mockImplementation(() => {})
+		vi.spyOn(console, "warn").mockImplementation(() => {})
+		vi.stubGlobal("RTCPeerConnection", MockRTCPeerConnection)
+		vi.stubGlobal("EventSource", MockEventSource)
+		vi.stubGlobal("MediaStream", MockMediaStream)
+		vi.stubGlobal(
+			"fetch",
+			vi.fn().mockResolvedValue({
+				ok: true,
+				json: async () => ({
+					sessionId: "mock-session",
+					offer: { type: "offer", sdp: "mock-sdp" },
+				}),
+			}),
+		)
+	})
+
+	afterEach(() => {
+		cleanup()
+		vi.useRealTimers()
+		vi.unstubAllGlobals()
+		vi.restoreAllMocks()
+	})
+
+	it("exposes attempt number and nextRetryAt on a transient failure", () => {
+		const { result } = renderHook(() =>
+			useWebRtcStream({ token: "test-token" }),
+		)
+		const before = Date.now()
+
+		failCurrentConnection()
+
+		expect(result.current.retryAttempt).toBe(1)
+		expect(result.current.nextRetryAt).not.toBeNull()
+		expect(result.current.nextRetryAt).toBeGreaterThan(before)
+		expect(result.current.maxRetries).toBe(5)
+	})
+
+	it("clears nextRetryAt and starts a new connection when the backoff fires", async () => {
+		const { result } = renderHook(() =>
+			useWebRtcStream({ token: "test-token" }),
+		)
+		const pc1 = lastCreatedPc
+
+		failCurrentConnection()
+		expect(result.current.retryAttempt).toBe(1)
+
+		await act(async () => {
+			await vi.advanceTimersByTimeAsync(2000)
+		})
+
+		expect(result.current.nextRetryAt).toBeNull()
+		expect(lastCreatedPc).not.toBe(pc1)
+	})
+
+	it("clears retry state and sets final error once retries are exhausted", async () => {
+		const { result } = renderHook(() =>
+			useWebRtcStream({ token: "test-token" }),
+		)
+
+		for (const delay of [2000, 4000, 8000, 16_000, 30_000]) {
+			failCurrentConnection()
+			await act(async () => {
+				await vi.advanceTimersByTimeAsync(delay)
+			})
+		}
+
+		failCurrentConnection()
+
+		expect(result.current.retryAttempt).toBe(0)
+		expect(result.current.nextRetryAt).toBeNull()
+		expect(result.current.errorHandle).toBe("connectionFailedTitle")
+		expect(result.current.error).toBe("connectionFailedBody")
+	})
+
+	it("clears retry state on manual reconnect", () => {
+		const { result } = renderHook(() =>
+			useWebRtcStream({ token: "test-token" }),
+		)
+		const pc1 = lastCreatedPc
+
+		failCurrentConnection()
+		expect(result.current.retryAttempt).toBe(1)
+		expect(result.current.nextRetryAt).not.toBeNull()
+
+		act(() => {
+			result.current.reconnect()
+		})
+
+		expect(result.current.retryAttempt).toBe(0)
+		expect(result.current.nextRetryAt).toBeNull()
 		expect(lastCreatedPc).not.toBe(pc1)
 	})
 })
