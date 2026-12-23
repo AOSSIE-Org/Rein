@@ -56,34 +56,34 @@ class MockMediaStream {
 	addTrack = vi.fn()
 }
 
-describe("useWebRtcStream cleanup lifecycle", () => {
-	beforeEach(() => {
-		lastCreatedPc = null
-		vi.clearAllMocks()
-		vi.spyOn(console, "log").mockImplementation(() => {})
-		vi.spyOn(console, "warn").mockImplementation(() => {})
-		vi.stubGlobal("RTCPeerConnection", MockRTCPeerConnection)
-		vi.stubGlobal("EventSource", MockEventSource)
-		vi.stubGlobal("MediaStream", MockMediaStream)
-		vi.stubGlobal(
-			"fetch",
-			vi.fn().mockResolvedValue({
-				ok: true,
-				json: async () => ({
-					sessionId: "mock-session",
-					offer: { type: "offer", sdp: "mock-sdp" },
-				}),
+beforeEach(() => {
+	lastCreatedPc = null
+	vi.clearAllMocks()
+	vi.spyOn(console, "log").mockImplementation(() => {})
+	vi.spyOn(console, "warn").mockImplementation(() => {})
+	vi.stubGlobal("RTCPeerConnection", MockRTCPeerConnection)
+	vi.stubGlobal("EventSource", MockEventSource)
+	vi.stubGlobal("MediaStream", MockMediaStream)
+	vi.stubGlobal(
+		"fetch",
+		vi.fn().mockResolvedValue({
+			ok: true,
+			json: async () => ({
+				sessionId: "mock-session",
+				offer: { type: "offer", sdp: "mock-sdp" },
 			}),
-		)
-	})
+		}),
+	)
+})
 
-	afterEach(() => {
-		cleanup()
-		vi.useRealTimers()
-		vi.unstubAllGlobals()
-		vi.restoreAllMocks()
-	})
+afterEach(() => {
+	cleanup()
+	vi.useRealTimers()
+	vi.unstubAllGlobals()
+	vi.restoreAllMocks()
+})
 
+describe("useWebRtcStream cleanup lifecycle", () => {
 	it("calls unregisterDataChannels when the hook unmounts immediately (cancellation)", () => {
 		const { unmount } = renderHook(() =>
 			useWebRtcStream({ token: "test-token" }),
@@ -370,59 +370,23 @@ describe("retry visibility", () => {
 
 	beforeEach(() => {
 		vi.useFakeTimers()
-		lastCreatedPc = null
-		vi.clearAllMocks()
-		vi.spyOn(console, "log").mockImplementation(() => {})
-		vi.spyOn(console, "warn").mockImplementation(() => {})
-		vi.stubGlobal("RTCPeerConnection", MockRTCPeerConnection)
-		vi.stubGlobal("EventSource", MockEventSource)
-		vi.stubGlobal("MediaStream", MockMediaStream)
-		vi.stubGlobal(
-			"fetch",
-			vi.fn().mockResolvedValue({
-				ok: true,
-				json: async () => ({
-					sessionId: "mock-session",
-					offer: { type: "offer", sdp: "mock-sdp" },
-				}),
-			}),
-		)
 	})
 
-	afterEach(() => {
-		cleanup()
-		vi.useRealTimers()
-		vi.unstubAllGlobals()
-		vi.restoreAllMocks()
-	})
-
-	it("exposes attempt number and nextRetryAt on a transient failure", () => {
-		const { result } = renderHook(() =>
-			useWebRtcStream({ token: "test-token" }),
-		)
-		const before = Date.now()
-
-		failCurrentConnection()
-
-		expect(result.current.retryAttempt).toBe(1)
-		expect(result.current.nextRetryAt).not.toBeNull()
-		expect(result.current.nextRetryAt).toBeGreaterThan(before)
-		expect(result.current.maxRetries).toBe(5)
-	})
-
-	it("clears nextRetryAt and starts a new connection when the backoff fires", async () => {
+	it("exposes attempt and countdown, then clears nextRetryAt when backoff fires", async () => {
 		const { result } = renderHook(() =>
 			useWebRtcStream({ token: "test-token" }),
 		)
 		const pc1 = lastCreatedPc
+		const before = Date.now()
 
 		failCurrentConnection()
 		expect(result.current.retryAttempt).toBe(1)
+		expect(result.current.nextRetryAt).toBeGreaterThan(before)
+		expect(result.current.maxRetries).toBe(5)
 
 		await act(async () => {
 			await vi.advanceTimersByTimeAsync(2000)
 		})
-
 		expect(result.current.nextRetryAt).toBeNull()
 		expect(lastCreatedPc).not.toBe(pc1)
 	})
@@ -440,7 +404,6 @@ describe("retry visibility", () => {
 		}
 
 		failCurrentConnection()
-
 		expect(result.current.retryAttempt).toBe(0)
 		expect(result.current.nextRetryAt).toBeNull()
 		expect(result.current.errorHandle).toBe("connectionFailedTitle")
@@ -460,7 +423,6 @@ describe("retry visibility", () => {
 		act(() => {
 			result.current.reconnect()
 		})
-
 		expect(result.current.retryAttempt).toBe(0)
 		expect(result.current.nextRetryAt).toBeNull()
 		expect(lastCreatedPc).not.toBe(pc1)
