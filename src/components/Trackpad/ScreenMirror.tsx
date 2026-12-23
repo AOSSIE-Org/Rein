@@ -2,7 +2,13 @@
 
 import type React from "react"
 import { useEffect, useRef, useState } from "react"
-import { Lock, Maximize, Minimize, ScreenShareOff } from "lucide-react"
+import {
+	Lock,
+	Maximize,
+	Minimize,
+	RefreshCw,
+	ScreenShareOff,
+} from "lucide-react"
 
 import { t } from "../../utils/i18n"
 
@@ -65,20 +71,46 @@ export const ScreenMirror = ({
 }: ScreenMirrorProps) => {
 	const videoElementRef = useRef<HTMLVideoElement | null>(null)
 	const [isFullscreen, setIsFullscreen] = useState(false)
-	const [now, setNow] = useState(() => Date.now())
+	const [, setTick] = useState(0)
+	const [isRetryingNow, setIsRetryingNow] = useState(false)
+	const retryFeedbackTimerRef = useRef<ReturnType<typeof setTimeout> | null>(
+		null,
+	)
 	const pointerTypeRef = useRef<string>("mouse")
 	const pausedRef = useRef(paused)
 
 	useEffect(() => {
 		if (!nextRetryAt) return
-		setNow(Date.now())
-		const id = setInterval(() => setNow(Date.now()), 250)
+		const id = setInterval(() => setTick((n) => n + 1), 250)
 		return () => clearInterval(id)
 	}, [nextRetryAt])
 
+	useEffect(() => {
+		return () => {
+			if (retryFeedbackTimerRef.current) {
+				clearTimeout(retryFeedbackTimerRef.current)
+			}
+		}
+	}, [])
+
+	// Compute from Date.now() on render so attempt changes never flash a stale countdown.
 	const retryInSeconds = nextRetryAt
-		? Math.max(0, Math.ceil((nextRetryAt - now) / 1000))
+		? Math.max(0, Math.ceil((nextRetryAt - Date.now()) / 1000))
 		: 0
+
+	const handleRetryNow = (e: React.MouseEvent) => {
+		e.stopPropagation()
+		if (!onRetryNow || isRetryingNow) return
+		setIsRetryingNow(true)
+		if (retryFeedbackTimerRef.current) {
+			clearTimeout(retryFeedbackTimerRef.current)
+		}
+		retryFeedbackTimerRef.current = setTimeout(() => {
+			retryFeedbackTimerRef.current = null
+			setIsRetryingNow(false)
+		}, 450)
+		onRetryNow()
+	}
 
 	useEffect(() => {
 		pausedRef.current = paused
@@ -281,35 +313,65 @@ export const ScreenMirror = ({
 						<p className="font-semibold text-lg">{getWaitingText()}</p>
 						<p className="text-sm opacity-60">{getSubText()}</p>
 					</div>
-					{retryAttempt > 0 && (
+					{(retryAttempt > 0 || isRetryingNow) && (
 						// Keep the button above the z-10 gesture overlay so taps reach it.
-						<div className="relative z-20 flex flex-col items-center gap-2 mt-1">
+						<div className="relative z-20 flex flex-col items-center gap-2.5 mt-1">
+							{maxRetries > 0 && (
+								<div className="flex items-center gap-1.5" aria-hidden="true">
+									{Array.from({ length: maxRetries }, (_, index) => {
+										const step = index + 1
+										const isCurrent = step === retryAttempt && !isRetryingNow
+										const isPast = step < retryAttempt
+										return (
+											<span
+												key={step}
+												className={`h-2 rounded-full transition-all duration-300 ${
+													isCurrent
+														? "w-5 bg-primary motion-safe:animate-pulse"
+														: isPast
+															? "w-2 bg-primary/70"
+															: "w-2 bg-base-content/20"
+												}`}
+											/>
+										)
+									})}
+								</div>
+							)}
 							<p
-								className="text-sm text-primary font-medium"
+								className="min-h-5 text-sm text-primary font-medium tabular-nums"
 								aria-live="polite"
 							>
-								{nextRetryAt
-									? t("screenMirror", "retryCountdown", {
-											seconds: retryInSeconds,
-											attempt: retryAttempt,
+								{isRetryingNow
+									? t("screenMirror", "retryInProgress", {
+											attempt: retryAttempt || 1,
 											max: maxRetries,
 										})
-									: t("screenMirror", "retryInProgress", {
-											attempt: retryAttempt,
-											max: maxRetries,
-										})}
+									: nextRetryAt
+										? t("screenMirror", "retryCountdown", {
+												seconds: retryInSeconds,
+												attempt: retryAttempt,
+												max: maxRetries,
+											})
+										: t("screenMirror", "retryInProgress", {
+												attempt: retryAttempt,
+												max: maxRetries,
+											})}
 							</p>
 							{onRetryNow && (
 								<button
 									type="button"
-									className="btn btn-xs btn-primary"
+									disabled={isRetryingNow}
+									className="btn btn-sm btn-primary gap-1.5 active:scale-95 transition-transform duration-150 disabled:opacity-80"
 									onPointerDown={(e) => e.stopPropagation()}
 									onTouchStart={(e) => e.stopPropagation()}
-									onClick={(e) => {
-										e.stopPropagation()
-										onRetryNow()
-									}}
+									onClick={handleRetryNow}
 								>
+									<RefreshCw
+										size={14}
+										className={
+											isRetryingNow ? "motion-safe:animate-spin" : undefined
+										}
+									/>
 									{t("screenMirror", "retryNow")}
 								</button>
 							)}
