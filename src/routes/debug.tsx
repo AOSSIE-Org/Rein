@@ -14,7 +14,7 @@ import {
 import { useClientLogs } from "../contexts/DebugContext"
 import { getClientAuthToken, withAuthToken } from "../utils/authToken"
 import { t } from "../utils/i18n"
-import { getAuthHeaders } from "../utils/net"
+import { getAuthHeaders } from "../utils/authHeaders"
 
 export const Route = createFileRoute("/debug")({
 	component: DebugScreen,
