@@ -1,8 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
-import { InputHandler } from "../src/server/InputHandler.ts"
-import { MAX_COORD } from "../src/server/constants.ts"
-import type { PlatformInjector } from "../src/server/types.ts"
+import { InputHandler } from "@/server/InputHandler.ts"
+import { DEFAULT_CONFIG, MAX_COORD } from "@/server/constants.ts"
+import type { InputConfig, PlatformInjector } from "@/server/types.ts"
 
+// Force the stub injector so these tests never touch real input devices.
 vi.mock("node:os", async (importOriginal) => {
 	const real = await importOriginal<typeof import("node:os")>()
 	return { ...real, default: { ...real, platform: () => "other" } }
@@ -10,19 +11,27 @@ vi.mock("node:os", async (importOriginal) => {
 
 function setup(
 	options: {
+		invertScroll?: boolean
 		failKeyRelease?: string
 		failClickDown?: boolean
 		failWheel?: boolean
 	} = {},
 ) {
-	const handler = new InputHandler({}, 0)
+	const invertScroll = options.invertScroll ?? false
+	const handler = new InputHandler({ invertScroll }, 0)
+	const config: InputConfig = { ...DEFAULT_CONFIG, invertScroll }
 	const calls: string[] = []
+	const wheelCalls: string[] = []
+	const osWheel: number[] = []
 	const touchPayloads: Array<
 		Array<{ id: number; x: number; y: number; state: string }>
 	> = []
 	let clickDownFailed = false
+
 	const injector: PlatformInjector = {
-		updateConfig: () => {},
+		updateConfig: (c: Partial<InputConfig>) => {
+			Object.assign(config, c)
+		},
 		injectMouseMove: () => {},
 		injectMouseAbsolute: () => calls.push("absolute"),
 		injectMouseButton: (button, isDown) => {
@@ -32,14 +41,17 @@ function setup(
 				throw new Error("mouse press failed")
 			}
 		},
-		injectMouseWheel: () => {
+		injectMouseWheel: (dx: number, dy: number) => {
 			calls.push("wheel")
+			wheelCalls.push(`wheel:${dx},${dy}`)
+			osWheel.push(config.invertScroll ? -dy : dy)
 			if (options.failWheel) {
 				throw new Error("wheel failed")
 			}
 		},
-		injectKey: (key, pos = "") => {
+		injectKey: (key: string, pos = "") => {
 			calls.push(`key:${key}:${pos}`)
+			wheelCalls.push(`${key}:${pos}`)
 			if (key === options.failKeyRelease && pos === "RELEASE") {
 				throw new Error("key release failed")
 			}
@@ -55,7 +67,10 @@ function setup(
 		destroy: () => calls.push("destroy"),
 	}
 	Object.defineProperty(handler, "injector", { value: injector })
-	return { handler, calls, touchPayloads }
+
+	const zoom = (delta: number) => handler.handleMessage({ type: "zoom", delta })
+	const total = () => osWheel.reduce((a, b) => a + b, 0)
+	return { handler, calls, wheelCalls, osWheel, touchPayloads, zoom, total }
 }
 
 describe("InputHandler held input cleanup", () => {
@@ -210,5 +225,102 @@ describe("InputHandler held input cleanup", () => {
 		expect(touchPayloads[0]).toEqual([
 			{ id: 2, x: 0, y: MAX_COORD, state: "move" },
 		])
+	})
+})
+
+describe("InputHandler pinch zoom", () => {
+	beforeEach(() => {
+		vi.useFakeTimers()
+		vi.setSystemTime(0)
+	})
+
+	afterEach(() => {
+		vi.useRealTimers()
+	})
+
+	it("wraps each wheel step in a Ctrl hold and release", async () => {
+		const { wheelCalls, zoom } = setup({ invertScroll: false })
+
+		await zoom(8)
+
+		expect(wheelCalls).toEqual([
+			"control:HOLD",
+			"wheel:0,-4",
+			"control:RELEASE",
+		])
+	})
+
+	it("zooms in the same direction whether or not scrolling is inverted", async () => {
+		const normal = setup({ invertScroll: false })
+		const inverted = setup({ invertScroll: true })
+
+		await normal.zoom(8)
+		await inverted.zoom(8)
+		await normal.zoom(-8)
+		await inverted.zoom(-8)
+
+		expect(normal.osWheel).toEqual([-4, 4])
+		expect(inverted.osWheel).toEqual(normal.osWheel)
+	})
+
+	it("follows invertScroll changes made at runtime", async () => {
+		const { handler, osWheel, zoom } = setup({ invertScroll: false })
+
+		handler.updateConfig({ invertScroll: true })
+		await zoom(8)
+
+		expect(osWheel).toEqual([-4])
+	})
+
+	it("accumulates small deltas so a slow pinch still zooms", async () => {
+		const { osWheel, zoom, total } = setup({ invertScroll: false })
+
+		// 30 touchmove events of 0.8 px each, 16 ms apart: 30 * 0.8 * 0.5 = 12 steps.
+		for (let i = 0; i < 30; i++) {
+			vi.advanceTimersByTime(16)
+			await zoom(0.8)
+		}
+
+		expect(total()).toBe(-12)
+		expect(osWheel.every((step) => step === -1)).toBe(true)
+	})
+
+	it("caps a single event at the maximum zoom step", async () => {
+		const { osWheel, zoom } = setup({ invertScroll: false })
+
+		await zoom(1000)
+
+		expect(osWheel).toEqual([-5])
+	})
+
+	it("drops the leftover fraction when the pinch changes direction", async () => {
+		const { total, zoom } = setup({ invertScroll: false })
+
+		await zoom(1.6) // 0.8 step, below one wheel tick
+		await zoom(-1.6) // reverses: must not cancel out against the old remainder
+
+		expect(total()).toBe(0)
+		await zoom(-0.8) // -0.8 - 0.4 = -1.2 in the new direction
+		expect(total()).toBe(1)
+	})
+
+	it("drops the leftover fraction after a pause", async () => {
+		const { total, zoom } = setup({ invertScroll: false })
+
+		await zoom(1.6) // 0.8 step pending
+		vi.advanceTimersByTime(1000)
+		await zoom(0.8) // a new pinch: 0.4, not 1.2
+
+		expect(total()).toBe(0)
+	})
+
+	it("ignores zero and non-finite deltas", async () => {
+		const { wheelCalls, zoom } = setup({ invertScroll: false })
+
+		await zoom(0)
+		await zoom(Number.NaN)
+		await zoom(Number.POSITIVE_INFINITY)
+
+		expect(wheelCalls).toEqual([])
 	})
 })
