@@ -1,6 +1,10 @@
 import { isKnownToken } from "../tokenStore.ts"
 import type { IncomingMessage, ServerResponse } from "node:http"
-import { isLoopbackAddress } from "../../utils/net.ts"
+import {
+	isAllowedHost,
+	isLoopbackAddress,
+	isSameOrigin,
+} from "../../utils/net.ts"
 import {
 	MAX_SCREEN_DIMENSION,
 	MAX_SENSITIVITY,
@@ -109,11 +113,43 @@ export function respondIfPayloadTooLarge(
 	return true
 }
 
+/**
+ * Enforces the request's trust boundary before any auth decision:
+ *  - the `Host` must name this machine (blocks DNS-rebinding), and
+ *  - a browser `Origin`, if present, must be same-origin (blocks CSRF).
+ *
+ * This runs ahead of the loopback/token check in `requireAuth` and at the top of
+ * the WebRTC signaling handlers, so a cross-site page cannot use the loopback
+ * trust of a browser running on the host to drive the API. Returns false and
+ * writes a 403 when the request is rejected.
+ */
+export function enforceOriginAndHost(
+	req: IncomingMessage,
+	res: ServerResponse,
+): boolean {
+	const host = req.headers.host
+	// A present Host that doesn't name this machine is a DNS-rebinding attempt.
+	// A missing Host can't come from a browser (they always send one), so it
+	// falls through to the loopback/token check and keeps non-browser clients
+	// working — this is not a vector for CSRF or rebinding.
+	if (host && !isAllowedHost(host)) {
+		json(res, 403, { error: "Host not allowed" })
+		return false
+	}
+	if (!isSameOrigin(req.headers.origin, host)) {
+		json(res, 403, { error: "Cross-origin request blocked" })
+		return false
+	}
+	return true
+}
+
 /** Returns true when the caller is authorized (local or valid bearer token). */
 export function requireAuth(
 	req: IncomingMessage,
 	res: ServerResponse,
 ): boolean {
+	if (!enforceOriginAndHost(req, res)) return false
+
 	const addr = req.socket.remoteAddress
 	if (isLoopbackAddress(addr)) return true
 

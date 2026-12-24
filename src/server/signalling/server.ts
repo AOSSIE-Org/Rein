@@ -12,6 +12,7 @@ import {
 import { getLanIp, isLoopbackAddress } from "../../utils/net.ts"
 import {
 	requireAuth,
+	enforceOriginAndHost,
 	parseJsonBody,
 	json,
 	respondIfPayloadTooLarge,
@@ -293,6 +294,7 @@ export function attachSignalingRoutes(server: any): void {
 
 			// Auth  POST /api/auth/token  (localhost only)
 			if (pathname === "/api/auth/token" && req.method === "POST") {
+				if (!enforceOriginAndHost(req, res)) return
 				if (!isLoopbackAddress(remoteAddr)) {
 					json(res, 403, { error: "Localhost only" })
 					return

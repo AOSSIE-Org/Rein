@@ -2,6 +2,7 @@ import { EventEmitter } from "node:events"
 import { Agent, createServer, request as httpRequest } from "node:http"
 import type { IncomingMessage, ServerResponse } from "node:http"
 import type { Socket } from "node:net"
+import os from "node:os"
 import { PassThrough } from "node:stream"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 
@@ -247,7 +248,10 @@ describe("requireAuth", () => {
 	})
 
 	it("accepts a valid token from the query string", () => {
-		const req = fakeReq({ url: "/x?token=good-token", headers: { host: "h" } })
+		const req = fakeReq({
+			url: "/x?token=good-token",
+			headers: { host: "localhost" },
+		})
 		expect(auth(req)).toBe(true)
 	})
 
@@ -260,19 +264,69 @@ describe("requireAuth", () => {
 	})
 
 	it("does not throw when the Host header is missing or malformed", () => {
+		// Missing Host falls through to the token check (no crash, 401 on bad token).
 		expect(() => auth(fakeReq({ url: "/x?token=bad" }))).not.toThrow()
 		expect(res.status).toBe(401)
+		// A present but malformed/foreign Host is rejected (403), without throwing.
 		const bad = fakeReq({
 			url: "/x?token=good-token",
 			headers: { host: "a b" },
 		})
-		expect(auth(bad)).toBe(true)
+		expect(auth(bad)).toBe(false)
+		expect(res.status).toBe(403)
 	})
 
 	it("returns 401 when the request URL cannot be parsed", () => {
 		// An unclosed IPv6 host makes URL parsing throw, exercising the catch.
 		expect(() => auth(fakeReq({ url: "http://[" }))).not.toThrow()
 		expect(res.status).toBe(401)
+	})
+
+	it("rejects a cross-origin request even from loopback (CSRF defense)", () => {
+		const req = fakeReq({
+			remote: "127.0.0.1",
+			headers: { host: "localhost:3000", origin: "http://evil.example:8777" },
+		})
+		expect(auth(req)).toBe(false)
+		expect(res.status).toBe(403)
+	})
+
+	it("rejects a foreign Host header even from loopback (DNS-rebinding defense)", () => {
+		const req = fakeReq({
+			remote: "127.0.0.1",
+			headers: {
+				host: "evil.example:3000",
+				origin: "http://evil.example:3000",
+			},
+		})
+		expect(auth(req)).toBe(false)
+		expect(res.status).toBe(403)
+	})
+
+	it("allows a same-origin request from the host UI", () => {
+		const req = fakeReq({
+			remote: "127.0.0.1",
+			headers: { host: "localhost:3000", origin: "http://localhost:3000" },
+		})
+		expect(auth(req)).toBe(true)
+	})
+
+	it("allows access by the machine's own hostname", () => {
+		// Opening Rein as http://<machine-name>:port must not 403 on the Host check.
+		const req = fakeReq({
+			remote: "127.0.0.1",
+			headers: { host: os.hostname() },
+		})
+		expect(auth(req)).toBe(true)
+	})
+
+	it("treats a default port on Host as same-origin with a portless Origin", () => {
+		// URL parsing drops :80 from the Origin; Host keeps it — these are equivalent.
+		const req = fakeReq({
+			remote: "127.0.0.1",
+			headers: { host: "localhost:80", origin: "http://localhost" },
+		})
+		expect(auth(req)).toBe(true)
 	})
 })
 
