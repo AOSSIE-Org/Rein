@@ -328,6 +328,49 @@ describe("FileShareOverlay", () => {
 		consoleErrorSpy.mockRestore()
 	})
 
+	it("uploads readable Android snapshots when another selected file cannot be read", async () => {
+		userAgentSpy.mockReturnValue(
+			"Mozilla/5.0 (Linux; Android 15; 23090RA98G) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Mobile Safari/537.36",
+		)
+		mockSnapshotPickedFile.mockRejectedValueOnce(new Error("read failed"))
+		mockUploadFile.mockResolvedValue("file-id")
+		const consoleErrorSpy = vi
+			.spyOn(console, "error")
+			.mockImplementation(() => {})
+		render(<FileShareOverlay />)
+
+		const input = document.getElementById(
+			"file-share-overlay-file-input",
+		) as HTMLInputElement
+		const readableFile = new File(["readable bytes"], "good.jpg", {
+			type: "image/jpeg",
+		})
+		const unreadableFile = new File(["unreadable"], "broken.jpg", {
+			type: "image/jpeg",
+		})
+		Object.defineProperty(input, "files", {
+			value: [unreadableFile, readableFile],
+			configurable: true,
+		})
+		Object.defineProperty(input, "value", {
+			configurable: true,
+			get: () => "",
+			set: () => {},
+		})
+
+		fireEvent.change(input)
+
+		await waitFor(() => expect(mockUploadFile).toHaveBeenCalledTimes(1))
+		const uploadedFile = mockUploadFile.mock.calls[0][0] as File
+		expect(uploadedFile).not.toBe(readableFile)
+		expect(uploadedFile.name).toBe("good.jpg")
+		expect(await readFileText(uploadedFile)).toBe("readable bytes")
+		expect(screen.getByRole("alert").textContent).toBe(
+			"Could not read the selected file. Please pick it again.",
+		)
+		consoleErrorSpy.mockRestore()
+	})
+
 	it("keeps upload disabled until all overlapping operations settle", async () => {
 		const resolvers: Array<(value: string) => void> = []
 		mockUploadFile.mockImplementation(

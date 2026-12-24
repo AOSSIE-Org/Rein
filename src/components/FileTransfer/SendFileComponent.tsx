@@ -244,7 +244,14 @@ export function FileShareOverlay() {
 					if (isAndroidChromium(navigator.userAgent)) {
 						preparedFiles = []
 						for (const file of files) {
-							preparedFiles.push(await snapshotPickedFile(file))
+							try {
+								preparedFiles.push(await snapshotPickedFile(file))
+							} catch (err) {
+								console.error("Upload error:", err)
+								if (pickerOperationIdRef.current === operationId) {
+									setUploadError(t("sendFile", "uploadReadError"))
+								}
+							}
 						}
 					}
 					await processFilesUpload(preparedFiles)
