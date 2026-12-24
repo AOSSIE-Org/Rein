@@ -27,7 +27,12 @@ import {
 import { getSystemClipboard, setSystemClipboard } from "../clipboard.ts"
 
 //routes
-import { handleSessions, handleLatency, handleLogs } from "./handlers/debug.ts"
+import {
+	closeDebugSseClients,
+	handleSessions,
+	handleLatency,
+	handleLogs,
+} from "./handlers/debug.ts"
 import {
 	handleOffer,
 	handleAnswer,
@@ -36,6 +41,7 @@ import {
 	handleSessionDelete,
 } from "./handlers/rtc.ts"
 import {
+	closeFileShareEventClients,
 	handleFileUpload,
 	handleFileBrowse,
 	handleFileList,
@@ -50,6 +56,7 @@ import path from "node:path"
 let gstManager: GstManager | null = null
 let webrtcManager: WebRTCManager | null = null
 let hostStatus: "stopped" | "starting" | "running" | "error" = "stopped"
+let pendingHostIntent: "start" | "stop" | null = null
 const lastReportedLatencyMs: { current: number | null } = { current: null }
 let signalingAttached = false
 let lifecyclePromise: Promise<void> = Promise.resolve()
@@ -164,9 +171,10 @@ export function attachSignalingRoutes(server: any): void {
 		if (!gstManager) {
 			gstManager = createGstManager()
 			hostStatus = "starting"
+			pendingHostIntent = "start"
 			lifecyclePromise = lifecyclePromise
 				.then(async () => {
-					if (!gstManager) return
+					if (!signalingAttached || !gstManager) return
 					await gstManager.start()
 					hostStatus = "running"
 					logger.info("GStreamer capture engine started")
@@ -174,6 +182,7 @@ export function attachSignalingRoutes(server: any): void {
 				.catch((err) => {
 					logger.error(`Failed to start GStreamer capture engine: ${err}`)
 					hostStatus = "error"
+					pendingHostIntent = null
 				})
 		}
 
@@ -201,12 +210,22 @@ export function attachSignalingRoutes(server: any): void {
 			// Host lifecycle  GET/POST /api/host/*
 			if (pathname === "/api/host/start" && req.method === "POST") {
 				if (!requireAuth(req, res)) return
-				if (hostStatus === "running") {
+				if (!signalingAttached) {
+					json(res, 503, { error: "Server is shutting down" })
+					return
+				}
+				if (
+					pendingHostIntent === "start" &&
+					(hostStatus === "running" || hostStatus === "starting")
+				) {
 					json(res, 200, { status: getEffectiveHostStatus() })
 					return
 				}
+				pendingHostIntent = "start"
+				hostStatus = "starting"
 				lifecyclePromise = lifecyclePromise
 					.then(async () => {
+						if (!signalingAttached) return
 						hostStatus = "starting"
 						if (!gstManager) gstManager = createGstManager()
 						await gstManager.start()
@@ -215,6 +234,7 @@ export function attachSignalingRoutes(server: any): void {
 					.catch((err) => {
 						logger.error(`Failed to start GStreamer: ${err}`)
 						hostStatus = "error"
+						pendingHostIntent = null
 					})
 				json(res, 200, { status: getEffectiveHostStatus() })
 				return
@@ -222,6 +242,8 @@ export function attachSignalingRoutes(server: any): void {
 
 			if (pathname === "/api/host/stop" && req.method === "POST") {
 				if (!requireAuth(req, res)) return
+				pendingHostIntent = "stop"
+				hostStatus = "stopped"
 				lifecyclePromise = lifecyclePromise
 					.then(async () => {
 						hostStatus = "stopped"
@@ -242,6 +264,10 @@ export function attachSignalingRoutes(server: any): void {
 
 			if (pathname === "/api/host/restart" && req.method === "POST") {
 				if (!requireAuth(req, res)) return
+				if (!signalingAttached) {
+					json(res, 503, { ok: false, error: "Server is shutting down" })
+					return
+				}
 				restartServer()
 					.then(() =>
 						json(res, 200, { ok: true, status: getEffectiveHostStatus() }),
@@ -489,6 +515,13 @@ export function attachSignalingRoutes(server: any): void {
 						if (Object.keys(gstFields).length > 0) {
 							saveServerConfig(gstFields)
 							if (hasGstChange) {
+								if (!signalingAttached) {
+									json(res, 503, {
+										ok: false,
+										error: "Server is shutting down",
+									})
+									return
+								}
 								try {
 									await restartServer()
 									json(res, 200, { ok: true })
@@ -535,6 +568,10 @@ export function attachSignalingRoutes(server: any): void {
 			}
 
 			if (pathname === "/api/debug/logs" && req.method === "GET") {
+				if (!signalingAttached) {
+					json(res, 503, { error: "Server is shutting down" })
+					return
+				}
 				handleLogs(req, res, debugDeps)
 				return
 			}
@@ -571,6 +608,10 @@ export function attachSignalingRoutes(server: any): void {
 			}
 
 			if (pathname === "/api/files/events" && req.method === "GET") {
+				if (!signalingAttached) {
+					json(res, 503, { error: "Server is shutting down" })
+					return
+				}
 				handleFileEvents(req, res)
 				return
 			}
@@ -606,14 +647,51 @@ export function attachSignalingRoutes(server: any): void {
 	}
 }
 
-export async function stopServer() {
+export async function stopServer(): Promise<void> {
 	signalingAttached = false
-	if (webrtcManager) await webrtcManager.shutdown()
-	if (gstManager) await gstManager.stop()
+	pendingHostIntent = "stop"
+	closeDebugSseClients(sseClients)
+	closeFileShareEventClients()
+
+	const stop = lifecyclePromise.then(async () => {
+		hostStatus = "stopped"
+		closeDebugSseClients(sseClients)
+		closeFileShareEventClients()
+
+		let shutdownError: unknown = null
+		if (webrtcManager) {
+			try {
+				await webrtcManager.shutdown()
+				webrtcManager = null
+			} catch (err) {
+				shutdownError = err
+			}
+		}
+		if (gstManager) {
+			try {
+				await gstManager.stop()
+				gstManager = null
+			} catch (err) {
+				shutdownError ??= err
+			}
+		}
+		if (shutdownError !== null) {
+			throw shutdownError
+		}
+	})
+	lifecyclePromise = stop.catch(() => undefined)
+	return stop
 }
 
 export async function restartServer(): Promise<void> {
+	if (!signalingAttached) {
+		throw new Error("Server is shutting down")
+	}
+	pendingHostIntent = "start"
 	const restart = lifecyclePromise.then(async () => {
+		if (!signalingAttached) {
+			throw new Error("Server is shutting down")
+		}
 		logger.info("Executing full server engine restart...")
 		hostStatus = "starting"
 		clearInputInjectorProbeCache()

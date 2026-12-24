@@ -505,6 +505,27 @@ export function handleFileDelete(
 	}
 }
 
+const notifyKeepAliveTimers = new WeakMap<
+	ServerResponse,
+	ReturnType<typeof setInterval>
+>()
+
+export function closeFileShareEventClients(): void {
+	for (const res of [...notifyClients]) {
+		const timer = notifyKeepAliveTimers.get(res)
+		if (timer) {
+			clearInterval(timer)
+			notifyKeepAliveTimers.delete(res)
+		}
+		notifyClients.delete(res)
+		try {
+			res.end()
+		} catch {
+			/* client already closed */
+		}
+	}
+}
+
 /** GET /api/files/events  — SSE stream for file share notifications */
 export function handleFileEvents(
 	req: IncomingMessage,
@@ -546,12 +567,15 @@ export function handleFileEvents(
 			res.write(": keep-alive\n\n")
 		} catch {
 			clearInterval(keepAlive)
+			notifyKeepAliveTimers.delete(res)
 			notifyClients.delete(res)
 		}
 	}, 15_000)
+	notifyKeepAliveTimers.set(res, keepAlive)
 
 	const cleanup = () => {
 		clearInterval(keepAlive)
+		notifyKeepAliveTimers.delete(res)
 		notifyClients.delete(res)
 	}
 	res.on("close", cleanup)

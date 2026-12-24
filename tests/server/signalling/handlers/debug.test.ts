@@ -2,6 +2,7 @@ import { IncomingMessage, ServerResponse } from "node:http"
 import { Socket } from "node:net"
 import { afterEach, describe, expect, it, vi } from "vitest"
 import {
+	closeDebugSseClients,
 	handleLogs,
 	type DebugHandlerDeps,
 } from "@/server/signalling/handlers/debug.ts"
@@ -41,6 +42,28 @@ describe("handleLogs", () => {
 		res.emit("close")
 		expect(deps.sseClients.has(res)).toBe(false)
 		expect(vi.getTimerCount()).toBe(0)
+		socket.destroy()
+	})
+
+	it("closes all active SSE subscribers and clears keep-alive timers on shutdown", () => {
+		vi.useFakeTimers()
+		const socket = new Socket()
+		Object.defineProperty(socket, "remoteAddress", { value: "127.0.0.1" })
+		const req = new IncomingMessage(socket)
+		req.url = "/api/debug/logs"
+		const res = new ServerResponse(req)
+		const endSpy = vi.spyOn(res, "end")
+		const deps = createDeps()
+
+		handleLogs(req, res, deps)
+		expect(deps.sseClients.size).toBe(1)
+		expect(vi.getTimerCount()).toBe(1)
+
+		closeDebugSseClients(deps.sseClients)
+
+		expect(deps.sseClients.size).toBe(0)
+		expect(vi.getTimerCount()).toBe(0)
+		expect(endSpy).toHaveBeenCalledTimes(1)
 		socket.destroy()
 	})
 })
