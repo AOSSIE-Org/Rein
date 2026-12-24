@@ -323,8 +323,8 @@ describe("parseJsonBody", () => {
 		const { req, emit } = createRequest()
 		const pending = parseJsonBody(asRequest(req))
 		emit("data", Buffer.alloc(MAX_BODY_BYTES + 1))
-		emit("end")
 		await expect(pending).rejects.toBeInstanceOf(PayloadTooLargeError)
+		await expect(pending).rejects.toThrow("Payload too large")
 		expect(req.destroy).not.toHaveBeenCalled()
 	})
 
