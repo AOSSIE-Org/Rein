@@ -78,9 +78,29 @@ describe("useWebRtcStream cleanup lifecycle", () => {
 
 	afterEach(() => {
 		cleanup()
+		localStorage.clear()
 		vi.useRealTimers()
 		vi.unstubAllGlobals()
 		vi.restoreAllMocks()
+	})
+
+	it("requests an input-only offer when the screen mirror is paused", async () => {
+		localStorage.setItem("rein_mirror_paused", "true")
+		const fetchMock = vi.fn().mockResolvedValue({
+			ok: true,
+			json: async () => ({
+				sessionId: "mock-session",
+				offer: { type: "offer", sdp: "mock-sdp" },
+			}),
+		})
+		vi.stubGlobal("fetch", fetchMock)
+
+		renderHook(() => useWebRtcStream({ token: "test-token" }))
+
+		await vi.waitFor(() => {
+			const urls = fetchMock.mock.calls.map((call) => String(call[0]))
+			expect(urls).toContain("/api/rtc/offer?inputOnly=1")
+		})
 	})
 
 	it("calls unregisterDataChannels when the hook unmounts immediately (cancellation)", () => {

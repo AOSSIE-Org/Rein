@@ -12,8 +12,8 @@ export interface RtpClientSession {
 		connectionState?: ClientSession["pc"]["connectionState"]
 		iceConnectionState?: ClientSession["pc"]["iceConnectionState"]
 	}
-	videoTrack: Pick<ClientSession["videoTrack"], "writeRtp">
-	audioTrack: Pick<ClientSession["audioTrack"], "writeRtp">
+	videoTrack: Pick<NonNullable<ClientSession["videoTrack"]>, "writeRtp"> | null
+	audioTrack: Pick<NonNullable<ClientSession["audioTrack"]>, "writeRtp"> | null
 	bytesSent: number
 }
 
@@ -137,6 +137,8 @@ export class UdpSocketManager {
 
 				try {
 					const track = isVideo ? client.videoTrack : client.audioTrack
+					// Input-only sessions (screen mirror disabled) have no media tracks.
+					if (!track) continue
 					track.writeRtp(msg)
 					client.bytesSent += msg.length
 				} catch {

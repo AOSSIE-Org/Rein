@@ -31,9 +31,10 @@ export function handleOffer(
 	const remoteAddr = req.socket.remoteAddress
 	const authHeader = req.headers.authorization
 	const queryToken = url.searchParams.get("token")
+	const inputOnly = url.searchParams.get("inputOnly") === "1"
 
 	deps.webrtcManager
-		.handleOffer(remoteAddr, authHeader, queryToken)
+		.handleOffer(remoteAddr, authHeader, queryToken, inputOnly)
 		.then((result) => {
 			if (!result.ok) {
 				json(res, result.status, { error: result.error })

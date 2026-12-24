@@ -83,6 +83,7 @@ export class WebRTCManager {
 		remoteAddress: string | undefined,
 		authHeader: string | undefined,
 		queryToken: string | null,
+		inputOnly = false,
 	): Promise<
 		| { ok: true; sessionId: string; offer: RTCSessionDescriptionInit }
 		| { ok: false; status: number; error: string }
@@ -120,11 +121,17 @@ export class WebRTCManager {
 			},
 		})
 
-		const videoTrack = new MediaStreamTrack({ kind: "video" })
-		pc.addTrack(videoTrack)
+		// Input-only mode (screen mirror disabled) skips media tracks so the
+		// client only receives the input data channels.
+		let videoTrack: MediaStreamTrack | null = null
+		let audioTrack: MediaStreamTrack | null = null
+		if (!inputOnly) {
+			videoTrack = new MediaStreamTrack({ kind: "video" })
+			pc.addTrack(videoTrack)
 
-		const audioTrack = new MediaStreamTrack({ kind: "audio" })
-		pc.addTrack(audioTrack)
+			audioTrack = new MediaStreamTrack({ kind: "audio" })
+			pc.addTrack(audioTrack)
+		}
 
 		// Errors that fire synchronously during InputHandler construction or initial
 		// health checks arrive before this session exists in this.clients.

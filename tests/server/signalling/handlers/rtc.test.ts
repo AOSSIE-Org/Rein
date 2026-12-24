@@ -166,6 +166,31 @@ describe("RTC signaling HTTP handlers", () => {
 			"192.0.2.10",
 			"Bearer access-token",
 			"from-query",
+			false,
+		)
+	})
+
+	it("forwards inputOnly when the offer asks for it", async () => {
+		const manager = managerStub()
+		const offer = { type: "offer", sdp: "v=0" }
+		manager.handleOffer.mockResolvedValue({ ok: true, sessionId: "s1", offer })
+		const response = new FakeResponse()
+
+		handleOffer(
+			makeRequest("/api/rtc/offer?inputOnly=1"),
+			response as unknown as ServerResponse,
+			{ webrtcManager: asManager(manager) },
+		)
+
+		expect(await readResponse(response)).toEqual({
+			status: 200,
+			body: { sessionId: "s1", offer },
+		})
+		expect(manager.handleOffer).toHaveBeenCalledWith(
+			"192.0.2.10",
+			"Bearer access-token",
+			null,
+			true,
 		)
 	})
 

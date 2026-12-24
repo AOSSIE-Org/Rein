@@ -37,10 +37,15 @@ vi.mock("../../../../src/utils/logger.ts", () => ({
 	default: { info: vi.fn(), error: vi.fn(), warn: vi.fn() },
 }))
 
+type MediaSession = RtpClientSession & {
+	videoTrack: NonNullable<RtpClientSession["videoTrack"]>
+	audioTrack: NonNullable<RtpClientSession["audioTrack"]>
+}
+
 function makeSession(
 	connectionState: RtpClientSession["pc"]["connectionState"],
 	iceConnectionState: RtpClientSession["pc"]["iceConnectionState"],
-): RtpClientSession {
+): MediaSession {
 	return {
 		pc: {
 			connectionState,
@@ -160,6 +165,37 @@ describe("UdpSocketManager RTP forwarding", () => {
 			expect(inactive.audioTrack.writeRtp).not.toHaveBeenCalled()
 			expect(inactive.bytesSent).toBe(0)
 		}
+	})
+
+	it("skips input-only sessions that have no media tracks", async () => {
+		const mediaClient = makeSession("connected", "connected")
+		const inputOnlyClient: RtpClientSession = {
+			...makeSession("connected", "connected"),
+			videoTrack: null,
+			audioTrack: null,
+		}
+
+		const clients = new Map<string, RtpClientSession>([
+			["media-1", mediaClient],
+			["input-only-1", inputOnlyClient],
+		])
+
+		manager = new UdpSocketManager(clients)
+		await vi.waitFor(() => expect(sockets).toHaveLength(2))
+
+		const [videoSocket, audioSocket] = sockets
+		const videoPacket = Buffer.from([0x80, 0x60, 0x00, 0x01])
+		const audioPacket = Buffer.from([0x80, 0xef, 0x00, 0x02, 0xaa])
+
+		expect(() => {
+			videoSocket.emit("message", videoPacket)
+			audioSocket.emit("message", audioPacket)
+		}).not.toThrow()
+
+		expect(mediaClient.videoTrack.writeRtp).toHaveBeenCalledWith(videoPacket)
+		expect(mediaClient.audioTrack.writeRtp).toHaveBeenCalledWith(audioPacket)
+		expect(mediaClient.bytesSent).toBe(videoPacket.length + audioPacket.length)
+		expect(inputOnlyClient.bytesSent).toBe(0)
 	})
 
 	it("handles individual track write errors gracefully without crashing", async () => {

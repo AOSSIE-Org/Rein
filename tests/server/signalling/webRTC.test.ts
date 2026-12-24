@@ -49,6 +49,7 @@ vi.mock("werift", () => {
 	class RTCPeerConnection {
 		iceConnectionState = "new"
 		connectionState = "new"
+		tracks: unknown[] = []
 		readonly iceConnectionStateChange = new FakeEvent<[string]>()
 		readonly connectionStateChange = new FakeEvent<[string]>()
 		readonly onIceCandidate = new FakeEvent<[unknown]>()
@@ -56,7 +57,9 @@ vi.mock("werift", () => {
 		constructor() {
 			peers.push(this)
 		}
-		addTrack() {}
+		addTrack(track: unknown) {
+			this.tracks.push(track)
+		}
 		createDataChannel() {
 			return { readyState: "connecting", onMessage: new FakeEvent() }
 		}
@@ -102,7 +105,7 @@ function addSession(manager: InstanceType<typeof WebRTCManager>, id: string) {
 	return updateConfig
 }
 
-type FakePeer = { connect(): void; close(): void }
+type FakePeer = { connect(): void; close(): void; tracks: unknown[] }
 
 const timeoutWarning = (sessionId: string) =>
 	`WebRTC handshake timed out for session: ${sessionId}`
@@ -208,4 +211,39 @@ describe("WebRTCManager handshake watchdog", () => {
 			expect(logger.warn).not.toHaveBeenCalled()
 		},
 	)
+})
+
+describe("WebRTCManager input-only offers", () => {
+	let manager: InstanceType<typeof WebRTCManager>
+
+	beforeEach(() => {
+		peers.length = 0
+		manager = new WebRTCManager()
+	})
+
+	afterEach(async () => {
+		await manager.shutdown()
+	})
+
+	it("adds video and audio tracks for a normal offer", async () => {
+		const { peer } = await openSession(manager)
+
+		expect(peer.tracks).toHaveLength(2)
+	})
+
+	it("skips media tracks when inputOnly is true", async () => {
+		const offer = await manager.handleOffer("127.0.0.1", undefined, null, true)
+		expect(offer.ok).toBe(true)
+		if (!offer.ok) return
+
+		const peer = peers.at(-1) as FakePeer
+		expect(peer.tracks).toEqual([])
+
+		const clients = (
+			manager as unknown as { clients: Map<string, ClientSession> }
+		).clients
+		const session = clients.get(offer.sessionId)
+		expect(session?.videoTrack).toBeNull()
+		expect(session?.audioTrack).toBeNull()
+	})
 })

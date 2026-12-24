@@ -4,6 +4,7 @@ import { describe, expect, it, vi, beforeEach, afterEach } from "vitest"
 import React from "react"
 import { render, fireEvent, cleanup } from "@testing-library/react"
 import { ScreenMirror } from "../../../src/components/Trackpad/ScreenMirror.tsx"
+import { t } from "../../../src/utils/i18n.ts"
 
 function createMockTrack(index: number): MediaStreamTrack {
 	const target = new EventTarget()
@@ -95,6 +96,24 @@ describe("ScreenMirror pause behavior", () => {
 
 		expect(pauseSpy).toHaveBeenCalled()
 		expect(playSpy).not.toHaveBeenCalled()
+	})
+
+	it("shows the disabled overlay without waiting for a video track once connected", () => {
+		const { container } = render(
+			React.createElement(ScreenMirror, {
+				scrollMode: false,
+				isTracking: false,
+				handlers: {},
+				videoStream: null,
+				trackActive: false,
+				connecting: false,
+				status: "connected",
+				paused: true,
+			}),
+		)
+
+		expect(container.querySelector(".loading-spinner")).toBeNull()
+		expect(container.textContent).toContain(t("screenMirror", "disabled"))
 	})
 
 	it("suppresses forcePlay on pause and stalled events while paused=true", () => {
