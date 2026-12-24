@@ -9,15 +9,16 @@ import {
 	probeInputInjector,
 	clearInputInjectorProbeCache,
 } from "../InputHandler.ts"
-import type { InputConfig } from "../types.ts"
 import { getLanIp, isLoopbackAddress } from "../../utils/net.ts"
 import {
 	requireAuth,
+	enforceOriginAndHost,
 	parseJsonBody,
 	json,
 	respondIfPayloadTooLarge,
 	PayloadTooLargeError,
 	parseRequestUrl,
+	parseInputConfig,
 } from "./utils.ts"
 import {
 	loadServerConfig,
@@ -293,6 +294,7 @@ export function attachSignalingRoutes(server: any): void {
 
 			// Auth  POST /api/auth/token  (localhost only)
 			if (pathname === "/api/auth/token" && req.method === "POST") {
+				if (!enforceOriginAndHost(req, res)) return
 				if (!isLoopbackAddress(remoteAddr)) {
 					json(res, 403, { error: "Localhost only" })
 					return
@@ -417,7 +419,7 @@ export function attachSignalingRoutes(server: any): void {
 			if (pathname === "/api/config" && req.method === "POST") {
 				if (!requireAuth(req, res)) return
 				parseJsonBody<
-					Partial<InputConfig> & {
+					Record<string, unknown> & {
 						framerate?: number | null
 						streamQuality?: string
 						frontendPort?: number
@@ -432,7 +434,7 @@ export function attachSignalingRoutes(server: any): void {
 							frontendPort,
 							uploadDir,
 							sessionId,
-							...inputConfig
+							...rest
 						} = config
 						// With a sessionId, only that session's input settings change, so a
 						// malformed one must not fall through to updating every session.
@@ -443,7 +445,14 @@ export function attachSignalingRoutes(server: any): void {
 							json(res, 400, { ok: false, error: "Invalid sessionId" })
 							return
 						}
-						webrtcManager?.updateConfig(inputConfig, sessionId)
+						const parsedInput = parseInputConfig(rest)
+						if (!parsedInput.ok) {
+							json(res, 400, { ok: false, error: parsedInput.error })
+							return
+						}
+						if (Object.keys(parsedInput.config).length > 0) {
+							webrtcManager?.updateConfig(parsedInput.config, sessionId)
+						}
 						// GStreamer and server fields are persisted to writable config and take effect on restart
 						const gstFields: Partial<ServerConfig> = {}
 						if ("framerate" in config) gstFields.framerate = framerate ?? null

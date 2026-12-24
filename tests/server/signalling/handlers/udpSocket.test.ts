@@ -4,7 +4,7 @@ import {
 	type RtpClientSession,
 	UdpSocketManager,
 	isClientReadyForMedia,
-} from "../../src/server/signalling/handlers/udpSocket.ts"
+} from "../../../../src/server/signalling/handlers/udpSocket.ts"
 
 const sockets = vi.hoisted(() => [] as FakeUdpSocket[])
 
@@ -33,7 +33,7 @@ vi.mock("node:dgram", () => {
 	}
 })
 
-vi.mock("../../src/utils/logger.ts", () => ({
+vi.mock("../../../../src/utils/logger.ts", () => ({
 	default: { info: vi.fn(), error: vi.fn(), warn: vi.fn() },
 }))
 
