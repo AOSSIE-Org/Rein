@@ -260,11 +260,7 @@ export function ServerTab({ ip, setIp, authToken }: ServerTabProps) {
 					onChange={(e) => setIp(e.target.value)}
 				/>
 
-				<label className="label" htmlFor="server-ip-input">
-					<span className="label-text-alt opacity-50">
-						{t("serverTab", "lanIpHelp")}
-					</span>
-				</label>
+				<p className="mt-1 text-xs opacity-50">{t("serverTab", "lanIpHelp")}</p>
 			</div>
 			<div className="alert alert-warning text-xs shadow-lg">
 				<TriangleAlert className="w-5 h-5 shrink-0" />
@@ -309,11 +305,9 @@ export function ServerTab({ ip, setIp, authToken }: ServerTabProps) {
 					value={uploadDir}
 					onChange={(e) => setUploadDir(e.target.value)}
 				/>
-				<label className="label mt-1" htmlFor="upload-dir-input">
-					<span className="label-text-alt opacity-50">
-						{t("serverTab", "sharedDirectoryHelp")}
-					</span>
-				</label>
+				<p className="mt-1 text-xs opacity-50">
+					{t("serverTab", "sharedDirectoryHelp")}
+				</p>
 			</div>
 			{/* Save Config — only visible in Server tab */}
 			<button
