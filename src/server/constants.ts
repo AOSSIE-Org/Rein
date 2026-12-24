@@ -15,6 +15,10 @@ export const MAX_TEXT_LENGTH = 10000
 export const MAX_COORD = 2000
 export const MAX_COMBO_KEYS = 10
 export const MAX_KEY_LENGTH = 50
+export const MIN_SENSITIVITY = 0.1
+export const MAX_SENSITIVITY = 10
+export const MIN_SCREEN_DIMENSION = 1
+export const MAX_SCREEN_DIMENSION = 16384
 
 //used by utils for applying motion
 export const ACCEL_THRESHOLD = 1

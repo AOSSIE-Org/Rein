@@ -14,6 +14,10 @@ import { ErrorComponent } from "../components/Trackpad/ErrorComponent"
 import { useWebRtcStream } from "../hooks/useWebRtcStream"
 import { useKeepAwake } from "../hooks/useKeepAwake"
 import {
+	readClientInputConfig,
+	sendClientInputConfig,
+} from "../utils/clientConfig"
+import {
 	getLocalStorageItem,
 	setLocalStorageItem,
 } from "../utils/safeLocalStorage"
@@ -107,6 +111,17 @@ function TrackpadPage() {
 	} = useWebRtcStream({
 		token,
 	})
+
+	// A new session starts with the server's config file values, so apply the
+	// sensitivity and invert-scroll saved on this device to this session only.
+	useEffect(() => {
+		if (!activeSessionId) return
+		sendClientInputConfig(
+			token,
+			readClientInputConfig(),
+			activeSessionId,
+		).catch((err) => console.error("Error applying saved input settings:", err))
+	}, [activeSessionId, token])
 
 	// Send input actions safely over WebRTC DataChannels
 	const broadcastMessage = useCallback(

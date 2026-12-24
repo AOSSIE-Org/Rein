@@ -1,6 +1,7 @@
 import type React from "react"
 import { useState } from "react"
 import { t } from "@/utils/i18n"
+import { activationHandlers } from "./activationHandlers"
 import {
 	ArrowDown,
 	ArrowLeft,
@@ -223,21 +224,24 @@ export const ExtraKeys: React.FC<ExtraKeysProps> = ({
 		type?: string
 		label?: string
 		action?: () => void
-	}) => (
-		<button
-			type="button"
-			key={k.key}
-			className={`btn btn-xs h-10 min-h-0 w-full rounded-md shadow-sm ${getBtnClass(k.type)} flex items-center justify-center p-0`}
-			onPointerDown={(e) => {
-				e.preventDefault()
-				if (k.action) k.action()
-				else if (k.key) sendKey(k.key)
-			}}
-			aria-label={k.label || k.key}
-		>
-			{k.icon || k.label || k.key}
-		</button>
-	)
+	}) => {
+		const trigger = () => {
+			if (k.action) k.action()
+			else if (k.key) sendKey(k.key)
+		}
+
+		return (
+			<button
+				type="button"
+				key={k.key}
+				className={`btn btn-xs h-10 min-h-0 w-full rounded-md shadow-sm ${getBtnClass(k.type)} flex items-center justify-center p-0`}
+				{...activationHandlers(trigger)}
+				aria-label={k.label || k.key}
+			>
+				{k.icon || k.label || k.key}
+			</button>
+		)
+	}
 	if (orientation === "vertical") {
 		return (
 			<div className="flex flex-col gap-4 w-full">
