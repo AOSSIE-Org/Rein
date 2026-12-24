@@ -113,9 +113,13 @@ const timeoutWarning = (sessionId: string) =>
 	`WebRTC handshake timed out for session: ${sessionId}`
 
 async function openSession(manager: WebRTCManager) {
-	const offer = await manager.handleOffer("127.0.0.1", undefined, null)
-	if (!offer.ok) throw new Error("offer was rejected")
-	return { sessionId: offer.sessionId, peer: peers.at(-1) as FakePeer }
+	const response = await manager.handleOffer("127.0.0.1", undefined, null)
+	if (!response.ok) throw new Error("offer was rejected")
+	return {
+		sessionId: response.sessionId,
+		offer: response.offer,
+		peer: peers.at(-1) as FakePeer,
+	}
 }
 
 describe("WebRTCManager handshake watchdog", () => {
@@ -189,7 +193,8 @@ describe("WebRTCManager handshake watchdog", () => {
 
 		// handleOffer must resolve although setLocalDescription has not settled:
 		// ICE gathering is streamed over SSE and must not block the offer response.
-		const { sessionId, peer } = await openSession(manager)
+		const { sessionId, offer, peer } = await openSession(manager)
+		expect(offer).toEqual({ type: "offer", sdp: "v=0" })
 		expect(localDescription.resolve).not.toBeNull()
 
 		// A candidate gathered while the local description is pending still
