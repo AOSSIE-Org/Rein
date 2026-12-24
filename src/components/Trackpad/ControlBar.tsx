@@ -125,7 +125,7 @@ export const ControlBar: React.FC<ControlBarProps> = ({
 					<button
 						type="button"
 						className={`${baseButton} ${presentationMode ? "text-primary" : ""}`}
-						onPointerDown={(e) => handleInteraction(e, onTogglePresentation)}
+						{...activationHandlers(onTogglePresentation)}
 						aria-label={t("controlBar", "presentationMode")}
 						aria-pressed={presentationMode}
 					>
@@ -240,7 +240,7 @@ export const ControlBar: React.FC<ControlBarProps> = ({
 					className={`${gridBtn} col-span-3 gap-1.5 ${
 						presentationMode ? "btn-primary" : ""
 					}`}
-					onPointerDown={(e) => handleInteraction(e, onTogglePresentation)}
+					{...activationHandlers(onTogglePresentation)}
 					aria-label={t("controlBar", "presentationMode")}
 					aria-pressed={presentationMode}
 				>
