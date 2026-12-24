@@ -23,6 +23,12 @@ import type { InputConfig, InputMessage, PlatformInjector } from "./types.ts"
 
 const VALID_BUTTONS = ["left", "right", "middle"] as const
 type MouseButton = (typeof VALID_BUTTONS)[number]
+type MoveBatch = {
+	dx: number
+	dy: number
+	remainderX: bigint
+	remainderY: bigint
+}
 
 export class InputHandler {
 	private injector: PlatformInjector
@@ -30,9 +36,11 @@ export class InputHandler {
 	private platform: "win32" | "linux" | "darwin" | "other"
 	private lastMoveTime = Number.NEGATIVE_INFINITY
 	private lastScrollTime = 0
-	private pendingMove: { ax: number; ay: number } | null = null
-	private moveRemainderX = 0
-	private moveRemainderY = 0
+	private pendingMove: MoveBatch | null = null
+	private moveRemainderX = 0n
+	private moveRemainderY = 0n
+	private moveParityX = 0
+	private moveParityY = 0
 	private pendingScroll: InputMessage | null = null
 	private moveTimer: ReturnType<typeof setTimeout> | null = null
 	private scrollTimer: ReturnType<typeof setTimeout> | null = null
@@ -218,51 +226,68 @@ export class InputHandler {
 		const motion = applyMotion(dx, dy, this.config)
 		if (!Number.isFinite(motion.ax) || !Number.isFinite(motion.ay)) return
 
-		// Include arrivals even if the timer is due but hasn't run yet.
+		// Advance the exact target per event. A flush only commits the resulting
+		// integer displacement and the new fractional carry.
 		const pending = this.pendingMove
+		const pendingX = pending?.dx ?? 0
+		const pendingY = pending?.dy ?? 0
+		const x = advanceMovement(
+			motion.ax,
+			pending?.remainderX ?? this.moveRemainderX,
+			this.moveParityX + pendingX,
+		)
+		const y = advanceMovement(
+			motion.ay,
+			pending?.remainderY ?? this.moveRemainderY,
+			this.moveParityY + pendingY,
+		)
+		const batch: MoveBatch = {
+			dx: pendingX + x.step,
+			dy: pendingY + y.step,
+			remainderX: x.remainder,
+			remainderY: y.remainder,
+		}
+		// Reject only the new vector if the rounded batch exceeds one native call.
+		if (!fitsNativeMovement(batch.dx) || !fitsNativeMovement(batch.dy)) return
+
+		// Include arrivals even if the timer is due but hasn't run yet.
 		const remaining = this.throttleMs - (Date.now() - this.lastMoveTime)
 		if (!pending && remaining <= 0) {
-			this.injectMove(motion.ax, motion.ay)
+			this.injectMove(batch)
 			return
 		}
 
-		if (pending) {
-			motion.ax += pending.ax
-			motion.ay += pending.ay
-		}
-		// Reject only the new vector if the batch would exceed one native call.
-		// This preserves the previous total and carry on both axes.
-		if (
-			!fitsNativeMovement(this.moveRemainderX + motion.ax) ||
-			!fitsNativeMovement(this.moveRemainderY + motion.ay)
-		)
-			return
-		this.pendingMove = motion
+		this.pendingMove = batch
 		if (pending) return
 
 		this.moveTimer = setTimeout(() => {
 			this.moveTimer = null
-			const batch = this.pendingMove
+			const total = this.pendingMove
 			this.pendingMove = null
-			if (this.destroyed || !batch || (batch.ax === 0 && batch.ay === 0)) return
+			if (this.destroyed || !total) return
 			try {
-				this.injectMove(batch.ax, batch.ay)
+				this.injectMove(total)
 			} catch (err) {
 				console.error("[InputHandler] Error flushing pending move:", err)
 			}
 		}, remaining)
 	}
 
-	private injectMove(ax: number, ay: number): void {
-		const x = this.moveRemainderX + ax
-		const y = this.moveRemainderY + ay
-		if (!fitsNativeMovement(x) || !fitsNativeMovement(y)) return
+	private injectMove({ dx, dy, remainderX, remainderY }: MoveBatch): void {
+		// A cancelled batch leaves both the whole position and the carry unchanged.
+		if (
+			dx === 0 &&
+			dy === 0 &&
+			remainderX === this.moveRemainderX &&
+			remainderY === this.moveRemainderY
+		)
+			return
 
 		this.lastMoveTime = Date.now()
-		const dx = roundMovement(x)
-		const dy = roundMovement(y)
-		this.moveRemainderX = x - dx
-		this.moveRemainderY = y - dy
+		this.moveParityX = (this.moveParityX + dx) & 1
+		this.moveParityY = (this.moveParityY + dy) & 1
+		this.moveRemainderX = remainderX
+		this.moveRemainderY = remainderY
 		if (dx !== 0 || dy !== 0) this.injector.injectMouseMove(dx, dy)
 	}
 
@@ -545,17 +570,46 @@ export class InputHandler {
 	}
 }
 
-// Both drivers use signed 32-bit deltas. Exact outer half-unit ties round inward.
+// Both drivers use signed 32-bit deltas. Check after resolving ties.
 function fitsNativeMovement(value: number): boolean {
-	return value >= -0x8000_0000 - 0.5 && value <= 0x7fff_ffff + 0.5
+	return (
+		Number.isInteger(value) && value >= -0x8000_0000 && value <= 0x7fff_ffff
+	)
 }
 
-// Nearest integer keeps the signed carry within half a unit even when decimal
-// sums fall just short of an integer. Ties stay toward zero on both axes.
-function roundMovement(value: number): number {
-	const magnitude = Math.abs(value)
-	if (magnitude <= 0.5) return 0
-	return Math.sign(value) * Math.ceil(magnitude - 0.5)
+const MOVE_UNIT = 1n << 1074n
+const HALF_UNIT = MOVE_UNIT >> 1n
+const NEGATIVE_HALF_UNIT = -HALF_UNIT
+
+// All binary64 fractions are integer multiples of 2^-1074. Scaling by
+// powers of two is exact. Split the shift so neither product can overflow.
+function fractionUnits(fraction: number): bigint {
+	const scaled = fraction * 2 ** 128
+	if (Number.isInteger(scaled)) return BigInt(scaled) << 946n
+	// A non-integer has magnitude below 2^52, so the product is below 2^998.
+	return BigInt(scaled * 2 ** 946)
+}
+
+// Only the parity of the cumulative integer position matters at a tie.
+function advanceMovement(
+	motion: number,
+	carry: bigint,
+	positionParity: number,
+): { step: number; remainder: bigint } {
+	const whole = Math.trunc(motion)
+	if (motion === 0 || (motion === whole && carry === 0n))
+		return { step: whole, remainder: carry }
+	const remainder =
+		motion === whole ? carry : carry + fractionUnits(motion - whole)
+	const odd = (positionParity + whole) % 2 !== 0
+	if (remainder > HALF_UNIT || (remainder === HALF_UNIT && odd))
+		return { step: whole + 1, remainder: remainder - MOVE_UNIT }
+	if (
+		remainder < NEGATIVE_HALF_UNIT ||
+		(remainder === NEGATIVE_HALF_UNIT && odd)
+	)
+		return { step: whole - 1, remainder: remainder + MOVE_UNIT }
+	return { step: whole, remainder }
 }
 
 function clampFinite(value: unknown, min: number, max: number): number {

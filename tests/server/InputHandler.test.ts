@@ -94,6 +94,37 @@ function setup(
 }
 
 describe("InputHandler relative movement", () => {
+	// Independent reference: decode binary64 directly and round the full
+	// signed coordinate, without using the handler's carry or parity.
+	const unit = 1n << 1074n
+	function exactUnits(value: number): bigint {
+		const view = new DataView(new ArrayBuffer(8))
+		view.setFloat64(0, Math.abs(value))
+		const bits = view.getBigUint64(0)
+		const exponent = bits >> 52n
+		const mantissa = bits & ((1n << 52n) - 1n)
+		const magnitude =
+			exponent === 0n ? mantissa : ((1n << 52n) | mantissa) << (exponent - 1n)
+		return value < 0 ? -magnitude : magnitude
+	}
+
+	function nearestEven(target: bigint): number {
+		const lower = target >> 1074n
+		const upper = lower + 1n
+		const down = target - lower * unit
+		const up = upper * unit - target
+		return Number(
+			down < up || (down === up && lower % 2n === 0n) ? lower : upper,
+		)
+	}
+
+	function position(moves: [number, number][]): [number, number] {
+		return moves.reduce<[number, number]>(
+			([x, y], [dx, dy]) => [x + dx, y + dy],
+			[0, 0],
+		)
+	}
+
 	beforeEach(() => {
 		vi.useFakeTimers()
 		vi.setSystemTime(1000)
@@ -105,6 +136,204 @@ describe("InputHandler relative movement", () => {
 		vi.useRealTimers()
 		vi.restoreAllMocks()
 	})
+
+	it.each([1, -1])(
+		"returns to the same half-unit target with direction %i",
+		async (sign) => {
+			const spaced = setup({ sensitivity: 0.25, throttleMs: 8 })
+			const batched = setup({ sensitivity: 0.25, throttleMs: 8 })
+			for (const dx of [2, 4, -4]) {
+				await spaced.move(sign * dx)
+				vi.advanceTimersByTime(10)
+			}
+			for (const dx of [2, 4, -4]) await batched.move(sign * dx)
+			vi.advanceTimersByTime(8)
+			expect(position(spaced.moves)).toEqual([0, 0])
+			expect(position(batched.moves)).toEqual(position(spaced.moves))
+			expect(spaced.moves).toEqual([
+				[2 * sign, 0],
+				[-2 * sign, 0],
+			])
+			expect(batched.moves).toEqual([])
+		},
+	)
+
+	it("chooses the even cumulative position independently on each axis", async () => {
+		const { move, moves } = setup({ sensitivity: 0.5 })
+		await move(0, -2)
+		for (const [x, y] of [
+			[0, -2],
+			[1, -2],
+			[2, -2],
+			[2, -3],
+			[2, -4],
+			[3, -4],
+		]) {
+			await move(1, -1)
+			expect(position(moves)).toEqual([x, y])
+		}
+		await move(-6, 8)
+		expect(position(moves)).toEqual([0, 0])
+	})
+
+	it("matches the cumulative target for every grouping of mixed two-axis moves", async () => {
+		// dx, dy, and the expected rounded coordinates at each prefix.
+		const sequence = [
+			[4, -2, 1, 0],
+			[2, 4, 2, 0],
+			[-4, -8, 0, -2],
+			[8, 4, 2, 0],
+			[-4, 8, 2, 2],
+			[-6, -6, 0, 0],
+		]
+		// Each bit places a flush between two successive events.
+		for (let mask = 0; mask < 2 ** (sequence.length - 1); mask++) {
+			const { move, moves } = setup({ sensitivity: 0.25, throttleMs: 8 })
+			// Open the throttle window without shifting the sequence's origin.
+			await move(1, -1)
+			await move(-1, 1)
+			for (const [i, [dx, dy, x, y]] of sequence.entries()) {
+				await move(dx, dy)
+				if (mask & (1 << i)) {
+					vi.advanceTimersByTime(8)
+					expect(position(moves)).toEqual([x, y])
+				}
+			}
+			vi.advanceTimersByTime(8)
+			expect(position(moves)).toEqual([0, 0])
+			expect(vi.getTimerCount()).toBe(0)
+		}
+	})
+
+	it("preserves the exact represented decimal sum across a throttle boundary", async () => {
+		const spaced = setup({ sensitivity: 0.1 })
+		const batched = setup({ sensitivity: 0.1, throttleMs: 8 })
+		// The three binary64 operands sum to exactly 0.5 + 2^-55.
+		let target = 0n
+		for (const dx of [-1, 2, 4]) {
+			target += exactUnits(dx * 0.1)
+			await spaced.move(dx, -dx)
+			await batched.move(dx, -dx)
+		}
+		vi.advanceTimersByTime(8)
+		expect(target).toBe(unit / 2n + (unit >> 55n))
+		expect(position(spaced.moves)).toEqual([1, -1])
+		expect(position(batched.moves)).toEqual(position(spaced.moves))
+	})
+
+	describe.each([0, 8])("exact target with %i ms throttle", (throttleMs) => {
+		const tiny = 2 ** -55
+		it.each([
+			{ sensitivity: 1, inputs: [tiny, 0.5] },
+			{ sensitivity: 1, inputs: [-tiny, 1.5] },
+			{ sensitivity: 1, inputs: [1, -tiny, 0.5] },
+			{ sensitivity: 0.1, inputs: [1, 4] },
+			{ sensitivity: 1, inputs: [Number.MIN_VALUE, 0.5] },
+			{
+				sensitivity: 1,
+				inputs: [0.25, 2 ** -60, 2 ** -120, -(2 ** -60), 0.25],
+			},
+		])(
+			"distinguishes near ties for $inputs at $sensitivity",
+			async ({ sensitivity, inputs }) => {
+				for (const sign of [1, -1]) {
+					const { move, moves } = setup({ sensitivity, throttleMs })
+					let target = 0n
+					for (const dx of inputs) {
+						target += exactUnits(sign * dx * sensitivity)
+						await move(sign * dx)
+					}
+					vi.advanceTimersByTime(8)
+					expect(nearestEven(target)).toBe(sign)
+					expect(position(moves)).toEqual([sign, 0])
+					await move(0, 1 / sensitivity)
+					vi.advanceTimersByTime(8)
+					expect(position(moves)).toEqual([sign, 1])
+					for (const dx of [...inputs].reverse()) await move(-sign * dx)
+					await move(0, -1 / sensitivity)
+					vi.advanceTimersByTime(8)
+					expect(position(moves)).toEqual([0, 0])
+				}
+			},
+		)
+
+		it("accepts a value just inside the positive native limit", async () => {
+			const { handler, move, moves } = setup({ throttleMs })
+			const limit = 2 ** 31
+			await move(-(2 ** -24))
+			handler.updateConfig({ sensitivity: limit })
+			await move(1 - 0.5 / limit, 1 / limit)
+			vi.advanceTimersByTime(8)
+			expect(position(moves)).toEqual([limit - 1, 1])
+		})
+
+		it("rejects both axes just beyond the negative native limit and retains prior input", async () => {
+			const { handler, move, moves } = setup({ throttleMs })
+			const limit = 2 ** 31
+			await move(-(2 ** -24))
+			await move(0, 3)
+			handler.updateConfig({ sensitivity: limit })
+			await move(-1 - 0.5 / limit, 1 / limit)
+			vi.advanceTimersByTime(8)
+			expect(position(moves)).toEqual([0, 3])
+			handler.updateConfig({ sensitivity: 1 })
+			await move(-0.5)
+			vi.advanceTimersByTime(8)
+			expect(position(moves)).toEqual([-1, 3])
+		})
+	})
+
+	it("matches exact cumulative coordinates across mixed exponents and flush schedules", async () => {
+		const spaced = setup()
+		const grouped = setup({ throttleMs: 8 })
+		let x = 0n
+		let y = 0n
+		let emittedX = 0
+		let emittedY = 0
+		const sequence: [number, number][] = []
+		for (let i = 0; i < 1074; i++) {
+			const small = 2 ** (i - 1074)
+			const large = (((i * 37) % 103) - 51) * 0.1
+			sequence.push(i % 2 ? [large, small] : [-small, large])
+		}
+		const reverse = [...sequence]
+			.reverse()
+			.map(([dx, dy]): [number, number] => [-dx, -dy])
+		for (const [i, [dx, dy]] of [...sequence, ...reverse].entries()) {
+			x += exactUnits(dx)
+			y += exactUnits(dy)
+			const previous = spaced.moves.length
+			await spaced.move(dx, dy)
+			await grouped.move(dx, dy)
+			if (spaced.moves.length > previous) {
+				emittedX += spaced.moves[previous][0]
+				emittedY += spaced.moves[previous][1]
+			}
+			const expected = [nearestEven(x), nearestEven(y)]
+			expect([emittedX, emittedY]).toEqual(expected)
+			if (i % 17 === 0 || i % 29 === 0) {
+				vi.advanceTimersByTime(8)
+				expect(position(grouped.moves)).toEqual(expected)
+			}
+		}
+		vi.advanceTimersByTime(8)
+		expect(position(spaced.moves)).toEqual([0, 0])
+		expect(position(grouped.moves)).toEqual([0, 0])
+	})
+
+	it.each([0, 8])(
+		"returns to a half-unit target after opposing decimal moves with a %i ms throttle",
+		async (throttleMs) => {
+			const { move, moves } = setup({ sensitivity: 0.1, throttleMs })
+			await move(5, -5)
+			for (const dx of [7, 3, 13, 1007]) {
+				await move(dx, -dx)
+				await move(-dx, dx)
+				vi.advanceTimersByTime(8)
+				expect(position(moves)).toEqual([0, 0])
+			}
+		},
+	)
 
 	it.each([
 		[0.1, 10, 1],
@@ -200,13 +429,13 @@ describe("InputHandler relative movement", () => {
 		vi.advanceTimersByTime(5)
 		expect(moves).toEqual([])
 		vi.advanceTimersByTime(1)
-		expect(moves).toEqual([[1, -1]])
+		// X reaches 1.5, which rounds to 2 and leaves -0.5 for the next window.
+		expect(moves).toEqual([[2, -1]])
 		await move(1)
+		expect(vi.getTimerCount()).toBe(1)
 		vi.advanceTimersByTime(8)
-		expect(moves).toEqual([
-			[1, -1],
-			[1, 0],
-		])
+		expect(moves).toEqual([[2, -1]])
+		expect(position(moves)).toEqual([2, -1])
 		expect(vi.getTimerCount()).toBe(0)
 	})
 
@@ -311,20 +540,40 @@ describe("InputHandler relative movement", () => {
 	it("accepts both signed 32-bit endpoints and rejects out-of-range vectors atomically", async () => {
 		const { handler, move, moves } = setup()
 		const limit = 2 ** 31
-		await move(0.5, -0.5)
+		await move(1)
 		handler.updateConfig({ sensitivity: limit })
-		// At the outer half-unit ties the rounded values still fit.
-		await move(1 - 1 / limit, -1)
-		expect(moves).toEqual([[limit - 1, -limit]])
+		// Odd X and even Y make both outer ties round inward.
+		await move(1 - 0.5 / limit, -1 - 0.5 / limit)
+		expect(position(moves)).toEqual([limit, -limit])
 		await move(1, 1 / limit)
 		await move(1 / limit, -1 - 1 / limit)
 		handler.updateConfig({ sensitivity: 1 })
 		await move(0.25, -0.25)
 		expect(moves).toEqual([
+			[1, 0],
 			[limit - 1, -limit],
 			[1, -1],
 		])
 	})
+
+	it.each([0, 8])(
+		"rejects outward half ties on either native limit with a %i ms throttle",
+		async (throttleMs) => {
+			const { handler, move, moves } = setup({ throttleMs })
+			const limit = 2 ** 31
+			await move(0, 1)
+			handler.updateConfig({ sensitivity: limit })
+			// Even X rounds MAX + 0.5 up. Odd Y rounds MIN - 0.5 down.
+			await move(1 - 0.5 / limit, 1 / limit)
+			await move(1 / limit, -1 - 0.5 / limit)
+			expect(vi.getTimerCount()).toBe(0)
+			expect(position(moves)).toEqual([0, 1])
+			handler.updateConfig({ sensitivity: 1 })
+			await move(0.5, 0.5)
+			vi.advanceTimersByTime(8)
+			expect(position(moves)).toEqual([0, 2])
+		},
+	)
 
 	it("keeps the last valid pending vector if another event would exceed the native range", async () => {
 		const { handler, move, moves } = setup({ throttleMs: 8 })
