@@ -255,12 +255,15 @@ export function ServerTab({ ip, setIp, authToken }: ServerTabProps) {
 					id="server-ip-input"
 					type="text"
 					placeholder="192.168.1.X"
+					aria-describedby="server-ip-help"
 					className="input input-bordered w-full rounded-md"
 					value={ip}
 					onChange={(e) => setIp(e.target.value)}
 				/>
 
-				<p className="mt-1 text-xs opacity-50">{t("serverTab", "lanIpHelp")}</p>
+				<p id="server-ip-help" className="mt-1 text-xs opacity-50">
+					{t("serverTab", "lanIpHelp")}
+				</p>
 			</div>
 			<div className="alert alert-warning text-xs shadow-lg">
 				<TriangleAlert className="w-5 h-5 shrink-0" />
@@ -301,11 +304,12 @@ export function ServerTab({ ip, setIp, authToken }: ServerTabProps) {
 					id="upload-dir-input"
 					type="text"
 					placeholder={t("serverTab", "sharedDirectoryPlaceholder")}
+					aria-describedby="upload-dir-help"
 					className="input input-bordered w-full rounded-md"
 					value={uploadDir}
 					onChange={(e) => setUploadDir(e.target.value)}
 				/>
-				<p className="mt-1 text-xs opacity-50">
+				<p id="upload-dir-help" className="mt-1 text-xs opacity-50">
 					{t("serverTab", "sharedDirectoryHelp")}
 				</p>
 			</div>
