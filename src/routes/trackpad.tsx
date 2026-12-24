@@ -473,8 +473,12 @@ function TrackpadPage() {
 						<ExtraKeys
 							orientation="horizontal"
 							sendKey={(k, pos) => {
-								if (modifier !== "Release") handleModifier(k)
-								else broadcastMessage({ type: "key", key: k, pos })
+								// Arrow hold/release carry a pos and must always reach the host so a
+								// held key is cleared regardless of modifier state. Modifiers apply
+								// only to plain taps (no pos).
+								if (pos) broadcastMessage({ type: "key", key: k, pos })
+								else if (modifier !== "Release") handleModifier(k)
+								else broadcastMessage({ type: "key", key: k })
 							}}
 							onInputFocus={focusInput}
 						/>
@@ -502,9 +506,13 @@ function TrackpadPage() {
 							/>
 							<ExtraKeys
 								orientation="vertical"
-																sendKey={(k, pos) => {
-									if (modifier !== "Release") handleModifier(k)
-									else broadcastMessage({ type: "key", key: k, pos })
+								sendKey={(k, pos) => {
+									// Arrow hold/release carry a pos and must always reach the host so a
+									// held key is cleared regardless of modifier state. Modifiers apply
+									// only to plain taps (no pos).
+									if (pos) broadcastMessage({ type: "key", key: k, pos })
+									else if (modifier !== "Release") handleModifier(k)
+									else broadcastMessage({ type: "key", key: k })
 								}}
 								onInputFocus={focusInput}
 							/>
