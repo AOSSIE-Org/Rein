@@ -48,7 +48,7 @@ import { LinuxKeyboard } from "./keyboard.ts"
 import { LinuxTouch } from "./touch.ts"
 import { LinuxGamepad, GAMEPAD_BUTTON_MAP } from "./gamepad.ts"
 import { LINUX_KEY_MAP } from "../keyMap.ts"
-import type { InputConfig, TouchContact } from "../../types.ts"
+import type { InputConfig, MouseMoveResult, TouchContact } from "../../types.ts"
 import { DEFAULT_CONFIG } from "../../constants.ts"
 
 const BUS_USB = 0x03
@@ -112,6 +112,7 @@ export class LinuxInputInjector {
 	private touch: LinuxTouch | null = null
 	private gamepad: LinuxGamepad | null = null
 	private initialized = false
+	private moveSyncPending = false
 	private lastAbsX: number | null = null
 	private lastAbsY: number | null = null
 
@@ -133,17 +134,48 @@ export class LinuxInputInjector {
 		this.config = { ...this.config, ...config }
 	}
 
-	injectMouseMove(dx: number, dy: number): void {
-		if (!this.initialized || (dx === 0 && dy === 0)) return
-		this.mouseDev?.emit(EV_REL, REL_X, Math.round(dx))
-		this.mouseDev?.emit(EV_REL, REL_Y, Math.round(dy))
-		this.mouseDev?.sync()
+	private syncMouse(): void {
+		if (!this.mouseDev) throw new Error("Linux mouse device unavailable")
+		this.mouseDev.sync()
+		this.moveSyncPending = false
+	}
+
+	injectMouseMove(dx: number, dy: number): MouseMoveResult {
+		if (dx === 0 && dy === 0) return "ok"
+		const mouse = this.mouseDev
+		if (!mouse) throw new Error("Linux mouse device unavailable")
+
+		// Retry only SYN_REPORT. A failure here rejects the new vector before
+		// either axis is written and leaves the previous report pending.
+		if (this.moveSyncPending) this.syncMouse()
+		if (dx !== 0) mouse.emit(EV_REL, REL_X, Math.round(dx))
+		let result: MouseMoveResult = "ok"
+		try {
+			if (dy !== 0) mouse.emit(EV_REL, REL_Y, Math.round(dy))
+		} catch (err) {
+			if (dx === 0) throw err
+			// Finish the X report now so a later button or move cannot replay it.
+			console.error("[LinuxInputInjector] Failed to write REL_Y:", err)
+			result = "x-only"
+		}
+		try {
+			this.syncMouse()
+			return result
+		} catch (err) {
+			this.moveSyncPending = true
+			console.error("[LinuxInputInjector] Failed to sync movement:", err)
+			return { unsyncedX: dx !== 0, unsyncedY: dy !== 0 && result !== "x-only" }
+		}
 	}
 
 	// Warps the cursor to an absolute pixel position using a dedicated uinput ABS pointer device.
 	// Bypasses mouse acceleration and relative delta scaling for exact pixel positioning.
 	injectMouseAbsolute(x: number, y: number): void {
-		if (!this.initialized || !this.absMouseDev) return
+		if (!this.initialized || !this.absMouseDev) {
+			throw new Error("Linux absolute mouse device unavailable")
+		}
+		// A button sync on the relative device must not move us after the warp.
+		if (this.moveSyncPending) this.syncMouse()
 
 		// Normalize pixel coordinates against current config screen dimensions over fixed [0, 65535] range
 		const width = Math.max(1, this.config.screenWidth)
@@ -188,7 +220,7 @@ export class LinuxInputInjector {
 		const code = codeMap[button]
 
 		this.mouseDev?.emit(EV_KEY, code, isDown ? KEY_PRESS : KEY_RELEASE)
-		this.mouseDev?.sync()
+		this.syncMouse()
 	}
 
 	injectMouseWheel(dx: number, dy: number): void {
@@ -205,7 +237,7 @@ export class LinuxInputInjector {
 			const amount = Math.round(dx * invert * WHEEL_SCALE)
 			this.mouseDev?.emit(EV_REL, REL_HWHEEL, amount)
 		}
-		this.mouseDev?.sync()
+		this.syncMouse()
 	}
 
 	// Keyboard

@@ -19,7 +19,12 @@ import {
 	ZOOM_IDLE_RESET_MS,
 	ZOOM_SCALE,
 } from "./constants.ts"
-import type { InputConfig, InputMessage, PlatformInjector } from "./types.ts"
+import type {
+	InputConfig,
+	InputMessage,
+	MouseMoveResult,
+	PlatformInjector,
+} from "./types.ts"
 
 const VALID_BUTTONS = ["left", "right", "middle"] as const
 type MouseButton = (typeof VALID_BUTTONS)[number]
@@ -35,13 +40,13 @@ export class InputHandler {
 	private destroyed = false
 	private platform: "win32" | "linux" | "darwin" | "other"
 	private lastMoveTime = Number.NEGATIVE_INFINITY
-	private lastScrollTime = 0
+	private lastScrollTime = Number.NEGATIVE_INFINITY
 	private pendingMove: MoveBatch | null = null
 	private moveRemainderX = 0n
 	private moveRemainderY = 0n
 	private moveParityX = 0
 	private moveParityY = 0
-	private pendingScroll: InputMessage | null = null
+	private pendingScroll: { dx: number; dy: number } | null = null
 	private moveTimer: ReturnType<typeof setTimeout> | null = null
 	private scrollTimer: ReturnType<typeof setTimeout> | null = null
 	private lastLsTime = 0
@@ -126,8 +131,6 @@ export class InputHandler {
 		if (this.destroyed) return
 		this.sanitizeMessage(msg)
 
-		if (msg.type === "scroll" && this.throttleScroll(msg)) return
-
 		if (msg.type === "gamepad-axis") {
 			if (this.throttleAxis(msg)) return
 		}
@@ -196,6 +199,7 @@ export class InputHandler {
 		this.moveTimer = null
 		this.pendingMove = null
 		this.scrollTimer = null
+		this.pendingScroll = null
 		this.lsTimer = null
 		this.rsTimer = null
 		this.injector.destroy()
@@ -251,29 +255,31 @@ export class InputHandler {
 		if (!fitsNativeMovement(batch.dx) || !fitsNativeMovement(batch.dy)) return
 
 		// Include arrivals even if the timer is due but hasn't run yet.
-		const remaining = this.throttleMs - (Date.now() - this.lastMoveTime)
-		if (!pending && remaining <= 0) {
-			this.injectMove(batch)
-			return
-		}
-
 		this.pendingMove = batch
 		if (pending) return
-
-		this.moveTimer = setTimeout(() => {
-			this.moveTimer = null
-			const total = this.pendingMove
-			this.pendingMove = null
-			if (this.destroyed || !total) return
-			try {
-				this.injectMove(total)
-			} catch (err) {
-				console.error("[InputHandler] Error flushing pending move:", err)
-			}
-		}, remaining)
+		const remaining = this.throttleMs - (Date.now() - this.lastMoveTime)
+		if (remaining <= 0) this.flushMove()
+		else this.moveTimer = setTimeout(() => this.flushMove(), remaining)
 	}
 
-	private injectMove({ dx, dy, remainderX, remainderY }: MoveBatch): void {
+	private resetMovementOrigin(resetX = true, resetY = true): void {
+		if (resetX) {
+			this.moveParityX = 0
+			this.moveRemainderX = 0n
+		}
+		if (resetY) {
+			this.moveParityY = 0
+			this.moveRemainderY = 0n
+		}
+	}
+
+	private flushMove(): boolean {
+		if (!this.pendingMove) return true
+		if (this.moveTimer) clearTimeout(this.moveTimer)
+		this.moveTimer = null
+		const { dx, dy, remainderX, remainderY } = this.pendingMove
+		this.pendingMove = null
+
 		// A cancelled batch leaves both the whole position and the carry unchanged.
 		if (
 			dx === 0 &&
@@ -281,40 +287,64 @@ export class InputHandler {
 			remainderX === this.moveRemainderX &&
 			remainderY === this.moveRemainderY
 		)
-			return
+			return true
 
+		// Consume a failed batch once. Only advance axes the driver confirmed.
+		let result: MouseMoveResult = "ok"
+		try {
+			if (dx !== 0 || dy !== 0) result = this.injector.injectMouseMove(dx, dy)
+		} catch (err) {
+			console.error("[InputHandler] Failed to inject movement:", err)
+			return false
+		}
 		this.lastMoveTime = Date.now()
+		if (typeof result === "object") {
+			// The next sync may still deliver these writes. Never retry them.
+			this.resetMovementOrigin(result.unsyncedX, result.unsyncedY)
+			return false
+		}
 		this.moveParityX = (this.moveParityX + dx) & 1
-		this.moveParityY = (this.moveParityY + dy) & 1
 		this.moveRemainderX = remainderX
+		if (result === "x-only") return false
+		this.moveParityY = (this.moveParityY + dy) & 1
 		this.moveRemainderY = remainderY
-		if (dx !== 0 || dy !== 0) this.injector.injectMouseMove(dx, dy)
+		return true
 	}
 
-	private throttleScroll(msg: InputMessage): boolean {
-		const now = Date.now()
-		if (now - this.lastScrollTime < this.throttleMs) {
-			this.pendingScroll = msg
-			if (!this.scrollTimer) {
-				this.scrollTimer = setTimeout(() => {
-					this.scrollTimer = null
-					const pending = this.pendingScroll
-					if (pending) {
-						this.pendingScroll = null
-						this.handleMessage(pending).catch((err) =>
-							console.error(
-								"[InputHandler] Error flushing pending scroll:",
-								err,
-							),
-						)
-					}
-				}, this.throttleMs)
+	private handleScroll(dx: number, dy: number): void {
+		const pending = this.pendingScroll
+		if (pending) {
+			// Keep the original per-call limit without clipping a sum or letting
+			// a new window overtake a timer waiting in the event loop.
+			if (
+				Date.now() - this.lastScrollTime < this.throttleMs &&
+				Math.abs(pending.dx + dx) <= MAX_COORD &&
+				Math.abs(pending.dy + dy) <= MAX_COORD
+			) {
+				pending.dx += dx
+				pending.dy += dy
+				return
 			}
-			return true
+			this.flushScroll()
 		}
+		this.pendingScroll = { dx, dy }
+		const remaining = this.throttleMs - (Date.now() - this.lastScrollTime)
+		if (remaining <= 0) this.flushScroll()
+		else this.scrollTimer = setTimeout(() => this.flushScroll(), remaining)
+	}
 
-		this.lastScrollTime = now
-		return false
+	private flushScroll(): void {
+		if (!this.pendingScroll) return
+		if (this.scrollTimer) clearTimeout(this.scrollTimer)
+		this.scrollTimer = null
+		const { dx, dy } = this.pendingScroll
+		this.pendingScroll = null
+		this.lastScrollTime = Date.now()
+		try {
+			this.injector.injectMouseWheel(dx, dy)
+		} catch (err) {
+			console.error("[InputHandler] Failed to inject scroll:", err)
+		}
 	}
 
 	private throttleAxis(msg: InputMessage): boolean {
@@ -400,22 +430,24 @@ export class InputHandler {
 				break
 			}
 
-			case "click": {
-				if (!isValidButton(msg.button)) break
-				if (typeof msg.press !== "boolean") break
-				if (msg.press) this.heldMouseButtons.add(msg.button)
-				this.injector.injectMouseButton(msg.button, msg.press)
-				if (!msg.press) this.heldMouseButtons.delete(msg.button)
-				break
-			}
-
+			case "click":
 			case "absoluteClick": {
 				if (!isValidButton(msg.button)) break
 				if (typeof msg.press !== "boolean") break
-				const absX = msg.x * this.config.screenWidth
-				const absY = msg.y * this.config.screenHeight
-				this.injector.injectMouseAbsolute(absX, absY)
-				console.log({ "Injected at": { absX, absY } })
+				// Skip a press at a stale position, but never strand a held button.
+				const moveComplete = this.flushMove()
+				if (msg.type === "absoluteClick") {
+					try {
+						this.injector.injectMouseAbsolute(
+							msg.x * this.config.screenWidth,
+							msg.y * this.config.screenHeight,
+						)
+						this.resetMovementOrigin()
+					} catch (err) {
+						console.error("[InputHandler] Failed to position cursor:", err)
+						if (msg.press) break
+					}
+				} else if (!moveComplete && msg.press) break
 				if (msg.press) this.heldMouseButtons.add(msg.button)
 				this.injector.injectMouseButton(msg.button, msg.press)
 				if (!msg.press) this.heldMouseButtons.delete(msg.button)
@@ -423,7 +455,7 @@ export class InputHandler {
 			}
 
 			case "scroll": {
-				this.injector.injectMouseWheel(msg.dx ?? 0, msg.dy ?? 0)
+				this.handleScroll(msg.dx ?? 0, msg.dy ?? 0)
 				break
 			}
 
@@ -629,7 +661,9 @@ function createStubInjector(): PlatformInjector {
 		console.warn(`[InputHandler] ${method} called on unsupported platform`)
 	return {
 		updateConfig: () => {},
-		injectMouseMove: () => warn("injectMouseMove"),
+		injectMouseMove: () => {
+			throw new Error("Mouse movement unavailable on unsupported platform")
+		},
 		injectMouseAbsolute: () => warn("injectMouseAbsolute"),
 		injectMouseButton: () => warn("injectMouseButton"),
 		injectMouseWheel: () => warn("injectMouseWheel"),

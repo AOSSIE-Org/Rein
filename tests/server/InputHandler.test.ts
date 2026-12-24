@@ -9,6 +9,11 @@ vi.mock("node:os", async (importOriginal) => {
 	return { ...real, default: { ...real, platform: () => "other" } }
 })
 
+vi.mock("@imxade/inject/windows", async (importOriginal) => ({
+	...(await importOriginal<typeof import("@imxade/inject/windows")>()),
+	sendInput: vi.fn(),
+}))
+
 function setup(
 	options: {
 		invertScroll?: boolean
@@ -40,7 +45,11 @@ function setup(
 		updateConfig: (c: Partial<InputConfig>) => {
 			Object.assign(config, c)
 		},
-		injectMouseMove: (dx, dy) => moves.push([dx, dy]),
+		injectMouseMove: (dx, dy) => {
+			calls.push(`move:${dx},${dy}`)
+			moves.push([dx, dy])
+			return "ok"
+		},
 		injectMouseAbsolute: () => calls.push("absolute"),
 		injectMouseButton: (button, isDown) => {
 			calls.push(`mouse:${button}:${isDown}`)
@@ -82,6 +91,7 @@ function setup(
 		handler.handleMessage({ type: "move", dx, dy })
 	return {
 		handler,
+		injector,
 		calls,
 		wheelCalls,
 		osWheel,
@@ -607,6 +617,343 @@ describe("InputHandler relative movement", () => {
 		expect(batched.moves).toEqual([[8, 0]])
 	})
 
+	it.each([0, 8])(
+		"retains the previous carry and parity after a rejected move (%i ms)",
+		async (throttleMs) => {
+			const { injector, move, moves } = setup({ throttleMs })
+			const error = vi.spyOn(console, "error").mockImplementation(() => {})
+			await move(1.25, -1.25)
+			vi.spyOn(injector, "injectMouseMove").mockImplementationOnce(() => {
+				throw new Error("write failed")
+			})
+			await move(0.75, -0.75)
+			vi.advanceTimersByTime(8)
+			expect(error).toHaveBeenCalledOnce()
+			await move(0.25, -0.25)
+			vi.advanceTimersByTime(8)
+			expect(position(moves)).toEqual([2, -2])
+		},
+	)
+
+	it("detects a rejected Windows mouse input", async () => {
+		const native = await import("@imxade/inject/windows")
+		const send = vi.mocked(native.sendInput).mockReturnValue(0)
+		vi.stubGlobal("process", { ...process, platform: "win32" })
+		try {
+			const { WindowsInputInjector } = await import(
+				"@/server/drivers/windows/index.ts"
+			)
+			const driver = WindowsInputInjector.prototype
+			expect(() => driver.injectMouseMove(1, -1)).toThrow("SendInput")
+			expect(() =>
+				driver.injectMouseAbsolute.call({ config: DEFAULT_CONFIG }, 1, 1),
+			).toThrow("SendInput")
+			expect(send).toHaveBeenCalledTimes(2)
+		} finally {
+			vi.unstubAllGlobals()
+		}
+	})
+
+	// Exercise the real uinput write order without constructing native devices.
+	async function linuxMouse({
+		initialized = true,
+		hasAbsoluteDevice = true,
+	} = {}) {
+		const { LinuxInputInjector } = await import(
+			"@/server/drivers/linux/index.ts"
+		)
+		const mouseDev = { emit: vi.fn(), sync: vi.fn() }
+		const absMouseDev = { emit: vi.fn(), sync: vi.fn() }
+		const device = {
+			initialized,
+			mouseDev,
+			absMouseDev: hasAbsoluteDevice ? absMouseDev : null,
+			config: DEFAULT_CONFIG,
+		}
+		const driver = LinuxInputInjector.prototype
+		Object.setPrototypeOf(device, driver)
+		return {
+			mouseDev,
+			absMouseDev,
+			move: driver.injectMouseMove.bind(device),
+			warp: driver.injectMouseAbsolute.bind(device),
+		}
+	}
+
+	it("finishes an uncertain Linux report before emitting the next relative move", async () => {
+		const {
+			move,
+			mouseDev: { emit, sync },
+		} = await linuxMouse()
+		vi.spyOn(console, "error").mockImplementation(() => {})
+		sync.mockImplementationOnce(() => {
+			throw new Error("sync failed")
+		})
+		expect(move(3, -4)).toEqual({ unsyncedX: true, unsyncedY: true })
+		expect(move(0, 2)).toBe("ok")
+		expect(emit.mock.calls.map((call) => call[2])).toEqual([3, -4, 2])
+		expect(sync).toHaveBeenCalledTimes(3)
+		expect(sync.mock.invocationCallOrder[1]).toBeLessThan(
+			emit.mock.invocationCallOrder[2],
+		)
+		expect(emit.mock.invocationCallOrder[2]).toBeLessThan(
+			sync.mock.invocationCallOrder[2],
+		)
+	})
+
+	it("rejects new movement while Linux sync keeps failing and preserves the last confirmed Y state", async () => {
+		const { injector, move } = setup({ throttleMs: 8 })
+		const linux = await linuxMouse()
+		const { emit, sync } = linux.mouseDev
+		vi.spyOn(console, "error").mockImplementation(() => {})
+		const fail = () => {
+			throw new Error("sync failed")
+		}
+		sync.mockImplementationOnce(fail).mockImplementationOnce(fail)
+		await move(0, 1.25)
+		vi.spyOn(injector, "injectMouseMove").mockImplementation(linux.move)
+		await move(3)
+		vi.advanceTimersByTime(8)
+		await move(2, 0.75)
+		vi.advanceTimersByTime(8)
+		expect(sync).toHaveBeenCalledTimes(2)
+		expect(emit).toHaveBeenCalledOnce()
+		// The rejected vector leaves Y at 1.25. Its next tie rounds to 2.
+		await move(0, 0.25)
+		vi.advanceTimersByTime(8)
+		expect(emit.mock.calls.map((call) => call[2])).toEqual([3, 1])
+		expect(sync).toHaveBeenCalledTimes(4)
+		expect(sync.mock.invocationCallOrder[2]).toBeLessThan(
+			emit.mock.invocationCallOrder[1],
+		)
+	})
+
+	it("blocks a Linux warp when recovery fails and finishes the report before the next move", async () => {
+		const { handler, injector, move, calls } = setup()
+		const linux = await linuxMouse()
+		const { emit, sync } = linux.mouseDev
+		vi.spyOn(console, "error").mockImplementation(() => {})
+		vi.spyOn(injector, "injectMouseMove").mockImplementation(linux.move)
+		vi.spyOn(injector, "injectMouseAbsolute").mockImplementation(linux.warp)
+		const fail = () => {
+			throw new Error("sync failed")
+		}
+		sync.mockImplementationOnce(fail).mockImplementationOnce(fail)
+		await move(3)
+		await handler.handleMessage({
+			type: "absoluteClick",
+			button: "left",
+			press: true,
+			x: 0.5,
+			y: 0.5,
+		})
+		expect(sync).toHaveBeenCalledTimes(2)
+		expect(linux.absMouseDev.emit).not.toHaveBeenCalled()
+		expect(calls).toEqual([])
+		await move(0, -2)
+		expect(emit.mock.calls.map((call) => call[2])).toEqual([3, -2])
+		expect(sync).toHaveBeenCalledTimes(4)
+		expect(sync.mock.invocationCallOrder[2]).toBeLessThan(
+			emit.mock.invocationCallOrder[1],
+		)
+	})
+
+	it.each(["uninitialized", "missing device", "write failure", "sync failure"])(
+		"preserves carry and allows only releases after a Linux warp failure (%s)",
+		async (failure) => {
+			const { handler, injector, move, calls } = setup()
+			const linux = await linuxMouse({
+				initialized: failure !== "uninitialized",
+				hasAbsoluteDevice: failure !== "missing device",
+			})
+			const fail = () => {
+				throw new Error("warp failed")
+			}
+			if (failure === "write failure")
+				linux.absMouseDev.emit.mockImplementation(fail)
+			if (failure === "sync failure")
+				linux.absMouseDev.sync.mockImplementation(fail)
+			vi.spyOn(console, "error").mockImplementation(() => {})
+			vi.spyOn(injector, "injectMouseAbsolute").mockImplementation(linux.warp)
+			await move(1.25, -1.25)
+			await handler.handleMessage({
+				type: "click",
+				button: "left",
+				press: true,
+			})
+			const target = { type: "absoluteClick", x: 0.5, y: 0.5 } as const
+			await handler.handleMessage({ ...target, button: "right", press: true })
+			await handler.handleMessage({ ...target, button: "left", press: false })
+			await move(0.25, -0.25)
+			handler.destroy()
+			expect(calls).toEqual([
+				"move:1,-1",
+				"mouse:left:true",
+				"mouse:left:false",
+				"move:1,-1",
+				"destroy",
+			])
+		},
+	)
+
+	it("commits only X when Linux rejects Y and syncs X without replaying it", async () => {
+		const { injector, move, moves } = setup({ throttleMs: 8 })
+		vi.spyOn(console, "error").mockImplementation(() => {})
+		const linux = await linuxMouse()
+		const { emit, sync } = linux.mouseDev
+		emit.mockReturnValueOnce(undefined).mockImplementationOnce(() => {
+			throw new Error("REL_Y failed")
+		})
+		await move(0.25, 0.25)
+		vi.spyOn(injector, "injectMouseMove").mockImplementationOnce(linux.move)
+		await move(1, 1)
+		vi.advanceTimersByTime(8)
+		expect(emit).toHaveBeenCalledTimes(2)
+		expect(emit.mock.calls[0][2]).toBe(1)
+		expect(sync).toHaveBeenCalledOnce()
+		// X is at 1.25, Y is still at 0.25. The next two ties round to 2 and 0.
+		await move(0.25, 0.25)
+		vi.advanceTimersByTime(8)
+		expect(moves).toEqual([[1, 0]])
+	})
+
+	it("starts a fresh relative origin after an indeterminate Linux sync", async () => {
+		const { injector, move, moves } = setup()
+		vi.spyOn(console, "error").mockImplementation(() => {})
+		const linux = await linuxMouse()
+		const { mouseDev, absMouseDev } = linux
+		mouseDev.sync.mockImplementationOnce(() => {
+			throw new Error("sync failed")
+		})
+		await move(0.25, -0.25)
+		vi.spyOn(injector, "injectMouseMove").mockImplementationOnce(linux.move)
+		await move(1, -1)
+		await move(0.5, -0.5)
+		expect(mouseDev.emit).toHaveBeenCalledTimes(2)
+		expect(moves).toEqual([])
+		await move(0.25, -0.25)
+		expect(moves).toEqual([[1, -1]])
+		// Only retry the report delimiter, before touching the absolute device.
+		linux.warp(1, 1)
+		expect(mouseDev.emit).toHaveBeenCalledTimes(2)
+		expect(mouseDev.sync).toHaveBeenCalledTimes(2)
+		expect(mouseDev.sync.mock.invocationCallOrder[1]).toBeLessThan(
+			absMouseDev.emit.mock.invocationCallOrder[0],
+		)
+	})
+
+	it("keeps the untouched Y carry and parity when only X fails to sync", async () => {
+		const { injector, move, moves } = setup()
+		const linux = await linuxMouse()
+		vi.spyOn(console, "error").mockImplementation(() => {})
+		linux.mouseDev.sync.mockImplementationOnce(() => {
+			throw new Error("sync failed")
+		})
+		await move(0.25, 1.25)
+		vi.spyOn(injector, "injectMouseMove").mockImplementationOnce(linux.move)
+		await move(1, 0)
+		await move(0.5, 0.25)
+		expect(position(moves)).toEqual([0, 2])
+	})
+
+	it.each(["click", "absoluteClick"] as const)(
+		"avoids a stale %s press but still releases on a positioning failure",
+		async (type) => {
+			const { handler, injector, move, calls } = setup({ throttleMs: 8 })
+			vi.spyOn(console, "error").mockImplementation(() => {})
+			const click = (press: boolean) =>
+				handler.handleMessage({ type, button: "left", press, x: 0, y: 0 })
+			await click(true)
+			calls.length = 0
+			const fail = () => {
+				throw new Error("positioning failed")
+			}
+			vi.spyOn(injector, "injectMouseMove").mockImplementation(fail)
+			vi.spyOn(injector, "injectMouseAbsolute").mockImplementation(fail)
+			await move(0.25)
+			for (const press of [false, true]) {
+				await move(1)
+				await click(press)
+			}
+			handler.destroy()
+			expect(calls).toEqual(["mouse:left:false", "destroy"])
+		},
+	)
+
+	it("flushes before both button transitions and preserves fractional drag motion", async () => {
+		const { handler, move, calls } = setup({ throttleMs: 8 })
+		await move(0.25)
+		await move(1)
+		await handler.handleMessage({ type: "click", button: "left", press: true })
+		await move(0.25)
+		await handler.handleMessage({ type: "click", button: "left", press: false })
+		expect(calls).toEqual([
+			"move:1,0",
+			"mouse:left:true",
+			"move:1,0",
+			"mouse:left:false",
+		])
+		expect(vi.getTimerCount()).toBe(0)
+	})
+
+	it("flushes before an absolute click and leaves no stale motion after the warp", async () => {
+		const { handler, move, calls } = setup({ throttleMs: 8 })
+		await move(0.25, -0.25)
+		await move(1, -1)
+		await handler.handleMessage({
+			type: "absoluteClick",
+			x: 0.5,
+			y: 0.5,
+			button: "right",
+			press: true,
+		})
+		expect(vi.getTimerCount()).toBe(0)
+		await move(0.5, -0.5)
+		vi.advanceTimersByTime(16)
+		expect(calls).toEqual(["move:1,-1", "absolute", "mouse:right:true"])
+	})
+
+	it("preserves both scroll axes and keeps an overdue batch ahead of newer input", async () => {
+		const { handler, wheelCalls } = setup({ throttleMs: 8 })
+		const scroll = (dx: number, dy: number) =>
+			handler.handleMessage({ type: "scroll", dx, dy })
+		await scroll(0, 1)
+		vi.advanceTimersByTime(7)
+		await scroll(1, 2)
+		await scroll(3, 4)
+		vi.setSystemTime(1009)
+		await scroll(-2, -3)
+		vi.advanceTimersByTime(16)
+		expect(wheelCalls).toEqual(["wheel:0,1", "wheel:4,6", "wheel:-2,-3"])
+		expect(vi.getTimerCount()).toBe(0)
+	})
+
+	it("splits large scroll batches without clipping either axis", async () => {
+		const { handler, wheelCalls } = setup({ throttleMs: 8 })
+		await handler.handleMessage({ type: "scroll", dy: 1 })
+		await handler.handleMessage({ type: "scroll", dx: MAX_COORD, dy: -2 })
+		await handler.handleMessage({ type: "scroll", dx: 1, dy: 3 })
+		vi.advanceTimersByTime(8)
+		expect(wheelCalls).toEqual([
+			"wheel:0,1",
+			`wheel:${MAX_COORD},-2`,
+			"wheel:1,3",
+		])
+	})
+
+	it("flushes scroll at the window boundary and cancels the next batch on destroy", async () => {
+		const { handler, wheelCalls } = setup({ throttleMs: 8 })
+		await handler.handleMessage({ type: "scroll", dy: 1 })
+		vi.advanceTimersByTime(7)
+		await handler.handleMessage({ type: "scroll", dy: 2 })
+		vi.advanceTimersByTime(1)
+		expect(wheelCalls).toEqual(["wheel:0,1", "wheel:0,2"])
+		await handler.handleMessage({ type: "scroll", dy: 3 })
+		handler.destroy()
+		vi.advanceTimersByTime(16)
+		expect(wheelCalls).toEqual(["wheel:0,1", "wheel:0,2"])
+	})
+
 	it("keeps scroll independent of pending cursor movement", async () => {
 		const { handler, move, moves, wheelCalls } = setup({
 			sensitivity: 0.5,
@@ -650,7 +997,7 @@ describe("InputHandler relative movement", () => {
 		await move(4)
 		await handler.handleMessage({ type: "scroll", dy: 1 })
 		await handler.handleMessage({ type: "key", key: "a", pos: "HOLD" })
-		expect(calls).toEqual(["destroy"])
+		expect(calls).toEqual(["move:1,0", "destroy"])
 		expect(moves).toEqual([[1, 0]])
 		expect(vi.getTimerCount()).toBe(0)
 	})

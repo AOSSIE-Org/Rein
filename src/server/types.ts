@@ -73,9 +73,16 @@ export type InputMessage = BaseMessage &
 		| { type: "gamepad-axis" }
 	)
 
+// Throw only if no write succeeded. "ok" confirms both axes.
+// Linux can also confirm X alone or fail to sync already written events.
+export type MouseMoveResult =
+	| "ok"
+	| "x-only"
+	| { unsyncedX: boolean; unsyncedY: boolean }
+
 export type PlatformInjector = {
 	updateConfig(config: Partial<InputConfig>): void
-	injectMouseMove(dx: number, dy: number): void
+	injectMouseMove(dx: number, dy: number): MouseMoveResult
 	// Move cursor to absolute position; x/y are pixel coordinates on the remote screen
 	injectMouseAbsolute(x: number, y: number): void
 	injectMouseButton(button: "left" | "right" | "middle", isDown: boolean): void
