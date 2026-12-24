@@ -10,6 +10,7 @@ import {
 	X,
 } from "lucide-react"
 import { t } from "@/utils/i18n"
+import { activationHandlers } from "./activationHandlers"
 
 interface ControlBarProps {
 	scrollMode: boolean
@@ -41,11 +42,6 @@ export const ControlBar: React.FC<ControlBarProps> = ({
 	buffer,
 	orientation = "horizontal",
 }) => {
-	const handleInteraction = (e: React.PointerEvent, action: () => void) => {
-		e.preventDefault()
-		action()
-	}
-
 	const getModifierLabel = () => {
 		switch (modifier) {
 			case "Active":
@@ -69,7 +65,7 @@ export const ControlBar: React.FC<ControlBarProps> = ({
 				<button
 					type="button"
 					className={`${baseButton} ${scrollMode ? "text-primary" : ""}`}
-					onPointerDown={(e) => handleInteraction(e, onToggleScroll)}
+					{...activationHandlers(onToggleScroll)}
 					aria-label={t("controlBar", "scrollMode")}
 				>
 					<MousePointer2 size={20} />
@@ -78,7 +74,7 @@ export const ControlBar: React.FC<ControlBarProps> = ({
 				<button
 					type="button"
 					className={baseButton}
-					onPointerDown={(e) => handleInteraction(e, onLeftClick)}
+					{...activationHandlers(onLeftClick)}
 					aria-label={t("controlBar", "leftClick")}
 				>
 					<Mouse size={18} />
@@ -87,7 +83,7 @@ export const ControlBar: React.FC<ControlBarProps> = ({
 				<button
 					type="button"
 					className={baseButton}
-					onPointerDown={(e) => handleInteraction(e, onRightClick)}
+					{...activationHandlers(onRightClick)}
 					aria-label={t("controlBar", "rightClick")}
 				>
 					<Mouse size={18} className="rotate-180" />
@@ -96,7 +92,7 @@ export const ControlBar: React.FC<ControlBarProps> = ({
 				<button
 					type="button"
 					className={baseButton}
-					onPointerDown={(e) => handleInteraction(e, onCopy)}
+					{...activationHandlers(onCopy)}
 					aria-label={t("controlBar", "copy")}
 				>
 					<Copy size={18} />
@@ -105,7 +101,7 @@ export const ControlBar: React.FC<ControlBarProps> = ({
 				<button
 					type="button"
 					className={baseButton}
-					onPointerDown={(e) => handleInteraction(e, onPaste)}
+					{...activationHandlers(onPaste)}
 					aria-label={t("controlBar", "paste")}
 				>
 					<ClipboardPaste size={18} />
@@ -114,7 +110,7 @@ export const ControlBar: React.FC<ControlBarProps> = ({
 				<button
 					type="button"
 					className={baseButton}
-					onPointerDown={(e) => handleInteraction(e, onKeyboardToggle)}
+					{...activationHandlers(onKeyboardToggle)}
 					aria-label={t("controlBar", "keyboard")}
 				>
 					<Keyboard size={20} />
@@ -128,7 +124,7 @@ export const ControlBar: React.FC<ControlBarProps> = ({
 							? "bg-neutral-900 hover:bg-neutral-800 active:bg-neutral-800"
 							: "bg-base-100 hover:bg-base-300"
 					}`}
-					onPointerDown={(e) => handleInteraction(e, onModifierToggle)}
+					{...activationHandlers(onModifierToggle)}
 					aria-label={t("controlBar", "modifier")}
 				>
 					{modLabel === t("controlBar", "release") ? (
@@ -153,7 +149,7 @@ export const ControlBar: React.FC<ControlBarProps> = ({
 			<button
 				type="button"
 				className={`${gridBtn} ${scrollMode ? "btn-primary" : ""}`}
-				onPointerDown={(e) => handleInteraction(e, onToggleScroll)}
+				{...activationHandlers(onToggleScroll)}
 				aria-label={t("controlBar", "scrollMode")}
 			>
 				<MousePointer2 size={18} />
@@ -162,7 +158,7 @@ export const ControlBar: React.FC<ControlBarProps> = ({
 			<button
 				type="button"
 				className={gridBtn}
-				onPointerDown={(e) => handleInteraction(e, onLeftClick)}
+				{...activationHandlers(onLeftClick)}
 				aria-label={t("controlBar", "leftClick")}
 			>
 				<Mouse size={18} />
@@ -171,7 +167,7 @@ export const ControlBar: React.FC<ControlBarProps> = ({
 			<button
 				type="button"
 				className={gridBtn}
-				onPointerDown={(e) => handleInteraction(e, onRightClick)}
+				{...activationHandlers(onRightClick)}
 				aria-label={t("controlBar", "rightClick")}
 			>
 				<Mouse size={18} className="rotate-180" />
@@ -181,7 +177,7 @@ export const ControlBar: React.FC<ControlBarProps> = ({
 			<button
 				type="button"
 				className={gridBtn}
-				onPointerDown={(e) => handleInteraction(e, onCopy)}
+				{...activationHandlers(onCopy)}
 				aria-label={t("controlBar", "copy")}
 			>
 				<Copy size={18} />
@@ -190,7 +186,7 @@ export const ControlBar: React.FC<ControlBarProps> = ({
 			<button
 				type="button"
 				className={gridBtn}
-				onPointerDown={(e) => handleInteraction(e, onPaste)}
+				{...activationHandlers(onPaste)}
 				aria-label={t("controlBar", "paste")}
 			>
 				<ClipboardPaste size={18} />
@@ -199,7 +195,7 @@ export const ControlBar: React.FC<ControlBarProps> = ({
 			<button
 				type="button"
 				className={gridBtn}
-				onPointerDown={(e) => handleInteraction(e, onKeyboardToggle)}
+				{...activationHandlers(onKeyboardToggle)}
 				aria-label={t("controlBar", "keyboard")}
 			>
 				<Keyboard size={18} />
@@ -211,7 +207,7 @@ export const ControlBar: React.FC<ControlBarProps> = ({
 				className={`${gridBtn} col-span-3 ${
 					isHold ? "bg-neutral-900 hover:bg-neutral-800 border-0" : ""
 				}`}
-				onPointerDown={(e) => handleInteraction(e, onModifierToggle)}
+				{...activationHandlers(onModifierToggle)}
 				aria-label={t("controlBar", "modifier")}
 			>
 				{modLabel === t("controlBar", "release") ? (
