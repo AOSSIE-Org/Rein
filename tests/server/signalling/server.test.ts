@@ -1,4 +1,5 @@
 import type { IncomingMessage, ServerResponse } from "node:http"
+import path from "node:path"
 import { PassThrough } from "node:stream"
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest"
 
@@ -142,6 +143,28 @@ describe("POST /api/config", () => {
 				expect(updateConfig).not.toHaveBeenCalled()
 			},
 		)
+	})
+
+	describe("uploadDir", () => {
+		it("saves a custom directory as an absolute path", async () => {
+			expect(await postConfig({ uploadDir: " shared " })).toBe(200)
+			expect(saveServerConfig).toHaveBeenCalledWith({
+				uploadDir: path.resolve("shared"),
+			})
+		})
+
+		it.each(["", "   "])(
+			"resets to the default directory when cleared: %j",
+			async (uploadDir) => {
+				expect(await postConfig({ uploadDir })).toBe(200)
+				expect(saveServerConfig).toHaveBeenCalledWith({ uploadDir: "" })
+			},
+		)
+
+		it("ignores a path with a NUL byte", async () => {
+			expect(await postConfig({ uploadDir: "shared\0" })).toBe(200)
+			expect(saveServerConfig).not.toHaveBeenCalled()
+		})
 	})
 
 	describe("input settings", () => {
