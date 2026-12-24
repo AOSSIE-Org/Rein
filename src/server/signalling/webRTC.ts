@@ -313,7 +313,9 @@ export class WebRTCManager {
 			// Do not block the offer response on ICE gathering. STUN timeouts can
 			// delay gathering for seconds; candidates are streamed over SSE instead.
 			void pc.setLocalDescription(offer).catch((err) => {
-				logger.error(`Failed to set local description [${sessionId}]: ${String(err)}`)
+				logger.error(
+					`Failed to set local description [${sessionId}]: ${String(err)}`,
+				)
 				if (handshakeTimer) {
 					clearTimeout(handshakeTimer)
 					handshakeTimer = null
