@@ -25,11 +25,13 @@ export interface PresentationOverlayProps {
 	disabled?: boolean
 	vibrationFeedback?: boolean
 	audioFeedback?: boolean
+	holdDelayMs?: number
+	repeatIntervalMs?: number
 }
 
 const VIEWBOX_SIZE = 320
 const CENTER = VIEWBOX_SIZE / 2
-const R_OUTER = 152
+const R_OUTER = 158
 const R_WELL = R_OUTER * RADIAL_DEFAULTS.centerZoneRatio
 const R_RING_INNER = R_WELL + 6
 const R_ICON_MID = (R_RING_INNER + R_OUTER) / 2
@@ -92,6 +94,8 @@ export function PresentationOverlay({
 	disabled = false,
 	vibrationFeedback = RADIAL_DEFAULTS.vibrationFeedback,
 	audioFeedback = RADIAL_DEFAULTS.audioFeedback,
+	holdDelayMs = RADIAL_DEFAULTS.holdDelayMs,
+	repeatIntervalMs = RADIAL_DEFAULTS.repeatIntervalMs,
 }: PresentationOverlayProps) {
 	const containerRef = useRef<HTMLDivElement | null>(null)
 	const slotsRef = useRef<PresentationSlotMap>(slots)
@@ -134,8 +138,13 @@ export function PresentationOverlay({
 	}, [])
 
 	useEffect(() => {
-		controllerRef.current?.setConfig({ vibrationFeedback, audioFeedback })
-	}, [vibrationFeedback, audioFeedback])
+		controllerRef.current?.setConfig({
+			vibrationFeedback,
+			audioFeedback,
+			holdDelayMs,
+			repeatIntervalMs,
+		})
+	}, [vibrationFeedback, audioFeedback, holdDelayMs, repeatIntervalMs])
 
 	const handlePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
 		if (disabled) return
@@ -192,7 +201,7 @@ export function PresentationOverlay({
 			aria-disabled={disabled}
 			data-testid="presentation-radial-controller"
 			data-fsm-state={viewState.state}
-			className={`relative w-[min(86vw,68dvh,380px)] aspect-square touch-none select-none ${
+			className={`relative w-[min(96vw,80dvh,520px)] aspect-square touch-none select-none ${
 				disabled ? "opacity-50 pointer-events-none" : "cursor-pointer"
 			}`}
 			onPointerDown={handlePointerDown}

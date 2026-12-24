@@ -7,6 +7,7 @@ import {
 	PresentationOverlay,
 	type PresentationSlotMap,
 } from "../components/Presentation/PresentationOverlay"
+import { RADIAL_DEFAULTS } from "../components/Presentation/radialController"
 import { ControlBar } from "../components/Trackpad/ControlBar"
 import { ExtraKeys } from "../components/Trackpad/ExtraKeys"
 import { TouchArea } from "../components/Trackpad/TouchArea"
@@ -92,6 +93,24 @@ function TrackpadPage() {
 	const [presentationSound, setPresentationSound] = useState<boolean>(
 		() => getLocalStorageItem("rein_presentation_sound") === "true",
 	)
+	const [presentationHoldDelayMs, setPresentationHoldDelayMs] =
+		useState<number>(() => {
+			const saved = Number(
+				getLocalStorageItem("rein_presentation_hold_delay_ms"),
+			)
+			return Number.isFinite(saved) && saved >= 100 && saved <= 1000
+				? saved
+				: RADIAL_DEFAULTS.holdDelayMs
+		})
+	const [presentationRepeatIntervalMs, setPresentationRepeatIntervalMs] =
+		useState<number>(() => {
+			const saved = Number(
+				getLocalStorageItem("rein_presentation_repeat_interval_ms"),
+			)
+			return Number.isFinite(saved) && saved >= 50 && saved <= 600
+				? saved
+				: RADIAL_DEFAULTS.repeatIntervalMs
+		})
 
 	// Sync mirror/audio flags when changed in the Settings tab (same origin)
 	useEffect(() => {
@@ -110,6 +129,22 @@ function TrackpadPage() {
 			}
 			if (e.key === "rein_presentation_sound") {
 				setPresentationSound(e.newValue === "true")
+			}
+			if (e.key === "rein_presentation_hold_delay_ms") {
+				const val = Number(e.newValue)
+				setPresentationHoldDelayMs(
+					Number.isFinite(val) && val >= 100 && val <= 1000
+						? val
+						: RADIAL_DEFAULTS.holdDelayMs,
+				)
+			}
+			if (e.key === "rein_presentation_repeat_interval_ms") {
+				const val = Number(e.newValue)
+				setPresentationRepeatIntervalMs(
+					Number.isFinite(val) && val >= 50 && val <= 600
+						? val
+						: RADIAL_DEFAULTS.repeatIntervalMs,
+				)
 			}
 		}
 		window.addEventListener("storage", onStorage)
@@ -475,7 +510,7 @@ function TrackpadPage() {
 								onReconnect={reconnect}
 							/>
 						) : presentationMode ? (
-							<div className="flex flex-1 flex-col items-center justify-center bg-base-300 p-4 gap-3 overflow-hidden">
+							<div className="flex flex-1 flex-col items-center justify-center bg-base-300 p-2 gap-2 overflow-hidden">
 								<span className="text-xs text-base-content/60">
 									{t("presentation", "mediaPausedNote")}
 								</span>
@@ -486,6 +521,8 @@ function TrackpadPage() {
 									disabled={status !== "connected"}
 									vibrationFeedback={presentationVibration}
 									audioFeedback={presentationSound}
+									holdDelayMs={presentationHoldDelayMs}
+									repeatIntervalMs={presentationRepeatIntervalMs}
 								/>
 							</div>
 						) : (

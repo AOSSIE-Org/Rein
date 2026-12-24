@@ -308,6 +308,10 @@ export const i18n = {
 			soundFeedback: "Sound Feedback",
 			soundFeedbackDesc: "Play a soft click on slide button presses",
 			soundFeedbackOffDesc: "Sound feedback is off",
+			holdDelay: "Hold Repeat Delay",
+			holdDelayDesc: "Wait time before holding starts repeating slides",
+			repeatInterval: "Repeat Interval",
+			repeatIntervalDesc: "Time between repeated slide presses while holding",
 		},
 	},
 } as const
