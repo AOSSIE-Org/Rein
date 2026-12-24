@@ -2,7 +2,7 @@
 
 import { describe, expect, it, vi, beforeEach, afterEach } from "vitest"
 import React from "react"
-import { render, fireEvent, cleanup } from "@testing-library/react"
+import { act, cleanup, fireEvent, render } from "@testing-library/react"
 import { ScreenMirror } from "../../../src/components/Trackpad/ScreenMirror.tsx"
 
 function createMockTrack(index: number): MediaStreamTrack {
@@ -225,5 +225,80 @@ describe("ScreenMirror pause behavior", () => {
 
 		fireEvent(video, new Event("pause"))
 		expect(playSpy).toHaveBeenCalledTimes(1)
+	})
+})
+
+describe("ScreenMirror retry visibility", () => {
+	const baseProps = {
+		scrollMode: false,
+		isTracking: false,
+		handlers: {},
+		videoStream: null,
+		trackActive: false,
+		connecting: false,
+		status: "connected" as const,
+	}
+
+	beforeEach(() => {
+		vi.useFakeTimers()
+	})
+
+	afterEach(() => {
+		cleanup()
+		vi.useRealTimers()
+	})
+
+	it("shows retry countdown and switches to in-progress text when nextRetryAt clears", () => {
+		const { getByText, rerender } = render(
+			React.createElement(ScreenMirror, {
+				...baseProps,
+				retryAttempt: 2,
+				maxRetries: 5,
+				nextRetryAt: Date.now() + 4000,
+			}),
+		)
+
+		expect(getByText("Retrying in 4s (attempt 2/5)")).toBeTruthy()
+
+		act(() => {
+			vi.advanceTimersByTime(1000)
+		})
+		expect(getByText("Retrying in 3s (attempt 2/5)")).toBeTruthy()
+
+		rerender(
+			React.createElement(ScreenMirror, {
+				...baseProps,
+				retryAttempt: 2,
+				maxRetries: 5,
+				nextRetryAt: null,
+			}),
+		)
+		expect(getByText("Reconnecting (attempt 2/5)…")).toBeTruthy()
+	})
+
+	it("calls onRetryNow once and disables the button during the feedback window", () => {
+		const onRetryNow = vi.fn()
+		const { getByRole, getByText } = render(
+			React.createElement(ScreenMirror, {
+				...baseProps,
+				retryAttempt: 1,
+				maxRetries: 5,
+				nextRetryAt: Date.now() + 2000,
+				onRetryNow,
+			}),
+		)
+
+		const button = getByRole("button", { name: "Retry now" })
+		fireEvent.click(button)
+		fireEvent.click(button)
+
+		expect(onRetryNow).toHaveBeenCalledTimes(1)
+		expect(button.hasAttribute("disabled")).toBe(true)
+		expect(getByText("Reconnecting (attempt 1/5)…")).toBeTruthy()
+
+		act(() => {
+			vi.advanceTimersByTime(450)
+		})
+		expect(button.hasAttribute("disabled")).toBe(false)
 	})
 })
