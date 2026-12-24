@@ -12,14 +12,22 @@ vi.mock("node:os", async (importOriginal) => {
 function setup(
 	options: {
 		invertScroll?: boolean
+		sensitivity?: number
+		acceleration?: boolean
+		throttleMs?: number
 		failKeyRelease?: string
 		failClickDown?: boolean
 		failWheel?: boolean
 	} = {},
 ) {
-	const invertScroll = options.invertScroll ?? false
-	const handler = new InputHandler({ invertScroll }, 0)
-	const config: InputConfig = { ...DEFAULT_CONFIG, invertScroll }
+	const config: InputConfig = {
+		...DEFAULT_CONFIG,
+		invertScroll: options.invertScroll ?? false,
+		sensitivity: options.sensitivity ?? 1,
+		acceleration: options.acceleration ?? false,
+	}
+	const handler = new InputHandler(config, options.throttleMs ?? 0)
+	const moves: [number, number][] = []
 	const calls: string[] = []
 	const wheelCalls: string[] = []
 	const osWheel: number[] = []
@@ -32,7 +40,7 @@ function setup(
 		updateConfig: (c: Partial<InputConfig>) => {
 			Object.assign(config, c)
 		},
-		injectMouseMove: () => {},
+		injectMouseMove: (dx, dy) => moves.push([dx, dy]),
 		injectMouseAbsolute: () => calls.push("absolute"),
 		injectMouseButton: (button, isDown) => {
 			calls.push(`mouse:${button}:${isDown}`)
@@ -70,8 +78,334 @@ function setup(
 
 	const zoom = (delta: number) => handler.handleMessage({ type: "zoom", delta })
 	const total = () => osWheel.reduce((a, b) => a + b, 0)
-	return { handler, calls, wheelCalls, osWheel, touchPayloads, zoom, total }
+	const move = (dx: number, dy = 0) =>
+		handler.handleMessage({ type: "move", dx, dy })
+	return {
+		handler,
+		calls,
+		wheelCalls,
+		osWheel,
+		touchPayloads,
+		zoom,
+		total,
+		move,
+		moves,
+	}
 }
+
+describe("InputHandler relative movement", () => {
+	beforeEach(() => {
+		vi.useFakeTimers()
+		vi.setSystemTime(1000)
+		vi.spyOn(console, "warn").mockImplementation(() => {})
+		vi.spyOn(console, "log").mockImplementation(() => {})
+	})
+
+	afterEach(() => {
+		vi.useRealTimers()
+		vi.restoreAllMocks()
+	})
+
+	it.each([
+		[0.1, 10, 1],
+		[0.3, 10, 3],
+		[0.5, 4, 2],
+		[0.75, 4, 3],
+	])(
+		"preserves unit moves in both directions at %sx",
+		async (sensitivity, count, distance) => {
+			const { move, moves } = setup({ sensitivity })
+			for (let i = 0; i < count; i++) await move(1)
+			expect(moves).toEqual(Array(distance).fill([1, 0]))
+			for (let i = 0; i < count; i++) await move(-1)
+			expect(moves.slice(distance)).toEqual(Array(distance).fill([-1, 0]))
+		},
+	)
+
+	it.each([
+		[0, 1],
+		[0, -1],
+		[1, 1],
+		[-1, 1],
+		[1, -1],
+		[-1, -1],
+	])("preserves vertical and diagonal motion (%i, %i)", async (dx, dy) => {
+		const { move, moves } = setup({ sensitivity: 0.5 })
+		for (let i = 0; i < 4; i++) await move(dx, dy)
+		expect(moves).toEqual([
+			[dx, dy],
+			[dx, dy],
+		])
+	})
+
+	it("carries each axis across idle time and cancels fractions before and after emission", async () => {
+		const { move, moves } = setup()
+		await move(0.5, -0.25)
+		await move(-0.5, -0.25)
+		expect(moves).toEqual([])
+		vi.advanceTimersByTime(5000)
+		await move(0.25, -0.25)
+		expect(moves).toEqual([[0, -1]])
+		await move(0.5, 0.75)
+		expect(moves).toEqual([
+			[0, -1],
+			[1, 1],
+		])
+		await move(-0.75)
+		expect(moves.at(-1)).toEqual([-1, 0])
+	})
+
+	it("keeps the error around whole numbers and ignores non-finite input", async () => {
+		const { move, moves } = setup()
+		await move(Number.NaN, Number.POSITIVE_INFINITY)
+		await move(1 - Number.EPSILON / 2, -1 - Number.EPSILON)
+		await move(1 + Number.EPSILON, -1 + Number.EPSILON / 2)
+		expect(moves).toEqual([
+			[1, -1],
+			[1, -1],
+		])
+	})
+
+	it("mirrors every injection and bounds cumulative error over mixed fractions", async () => {
+		const forward = setup({ sensitivity: 0.1 })
+		const reverse = setup({ sensitivity: 0.1 })
+		let tenths = 0
+		let emitted = 0
+		for (let i = 0; i < 1000; i++) {
+			const dx = [3, 4, -2, -8, 5][i % 5]
+			const previous = forward.moves.length
+			await forward.move(dx)
+			await reverse.move(-dx)
+			tenths += dx
+			if (forward.moves.length > previous) emitted += forward.moves[previous][0]
+			expect(Math.abs(tenths / 10 - emitted)).toBeLessThanOrEqual(0.5)
+		}
+		expect(emitted).toBe(40)
+		expect(forward.moves.some(([x]) => x < 0)).toBe(true)
+		expect(
+			forward.moves.every(
+				([x, y]) => Number.isInteger(x) && x !== 0 && y === 0,
+			),
+		).toBe(true)
+		expect(reverse.moves).toEqual(forward.moves.map(([x]) => [-x, 0]))
+	})
+
+	it("flushes the net movement once at the window boundary and carries into the next window", async () => {
+		const { move, moves } = setup({ sensitivity: 0.5, throttleMs: 8 })
+		await move(1)
+		vi.advanceTimersByTime(2)
+		await move(4, -3)
+		await move(-2, 1)
+		await move(0)
+		vi.advanceTimersByTime(5)
+		expect(moves).toEqual([])
+		vi.advanceTimersByTime(1)
+		expect(moves).toEqual([[1, -1]])
+		await move(1)
+		vi.advanceTimersByTime(8)
+		expect(moves).toEqual([
+			[1, -1],
+			[1, 0],
+		])
+		expect(vi.getTimerCount()).toBe(0)
+	})
+
+	it("includes arrivals while a due flush is waiting to run", async () => {
+		const { move, moves } = setup({ throttleMs: 8 })
+		await move(1)
+		vi.advanceTimersByTime(7)
+		await move(2)
+		vi.setSystemTime(1009)
+		await move(3)
+		expect(moves).toEqual([[1, 0]])
+		vi.advanceTimersByTime(1)
+		expect(moves).toEqual([
+			[1, 0],
+			[5, 0],
+		])
+		expect(vi.getTimerCount()).toBe(0)
+	})
+
+	it.each([0.1, 0.3, 0.5, 0.75])(
+		"conserves both axes across repeated windows at %sx",
+		async (sensitivity) => {
+			const { move, moves } = setup({ sensitivity, throttleMs: 8 })
+			for (let i = 0; i < 40; i++) {
+				await move(1, -1)
+				vi.advanceTimersByTime(4)
+			}
+			vi.runAllTimers()
+			expect(
+				moves.every(([x, y]) => Number.isInteger(x) && x > 0 && y === -x),
+			).toBe(true)
+			expect(moves.reduce((sum, [x]) => sum + x, 0)).toBe(40 * sensitivity)
+		},
+	)
+
+	it("shares residuals between immediate and delayed moves without rescaling pending input", async () => {
+		const { handler, move, moves } = setup({ sensitivity: 0.25, throttleMs: 8 })
+		await move(1)
+		await move(1)
+		expect(moves).toEqual([])
+		expect(vi.getTimerCount()).toBe(1)
+
+		handler.updateConfig({ sensitivity: 0.5 })
+		// The queued 0.25 and the original 0.25 leave exactly half a unit.
+		vi.advanceTimersByTime(8)
+		expect(moves).toEqual([])
+		expect(vi.getTimerCount()).toBe(0)
+
+		vi.advanceTimersByTime(12)
+		await move(0.25)
+		expect(moves).toEqual([[1, 0]])
+		expect(vi.getTimerCount()).toBe(0)
+
+		// The delayed -0.5 needs the immediate move's -0.375 residual to emit.
+		await move(-1)
+		expect(moves).toEqual([[1, 0]])
+		expect(vi.getTimerCount()).toBe(1)
+		vi.advanceTimersByTime(8)
+		expect(moves).toEqual([
+			[1, 0],
+			[-1, 0],
+		])
+		expect(vi.getTimerCount()).toBe(0)
+	})
+
+	it("keeps the carry and dispatches immediately after a cancelled batch", async () => {
+		const { move, moves } = setup({ throttleMs: 8 })
+		await move(0.5, -0.5)
+		vi.advanceTimersByTime(2)
+		await move(2, -3)
+		await move(-2, 3)
+		expect(vi.getTimerCount()).toBe(1)
+		vi.advanceTimersByTime(6)
+		expect(moves).toEqual([])
+		expect(vi.getTimerCount()).toBe(0)
+
+		await move(0.25, -0.25)
+		expect(moves).toEqual([[1, -1]])
+		expect(vi.getTimerCount()).toBe(0)
+	})
+
+	it("rejects non-finite scaling and sums that would overflow without poisoning the carry", async () => {
+		const { handler, move, moves } = setup({ throttleMs: 8 })
+		await move(0.25, -0.25)
+		await move(0.25, -0.25)
+		// Bypass normal API config limits to exercise the handler's own guards.
+		handler.updateConfig({ sensitivity: Number.MAX_VALUE })
+		await move(2, -2)
+		await move(1, -1)
+		await move(1, -1)
+		handler.updateConfig({ sensitivity: Number.NaN })
+		await move(1)
+		vi.advanceTimersByTime(8)
+		expect(moves).toEqual([])
+
+		handler.updateConfig({ sensitivity: 1 })
+		await move(0.125, -0.125)
+		vi.advanceTimersByTime(8)
+		expect(moves).toEqual([[1, -1]])
+	})
+
+	it("accepts both signed 32-bit endpoints and rejects out-of-range vectors atomically", async () => {
+		const { handler, move, moves } = setup()
+		const limit = 2 ** 31
+		await move(0.5, -0.5)
+		handler.updateConfig({ sensitivity: limit })
+		// At the outer half-unit ties the rounded values still fit.
+		await move(1 - 1 / limit, -1)
+		expect(moves).toEqual([[limit - 1, -limit]])
+		await move(1, 1 / limit)
+		await move(1 / limit, -1 - 1 / limit)
+		handler.updateConfig({ sensitivity: 1 })
+		await move(0.25, -0.25)
+		expect(moves).toEqual([
+			[limit - 1, -limit],
+			[1, -1],
+		])
+	})
+
+	it("keeps the last valid pending vector if another event would exceed the native range", async () => {
+		const { handler, move, moves } = setup({ throttleMs: 8 })
+		const max = 2 ** 31 - 1
+		await move(0.25)
+		handler.updateConfig({ sensitivity: max })
+		await move(1)
+		handler.updateConfig({ sensitivity: 1 })
+		await move(0.5, 2)
+		await move(0, 3)
+		vi.advanceTimersByTime(8)
+		expect(moves).toEqual([[max, 3]])
+		await move(0.5)
+		vi.advanceTimersByTime(8)
+		expect(moves).toEqual([
+			[max, 3],
+			[1, 0],
+		])
+	})
+
+	it("applies acceleration per event below, at and above the threshold", async () => {
+		const spaced = setup({ acceleration: true })
+		const batched = setup({ acceleration: true, throttleMs: 8 })
+		for (const dx of [0.5, 0.5, 1, 1, 1, 1, 2, 2]) {
+			await spaced.move(dx)
+			await batched.move(dx)
+		}
+		vi.advanceTimersByTime(8)
+		// 2 * 0.5 + 4 * 0.8 + 2 * (0.8 * 2 ** 1.2) ≈ 7.876.
+		expect(spaced.moves.reduce((sum, [x]) => sum + x, 0)).toBe(8)
+		expect(batched.moves).toEqual([[8, 0]])
+	})
+
+	it("keeps scroll independent of pending cursor movement", async () => {
+		const { handler, move, moves, wheelCalls } = setup({
+			sensitivity: 0.5,
+			throttleMs: 8,
+		})
+		await move(1)
+		await handler.handleMessage({ type: "scroll", dy: 3 })
+		await move(1)
+		await handler.handleMessage({ type: "scroll", dy: -2 })
+		vi.advanceTimersByTime(8)
+		expect(moves).toEqual([[1, 0]])
+		expect(wheelCalls).toEqual(["wheel:0,3", "wheel:0,-2"])
+	})
+
+	it("isolates session residuals and cancels only the destroyed handler's pending move", async () => {
+		const a = setup({ sensitivity: 0.5, throttleMs: 8 })
+		const b = setup({ sensitivity: 0.5, throttleMs: 8 })
+		await a.move(1)
+		await b.move(1)
+		await a.move(3)
+		await b.move(1)
+		expect(vi.getTimerCount()).toBe(2)
+		a.handler.destroy()
+		expect(vi.getTimerCount()).toBe(1)
+		vi.advanceTimersByTime(100)
+		expect(a.moves).toEqual([])
+		expect(b.moves).toEqual([[1, 0]])
+		expect(vi.getTimerCount()).toBe(0)
+	})
+
+	it("ignores fresh messages and repeated teardown after destruction", async () => {
+		const { handler, move, moves, calls } = setup({ throttleMs: 8 })
+		await move(1)
+		await move(2)
+		expect(vi.getTimerCount()).toBe(1)
+		handler.destroy()
+		handler.destroy()
+		await move(3)
+		expect(vi.getTimerCount()).toBe(0)
+		vi.advanceTimersByTime(20)
+		await move(4)
+		await handler.handleMessage({ type: "scroll", dy: 1 })
+		await handler.handleMessage({ type: "key", key: "a", pos: "HOLD" })
+		expect(calls).toEqual(["destroy"])
+		expect(moves).toEqual([[1, 0]])
+		expect(vi.getTimerCount()).toBe(0)
+	})
+})
 
 describe("InputHandler held input cleanup", () => {
 	let errorSpy: ReturnType<typeof vi.spyOn>

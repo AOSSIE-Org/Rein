@@ -26,10 +26,13 @@ type MouseButton = (typeof VALID_BUTTONS)[number]
 
 export class InputHandler {
 	private injector: PlatformInjector
+	private destroyed = false
 	private platform: "win32" | "linux" | "darwin" | "other"
-	private lastMoveTime = 0
+	private lastMoveTime = Number.NEGATIVE_INFINITY
 	private lastScrollTime = 0
-	private pendingMove: InputMessage | null = null
+	private pendingMove: { ax: number; ay: number } | null = null
+	private moveRemainderX = 0
+	private moveRemainderY = 0
 	private pendingScroll: InputMessage | null = null
 	private moveTimer: ReturnType<typeof setTimeout> | null = null
 	private scrollTimer: ReturnType<typeof setTimeout> | null = null
@@ -112,11 +115,10 @@ export class InputHandler {
 	}
 
 	async handleMessage(msg: InputMessage): Promise<void> {
+		if (this.destroyed) return
 		this.sanitizeMessage(msg)
 
-		if (msg.type === "move" || msg.type === "scroll") {
-			if (this.throttle(msg)) return
-		}
+		if (msg.type === "scroll" && this.throttleScroll(msg)) return
 
 		if (msg.type === "gamepad-axis") {
 			if (this.throttleAxis(msg)) return
@@ -143,6 +145,9 @@ export class InputHandler {
 	}
 
 	destroy(): void {
+		if (this.destroyed) return
+		this.destroyed = true
+
 		for (const key of this.heldKeys) {
 			try {
 				this.injector.injectKey(key, "RELEASE")
@@ -176,15 +181,16 @@ export class InputHandler {
 		}
 		this.heldGamepadButtons.clear()
 
-		this.injector.destroy()
 		clearTimeout(this.moveTimer ?? undefined)
 		clearTimeout(this.scrollTimer ?? undefined)
 		clearTimeout(this.lsTimer ?? undefined)
 		clearTimeout(this.rsTimer ?? undefined)
 		this.moveTimer = null
+		this.pendingMove = null
 		this.scrollTimer = null
 		this.lsTimer = null
 		this.rsTimer = null
+		this.injector.destroy()
 		console.log("[InputHandler] Destroyed")
 	}
 
@@ -206,24 +212,73 @@ export class InputHandler {
 		}
 	}
 
-	private throttle(msg: InputMessage): boolean {
-		const now = Date.now()
-		const isMove = msg.type === "move"
-		const lastKey = isMove ? "lastMoveTime" : "lastScrollTime"
-		const pendingKey = isMove ? "pendingMove" : "pendingScroll"
-		const timerKey = isMove ? "moveTimer" : "scrollTimer"
+	private handleMove(dx: number, dy: number): void {
+		if (dx === 0 && dy === 0) return
+		// Acceleration is nonlinear, so scale each event before batching.
+		const motion = applyMotion(dx, dy, this.config)
+		if (!Number.isFinite(motion.ax) || !Number.isFinite(motion.ay)) return
 
-		if (now - this[lastKey] < this.throttleMs) {
-			this[pendingKey] = msg
-			if (!this[timerKey]) {
-				this[timerKey] = setTimeout(() => {
-					this[timerKey] = null
-					const pending = this[pendingKey]
+		// Include arrivals even if the timer is due but hasn't run yet.
+		const pending = this.pendingMove
+		const remaining = this.throttleMs - (Date.now() - this.lastMoveTime)
+		if (!pending && remaining <= 0) {
+			this.injectMove(motion.ax, motion.ay)
+			return
+		}
+
+		if (pending) {
+			motion.ax += pending.ax
+			motion.ay += pending.ay
+		}
+		// Reject only the new vector if the batch would exceed one native call.
+		// This preserves the previous total and carry on both axes.
+		if (
+			!fitsNativeMovement(this.moveRemainderX + motion.ax) ||
+			!fitsNativeMovement(this.moveRemainderY + motion.ay)
+		)
+			return
+		this.pendingMove = motion
+		if (pending) return
+
+		this.moveTimer = setTimeout(() => {
+			this.moveTimer = null
+			const batch = this.pendingMove
+			this.pendingMove = null
+			if (this.destroyed || !batch || (batch.ax === 0 && batch.ay === 0)) return
+			try {
+				this.injectMove(batch.ax, batch.ay)
+			} catch (err) {
+				console.error("[InputHandler] Error flushing pending move:", err)
+			}
+		}, remaining)
+	}
+
+	private injectMove(ax: number, ay: number): void {
+		const x = this.moveRemainderX + ax
+		const y = this.moveRemainderY + ay
+		if (!fitsNativeMovement(x) || !fitsNativeMovement(y)) return
+
+		this.lastMoveTime = Date.now()
+		const dx = roundMovement(x)
+		const dy = roundMovement(y)
+		this.moveRemainderX = x - dx
+		this.moveRemainderY = y - dy
+		if (dx !== 0 || dy !== 0) this.injector.injectMouseMove(dx, dy)
+	}
+
+	private throttleScroll(msg: InputMessage): boolean {
+		const now = Date.now()
+		if (now - this.lastScrollTime < this.throttleMs) {
+			this.pendingScroll = msg
+			if (!this.scrollTimer) {
+				this.scrollTimer = setTimeout(() => {
+					this.scrollTimer = null
+					const pending = this.pendingScroll
 					if (pending) {
-						this[pendingKey] = null
+						this.pendingScroll = null
 						this.handleMessage(pending).catch((err) =>
 							console.error(
-								`[InputHandler] Error flushing pending ${msg.type}:`,
+								"[InputHandler] Error flushing pending scroll:",
 								err,
 							),
 						)
@@ -233,7 +288,7 @@ export class InputHandler {
 			return true
 		}
 
-		this[lastKey] = now
+		this.lastScrollTime = now
 		return false
 	}
 
@@ -316,9 +371,7 @@ export class InputHandler {
 	private dispatch(msg: InputMessage): void {
 		switch (msg.type) {
 			case "move": {
-				if (msg.dx === 0 && msg.dy === 0) break
-				const { ax, ay } = applyMotion(msg.dx ?? 0, msg.dy ?? 0, this.config)
-				this.injector.injectMouseMove(ax, ay)
+				this.handleMove(msg.dx ?? 0, msg.dy ?? 0)
 				break
 			}
 
@@ -490,6 +543,19 @@ export class InputHandler {
 				)
 		}
 	}
+}
+
+// Both drivers use signed 32-bit deltas. Exact outer half-unit ties round inward.
+function fitsNativeMovement(value: number): boolean {
+	return value >= -0x8000_0000 - 0.5 && value <= 0x7fff_ffff + 0.5
+}
+
+// Nearest integer keeps the signed carry within half a unit even when decimal
+// sums fall just short of an integer. Ties stay toward zero on both axes.
+function roundMovement(value: number): number {
+	const magnitude = Math.abs(value)
+	if (magnitude <= 0.5) return 0
+	return Math.sign(value) * Math.ceil(magnitude - 0.5)
 }
 
 function clampFinite(value: unknown, min: number, max: number): number {
