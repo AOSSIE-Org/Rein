@@ -7,6 +7,7 @@ import {
 	Copy,
 	ClipboardPaste,
 	Keyboard,
+	Presentation,
 	X,
 } from "lucide-react"
 import { t } from "@/utils/i18n"
@@ -26,6 +27,8 @@ interface ControlBarProps {
 	keyboardOpen: boolean
 	extraKeysVisible: boolean
 	onExtraKeysToggle: () => void
+	presentationMode?: boolean
+	onTogglePresentation?: () => void
 	orientation?: "horizontal" | "vertical"
 }
 
@@ -40,6 +43,8 @@ export const ControlBar: React.FC<ControlBarProps> = ({
 	onKeyboardToggle,
 	onModifierToggle,
 	buffer,
+	presentationMode = false,
+	onTogglePresentation,
 	orientation = "horizontal",
 }) => {
 	const getModifierLabel = () => {
@@ -115,6 +120,18 @@ export const ControlBar: React.FC<ControlBarProps> = ({
 				>
 					<Keyboard size={20} />
 				</button>
+
+				{onTogglePresentation && (
+					<button
+						type="button"
+						className={`${baseButton} ${presentationMode ? "text-primary" : ""}`}
+						onPointerDown={(e) => handleInteraction(e, onTogglePresentation)}
+						aria-label={t("controlBar", "presentationMode")}
+						aria-pressed={presentationMode}
+					>
+						<Presentation size={19} />
+					</button>
+				)}
 
 				{/* Modifier button keeps its fixed width in horizontal mode */}
 				<button
@@ -216,6 +233,23 @@ export const ControlBar: React.FC<ControlBarProps> = ({
 					<span className="text-xs font-bold">{modLabel}</span>
 				)}
 			</button>
+
+			{onTogglePresentation && (
+				<button
+					type="button"
+					className={`${gridBtn} col-span-3 gap-1.5 ${
+						presentationMode ? "btn-primary" : ""
+					}`}
+					onPointerDown={(e) => handleInteraction(e, onTogglePresentation)}
+					aria-label={t("controlBar", "presentationMode")}
+					aria-pressed={presentationMode}
+				>
+					<Presentation size={16} />
+					<span className="text-xs font-bold">
+						{t("controlBar", "presentationMode")}
+					</span>
+				</button>
+			)}
 		</div>
 	)
 }

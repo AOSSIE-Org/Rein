@@ -118,6 +118,7 @@ export const i18n = {
 			press: "Press",
 			release: "Release",
 			hold: "Hold",
+			presentationMode: "Presentation",
 		},
 		buffer: {
 			hold: "HOLD",
@@ -293,6 +294,13 @@ export const i18n = {
 			groupRecent: "Recent",
 			groupWeekAgo: "A week ago",
 			groupMonthPlus: "More than a month ago",
+		},
+		presentation: {
+			controllerLabel: "Presentation radial controller",
+			prevSlide: "Prev",
+			nextSlide: "Next",
+			centerPad: "Cursor touch pad",
+			mediaPausedNote: "Screen mirror paused to save battery",
 		},
 	},
 } as const
