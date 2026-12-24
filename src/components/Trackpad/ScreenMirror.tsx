@@ -58,6 +58,11 @@ export const ScreenMirror = ({
 	const videoElementRef = useRef<HTMLVideoElement | null>(null)
 	const [isFullscreen, setIsFullscreen] = useState(false)
 	const pointerTypeRef = useRef<string>("mouse")
+	const pausedRef = useRef(paused)
+
+	useEffect(() => {
+		pausedRef.current = paused
+	}, [paused])
 
 	useEffect(() => {
 		const video = videoElementRef.current
@@ -69,9 +74,9 @@ export const ScreenMirror = ({
 
 		// Mobile browsers (Chrome, iOS Safari) silently pause the mirror on
 		// big frame changes (e.g. window switches); restart playback when
-		// that happens instead of holding the last frame forever.
+		// that happens instead of holding the last frame forever, unless paused.
 		const forcePlay = () => {
-			if (!video?.paused) return
+			if (pausedRef.current || !video?.paused) return
 			// Respect the current mute state: try unmuted first (a user gesture
 			// may have enabled audio), and only fall back to muted playback if
 			// the browser rejects unmuted autoplay.
@@ -86,11 +91,15 @@ export const ScreenMirror = ({
 			// Start muted: mobile autoplay policies (Chrome, iOS Safari) block
 			// unmuted playback without a user gesture, so always begin silent.
 			video.muted = true
-			video.play().catch((e) => {
-				if (e.name !== "AbortError") {
-					console.error("[ScreenMirror] Muted autoplay failed:", e)
-				}
-			})
+			if (pausedRef.current) {
+				video.pause()
+			} else {
+				video.play().catch((e) => {
+					if (e.name !== "AbortError") {
+						console.error("[ScreenMirror] Muted autoplay failed:", e)
+					}
+				})
+			}
 		}
 
 		video.addEventListener("pause", forcePlay)
@@ -108,10 +117,25 @@ export const ScreenMirror = ({
 	useEffect(() => {
 		const video = videoElementRef.current
 		if (!video) return
-		video.muted = audioMuted
-	}, [audioMuted])
+		if (paused) {
+			video.pause()
+		} else if (videoStream && videoStream.getTracks().length > 0) {
+			video.play().catch((err) => {
+				if (err.name === "AbortError") return
+				video.muted = true
+				video.play().catch(() => {})
+			})
+		}
+	}, [paused, videoStream])
+
+	useEffect(() => {
+		const video = videoElementRef.current
+		if (!video) return
+		video.muted = paused || audioMuted
+	}, [audioMuted, paused])
 
 	const handleInteraction = () => {
+		if (pausedRef.current) return
 		const video = videoElementRef.current
 		if (video?.muted && !audioMuted) {
 			console.log("[ScreenMirror] User interaction detected, unmuting audio.")

@@ -2,14 +2,58 @@ import { EventEmitter } from "node:events"
 import { Agent, createServer, request as httpRequest } from "node:http"
 import type { IncomingMessage, ServerResponse } from "node:http"
 import type { Socket } from "node:net"
-import { describe, expect, it, vi } from "vitest"
+import { PassThrough } from "node:stream"
+import { beforeEach, describe, expect, it, vi } from "vitest"
+
+vi.mock("@/server/tokenStore.ts", () => ({
+	isKnownToken: (t: string) => t === "good-token",
+}))
+
 import {
+	json,
 	parseJsonBody,
+	parseRequestUrl,
 	PayloadTooLargeError,
+	requireAuth,
 	respondIfPayloadTooLarge,
-} from "@/server/signalling/utils"
+} from "@/server/signalling/utils.ts"
 
 const MAX_BODY_BYTES = 1024 * 1024
+
+function fakeReq(opts: {
+	remote?: string
+	url?: string
+	headers?: Record<string, string>
+}): IncomingMessage {
+	return {
+		socket: { remoteAddress: opts.remote ?? "192.168.1.20" },
+		url: opts.url ?? "/",
+		headers: opts.headers ?? {},
+	} as unknown as IncomingMessage
+}
+
+function fakeRes() {
+	const res = {
+		status: 0,
+		body: "",
+		writeHead(status: number) {
+			res.status = status
+		},
+		end(body: string) {
+			res.body = body
+		},
+	}
+	return res
+}
+
+function mockRequest(chunks: Buffer[]): IncomingMessage {
+	const stream = new PassThrough()
+	queueMicrotask(() => {
+		for (const chunk of chunks) stream.write(chunk)
+		stream.end()
+	})
+	return stream as unknown as IncomingMessage
+}
 
 function createRequest(headers: Record<string, string> = {}) {
 	const emitter = new EventEmitter()
@@ -178,6 +222,53 @@ function sendHttpRequest(
 	})
 }
 
+describe("requireAuth", () => {
+	let res: ReturnType<typeof fakeRes>
+	beforeEach(() => {
+		res = fakeRes()
+	})
+	const auth = (req: IncomingMessage) =>
+		requireAuth(req, res as unknown as ServerResponse)
+
+	it("allows loopback callers without a token", () => {
+		expect(auth(fakeReq({ remote: "127.0.0.1" }))).toBe(true)
+	})
+
+	it("accepts a valid Bearer token", () => {
+		const req = fakeReq({ headers: { authorization: "Bearer good-token" } })
+		expect(auth(req)).toBe(true)
+	})
+
+	it("accepts a valid token from the query string", () => {
+		const req = fakeReq({ url: "/x?token=good-token", headers: { host: "h" } })
+		expect(auth(req)).toBe(true)
+	})
+
+	it("rejects missing and invalid tokens with 401", () => {
+		expect(auth(fakeReq({}))).toBe(false)
+		expect(res.status).toBe(401)
+		expect(auth(fakeReq({ headers: { authorization: "Bearer nope" } }))).toBe(
+			false,
+		)
+	})
+
+	it("does not throw when the Host header is missing or malformed", () => {
+		expect(() => auth(fakeReq({ url: "/x?token=bad" }))).not.toThrow()
+		expect(res.status).toBe(401)
+		const bad = fakeReq({
+			url: "/x?token=good-token",
+			headers: { host: "a b" },
+		})
+		expect(auth(bad)).toBe(true)
+	})
+
+	it("returns 401 when the request URL cannot be parsed", () => {
+		// An unclosed IPv6 host makes URL parsing throw, exercising the catch.
+		expect(() => auth(fakeReq({ url: "http://[" }))).not.toThrow()
+		expect(res.status).toBe(401)
+	})
+})
+
 describe("parseJsonBody", () => {
 	it("resolves a JSON object", async () => {
 		const { req, emit } = createRequest()
@@ -186,6 +277,18 @@ describe("parseJsonBody", () => {
 		emit("end")
 		await expect(pending).resolves.toEqual({ ok: true })
 		expect(req.destroy).not.toHaveBeenCalled()
+	})
+
+	it("decodes a multi-byte character split across chunks", async () => {
+		const bytes = Buffer.from(JSON.stringify({ text: "héllo 世界 👋" }))
+		const emoji = bytes.indexOf(Buffer.from("👋"))
+		const req = mockRequest([
+			bytes.subarray(0, emoji + 2),
+			bytes.subarray(emoji + 2),
+		])
+		await expect(parseJsonBody(req)).resolves.toEqual({
+			text: "héllo 世界 👋",
+		})
 	})
 
 	it("resolves an empty body to an empty object", async () => {
@@ -203,12 +306,25 @@ describe("parseJsonBody", () => {
 		await expect(pending).rejects.toBeInstanceOf(SyntaxError)
 	})
 
+	it.each(["null", "[]", "42", '"text"', "true"])(
+		"rejects a non-object JSON body (%s)",
+		async (body) => {
+			const { req, emit } = createRequest()
+			const pending = parseJsonBody(asRequest(req))
+			emit("data", Buffer.from(body))
+			emit("end")
+			await expect(pending).rejects.toThrow(
+				"Request body must be a JSON object",
+			)
+		},
+	)
+
 	it("rejects an oversized body without destroying the request", async () => {
 		const { req, emit } = createRequest()
 		const pending = parseJsonBody(asRequest(req))
 		emit("data", Buffer.alloc(MAX_BODY_BYTES + 1))
-		emit("end")
 		await expect(pending).rejects.toBeInstanceOf(PayloadTooLargeError)
+		await expect(pending).rejects.toThrow("Payload too large")
 		expect(req.destroy).not.toHaveBeenCalled()
 	})
 
@@ -323,5 +439,42 @@ describe("parseJsonBody HTTP integration", () => {
 		} finally {
 			await testServer.close()
 		}
+	})
+})
+
+describe("parseRequestUrl", () => {
+	it.each([
+		["malformed Host header", "[", "/api/host/status"],
+		["missing Host header", undefined, "/api/host/status"],
+	])("parses requests with a %s", (_description, host, reqUrl) => {
+		const req = {
+			url: reqUrl,
+			headers: host === undefined ? {} : { host },
+		} as IncomingMessage
+
+		expect(parseRequestUrl(req)?.pathname).toBe("/api/host/status")
+	})
+
+	it("returns null for a malformed request URL", () => {
+		const req = {
+			url: "http://[",
+			headers: { host: "[" },
+		} as IncomingMessage
+
+		expect(parseRequestUrl(req)).toBeNull()
+	})
+})
+
+describe("json", () => {
+	it("writes status, length and body", () => {
+		const headers: Record<string, unknown> = {}
+		const res = {
+			writeHead: (_s: number, h: Record<string, unknown>) =>
+				Object.assign(headers, h),
+			end: vi.fn(),
+		}
+		json(res as unknown as ServerResponse, 200, { ok: "é" })
+		expect(headers["Content-Length"]).toBe(Buffer.byteLength('{"ok":"é"}'))
+		expect(res.end).toHaveBeenCalledWith('{"ok":"é"}')
 	})
 })

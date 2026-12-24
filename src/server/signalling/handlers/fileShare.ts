@@ -29,6 +29,59 @@ export interface DirectoryItem {
 	modifiedAt: number
 }
 
+export type BrowseSortBy = "modifiedAt" | "name" | "size" | "type"
+export type BrowseSortOrder = "asc" | "desc"
+
+const VALID_SORT_BY = new Set<BrowseSortBy>([
+	"modifiedAt",
+	"name",
+	"size",
+	"type",
+])
+
+function parseSortBy(raw: string | null): BrowseSortBy {
+	return raw && VALID_SORT_BY.has(raw as BrowseSortBy)
+		? (raw as BrowseSortBy)
+		: "modifiedAt"
+}
+
+function parseSortOrder(raw: string | null): BrowseSortOrder {
+	return raw === "asc" ? "asc" : "desc"
+}
+
+export function sortDirectoryItems(
+	items: DirectoryItem[],
+	sortBy: BrowseSortBy = "modifiedAt",
+	sortOrder: BrowseSortOrder = "desc",
+): DirectoryItem[] {
+	const dir = sortOrder === "asc" ? 1 : -1
+	return [...items].sort((a, b) => {
+		if (sortBy === "type") {
+			if (a.isDir && !b.isDir) return -1
+			if (!a.isDir && b.isDir) return 1
+			if (!a.isDir && !b.isDir) {
+				const mimeDiff = a.mimeType.localeCompare(b.mimeType)
+				if (mimeDiff !== 0) return mimeDiff * dir
+			}
+			return a.name.localeCompare(b.name) * dir
+		}
+
+		if (sortBy === "modifiedAt") {
+			const diff = a.modifiedAt - b.modifiedAt
+			if (diff !== 0) return diff * dir
+			return a.name.localeCompare(b.name)
+		}
+
+		if (sortBy === "size") {
+			const diff = a.size - b.size
+			if (diff !== 0) return diff * dir
+			return a.name.localeCompare(b.name)
+		}
+
+		return a.name.localeCompare(b.name) * dir
+	})
+}
+
 const fileStore = new Map<string, SharedFile>()
 const notifyClients = new Set<ServerResponse>()
 
@@ -257,6 +310,8 @@ export async function handleFileBrowse(
 	if (!requireAuth(req, res)) return
 
 	const reqPath = url.searchParams.get("path")
+	const sortBy = parseSortBy(url.searchParams.get("sortBy"))
+	const sortOrder = parseSortOrder(url.searchParams.get("sortOrder"))
 	const defaultDir = getUploadDir()
 
 	let targetPath = reqPath ? path.resolve(reqPath) : defaultDir
@@ -297,18 +352,14 @@ export async function handleFileBrowse(
 			}
 		}
 
-		items.sort((a, b) => {
-			if (a.isDir && !b.isDir) return -1
-			if (!a.isDir && b.isDir) return 1
-			return a.name.localeCompare(b.name)
-		})
+		const sortedItems = sortDirectoryItems(items, sortBy, sortOrder)
 
 		const parentPath = path.dirname(targetPath)
 
 		json(res, 200, {
 			currentPath: targetPath,
 			parentPath: parentPath !== targetPath ? parentPath : null,
-			items,
+			items: sortedItems,
 		})
 	} catch (err) {
 		logger.error(`File browse error: ${String(err)}`)

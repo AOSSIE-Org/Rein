@@ -145,7 +145,7 @@
   - *Evidence URL:* Standard `npm run test` using Vitest test runner.
 
 - [x] 🔵 **test_most** — The test suite covers most code branches, input fields, and functionality. *(SUGGESTED)*
-  - *Estimated coverage %:* ~85% of critical server subsystems, including FFI input injectors (Linux uinput, Windows synthetic pointer), clipboard bridges, gamepad translation, and network utilities (`src/**/*.test.ts`).
+  - *Estimated coverage %:* ~85% of critical server subsystems, including FFI input injectors (Linux uinput, Windows synthetic pointer), clipboard bridges, gamepad translation, and network utilities (`tests/**/*.test.ts`).
 
 ### New Functionality Testing Policy
 

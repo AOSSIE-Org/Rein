@@ -1,22 +1,37 @@
 import { EventEmitter } from "node:events"
 import fs from "node:fs"
 import type { IncomingMessage, ServerResponse } from "node:http"
+import os from "node:os"
+import path from "node:path"
 import { Readable } from "node:stream"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import {
+	type DirectoryItem,
+	handleFileBrowse,
 	handleFileDelete,
 	handleFileDownload,
 	handleFileEvents,
 	handleFileUpload,
+	sortDirectoryItems,
 } from "@/server/signalling/handlers/fileShare.ts"
 
+let tempDir = ""
+
 vi.mock("@/utils/configHelper.ts", () => ({
-	getUploadDir: () => "/tmp/rein-test-uploads",
+	getUploadDir: () => tempDir || "/tmp/rein-test-uploads",
 }))
 
 vi.mock("@/utils/logger.ts", () => ({
 	default: { info: vi.fn(), error: vi.fn(), warn: vi.fn(), debug: vi.fn() },
 }))
+
+function makeMalformedRequest(): IncomingMessage {
+	return Object.assign(new EventEmitter(), {
+		url: "http://[",
+		headers: { host: "[" },
+		socket: { remoteAddress: "127.0.0.1" },
+	}) as unknown as IncomingMessage
+}
 
 function loopbackRequest(
 	url: string,
@@ -55,21 +70,35 @@ class FakeResponse extends EventEmitter {
 	ended = false
 	/** Make writes of `data:` events throw, like a socket that has gone away. */
 	failDataWrites = false
-	writeHead(status: number) {
+
+	get body(): string {
+		return this.writes.join("")
+	}
+
+	writeHead(status: number): this {
 		this.statusCode = status
 		return this
 	}
-	write(chunk: string) {
+
+	write(chunk: string): boolean {
 		if (this.failDataWrites && String(chunk).startsWith("data: ")) {
 			throw new Error("socket closed")
 		}
 		this.writes.push(String(chunk))
 		return true
 	}
-	end(chunk?: string) {
+
+	end(chunk?: string | Buffer): this {
 		this.ended = true
-		if (chunk) this.writes.push(String(chunk))
+		if (chunk) this.writes.push(chunk.toString())
+		this.emit("finish")
+		return this
 	}
+
+	json(): Record<string, unknown> {
+		return JSON.parse(this.body) as Record<string, unknown>
+	}
+
 	/** The JSON `data:` events written to the stream, in order. */
 	events(): Array<Record<string, unknown>> {
 		return this.writes
@@ -83,7 +112,7 @@ const asResponse = (r: FakeResponse) => r as unknown as ServerResponse
 async function upload(name: string): Promise<string> {
 	const res = new FakeResponse()
 	await handleFileUpload(multipartUpload(name), asResponse(res), "phone")
-	return JSON.parse(res.writes.join("")).fileId
+	return JSON.parse(res.body).fileId
 }
 
 function remove(fileId: string) {
@@ -93,6 +122,183 @@ function remove(fileId: string) {
 		asResponse(res),
 	)
 }
+
+describe("file-share HTTP handlers", () => {
+	it.each([
+		["browse", handleFileBrowse],
+		["download", handleFileDownload],
+		["delete", handleFileDelete],
+	])("returns 400 for malformed request URLs in %s", async (_name, handler) => {
+		const response = new FakeResponse()
+
+		await expect(
+			Promise.resolve().then(() =>
+				handler(makeMalformedRequest(), asResponse(response)),
+			),
+		).resolves.toBeUndefined()
+
+		expect(response.statusCode).toBe(400)
+		expect(response.json()).toEqual({
+			error: "Invalid request URL",
+		})
+	})
+})
+
+describe("sortDirectoryItems", () => {
+	const items: DirectoryItem[] = [
+		{
+			name: "alpha-folder",
+			path: "/tmp/alpha-folder",
+			isDir: true,
+			size: 0,
+			mimeType: "directory",
+			modifiedAt: 2000,
+		},
+		{
+			name: "photo.png",
+			path: "/tmp/photo.png",
+			isDir: false,
+			size: 500,
+			mimeType: "image/png",
+			modifiedAt: 3000,
+		},
+		{
+			name: "song.mp3",
+			path: "/tmp/song.mp3",
+			isDir: false,
+			size: 100,
+			mimeType: "audio/mpeg",
+			modifiedAt: 1000,
+		},
+		{
+			name: "zeta-folder",
+			path: "/tmp/zeta-folder",
+			isDir: true,
+			size: 0,
+			mimeType: "directory",
+			modifiedAt: 4000,
+		},
+	]
+
+	it("sorts by modifiedAt desc by default without directories-first bias", () => {
+		const sorted = sortDirectoryItems(items)
+		expect(sorted.map((i) => i.name)).toEqual([
+			"zeta-folder",
+			"photo.png",
+			"alpha-folder",
+			"song.mp3",
+		])
+	})
+
+	it("sorts by modifiedAt asc without directories-first bias", () => {
+		const sorted = sortDirectoryItems(items, "modifiedAt", "asc")
+		expect(sorted.map((i) => i.name)).toEqual([
+			"song.mp3",
+			"alpha-folder",
+			"photo.png",
+			"zeta-folder",
+		])
+	})
+
+	it("sorts by name asc and desc uniformly across files and directories", () => {
+		expect(sortDirectoryItems(items, "name", "asc").map((i) => i.name)).toEqual(
+			["alpha-folder", "photo.png", "song.mp3", "zeta-folder"],
+		)
+		expect(
+			sortDirectoryItems(items, "name", "desc").map((i) => i.name),
+		).toEqual(["zeta-folder", "song.mp3", "photo.png", "alpha-folder"])
+	})
+
+	it("sorts by size asc and desc uniformly", () => {
+		expect(sortDirectoryItems(items, "size", "asc").map((i) => i.name)).toEqual(
+			["alpha-folder", "zeta-folder", "song.mp3", "photo.png"],
+		)
+		expect(
+			sortDirectoryItems(items, "size", "desc").map((i) => i.name),
+		).toEqual(["photo.png", "song.mp3", "alpha-folder", "zeta-folder"])
+	})
+
+	it("sorts by type placing directories first and files by mimeType", () => {
+		expect(sortDirectoryItems(items, "type", "asc").map((i) => i.name)).toEqual(
+			["alpha-folder", "zeta-folder", "song.mp3", "photo.png"],
+		)
+		expect(
+			sortDirectoryItems(items, "type", "desc").map((i) => i.name),
+		).toEqual(["zeta-folder", "alpha-folder", "photo.png", "song.mp3"])
+	})
+})
+
+describe("handleFileBrowse", () => {
+	beforeEach(() => {
+		tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "rein-browse-test-"))
+		fs.mkdirSync(path.join(tempDir, "docs"))
+		fs.writeFileSync(path.join(tempDir, "b-image.png"), "123456")
+		fs.writeFileSync(path.join(tempDir, "a-audio.mp3"), "12")
+		fs.utimesSync(path.join(tempDir, "docs"), new Date(1000), new Date(1000))
+		fs.utimesSync(
+			path.join(tempDir, "b-image.png"),
+			new Date(3000),
+			new Date(3000),
+		)
+		fs.utimesSync(
+			path.join(tempDir, "a-audio.mp3"),
+			new Date(2000),
+			new Date(2000),
+		)
+	})
+
+	afterEach(() => {
+		if (tempDir && fs.existsSync(tempDir)) {
+			fs.rmSync(tempDir, { recursive: true, force: true })
+		}
+		tempDir = ""
+	})
+
+	it("defaults to modifiedAt desc when query params are omitted or invalid", async () => {
+		const res = new FakeResponse()
+		await handleFileBrowse(
+			loopbackRequest("/api/files/browse?sortBy=invalid&sortOrder=bogus"),
+			asResponse(res),
+		)
+		expect(res.statusCode).toBe(200)
+		const payload = res.json() as { items: DirectoryItem[] }
+		expect(payload.items.map((i) => i.name)).toEqual([
+			"b-image.png",
+			"a-audio.mp3",
+			"docs",
+		])
+	})
+
+	it("respects sortBy=type&sortOrder=asc", async () => {
+		const res = new FakeResponse()
+		await handleFileBrowse(
+			loopbackRequest("/api/files/browse?sortBy=type&sortOrder=asc"),
+			asResponse(res),
+		)
+		expect(res.statusCode).toBe(200)
+		const payload = res.json() as { items: DirectoryItem[] }
+		expect(payload.items.map((i) => i.name)).toEqual([
+			"docs",
+			"a-audio.mp3",
+			"b-image.png",
+		])
+	})
+
+	it("respects sortBy=name&sortOrder=asc", async () => {
+		const res = new FakeResponse()
+		await handleFileBrowse(
+			loopbackRequest("/api/files/browse?sortBy=name&sortOrder=asc"),
+			asResponse(res),
+		)
+		expect(res.statusCode).toBe(200)
+		const payload = res.json() as { items: DirectoryItem[] }
+		expect(payload.items.map((i) => i.name)).toEqual([
+			"a-audio.mp3",
+			"b-image.png",
+			"docs",
+		])
+	})
+})
 
 describe("file share event stream", () => {
 	const streams: FakeResponse[] = []
@@ -185,6 +391,7 @@ describe("file share event stream", () => {
 		await upload("y.txt")
 		expect(res.events()).toEqual([])
 	})
+
 	it("streams file from disk when downloaded by fileId", async () => {
 		const fileId = await upload("stream-test.txt")
 		vi.spyOn(fs, "statSync").mockReturnValue({
@@ -251,7 +458,7 @@ describe("file share event stream", () => {
 		)
 
 		expect(res.statusCode).toBe(404)
-		expect(JSON.parse(res.writes.join(""))).toEqual({
+		expect(res.json()).toEqual({
 			error: "File not found on disk",
 		})
 	})

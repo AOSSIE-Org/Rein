@@ -141,6 +141,7 @@ export function attachSignalingRoutes(server: any): void {
 	}
 
 	const httpServer = server.httpServer || server
+	if (!storedHttpServer) registerShutdownHandlers()
 	storedHttpServer = httpServer
 
 	try {
@@ -421,6 +422,7 @@ export function attachSignalingRoutes(server: any): void {
 						streamQuality?: string
 						frontendPort?: number
 						uploadDir?: string
+						sessionId?: string
 					}
 				>(req)
 					.then(async (config) => {
@@ -429,9 +431,19 @@ export function attachSignalingRoutes(server: any): void {
 							streamQuality,
 							frontendPort,
 							uploadDir,
+							sessionId,
 							...inputConfig
 						} = config
-						webrtcManager?.updateConfig(inputConfig)
+						// With a sessionId, only that session's input settings change, so a
+						// malformed one must not fall through to updating every session.
+						if (
+							"sessionId" in config &&
+							(typeof sessionId !== "string" || sessionId === "")
+						) {
+							json(res, 400, { ok: false, error: "Invalid sessionId" })
+							return
+						}
+						webrtcManager?.updateConfig(inputConfig, sessionId)
 						// GStreamer and server fields are persisted to writable config and take effect on restart
 						const gstFields: Partial<ServerConfig> = {}
 						if ("framerate" in config) gstFields.framerate = framerate ?? null
@@ -450,6 +462,14 @@ export function attachSignalingRoutes(server: any): void {
 							) {
 								gstFields.streamQuality = q
 							}
+						}
+						if (
+							typeof frontendPort === "number" &&
+							Number.isInteger(frontendPort) &&
+							frontendPort >= 1 &&
+							frontendPort <= 65535
+						) {
+							gstFields.frontendPort = frontendPort
 						}
 						const currentCfg = loadServerConfig()
 						const hasGstChange =
@@ -628,7 +648,7 @@ export async function restartServer(): Promise<void> {
 	return restart
 }
 
-if (typeof process !== "undefined") {
+function registerShutdownHandlers(): void {
 	const handleExitSignal = async (signal: string) => {
 		logger.info(`Received ${signal}, shutting down server...`)
 		try {

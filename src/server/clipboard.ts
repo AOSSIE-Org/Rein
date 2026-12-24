@@ -98,13 +98,15 @@ export async function setSystemClipboard(text: string): Promise<void> {
 	}
 
 	if (platform === "win32") {
-		// Read safely from stdin in PowerShell without shell command injection
+		// Read safely from stdin in PowerShell without shell command injection.
+		// Set-Clipboard rejects an empty string, so empty input clears the
+		// clipboard with $null, matching pbcopy, xclip and wl-copy.
 		await spawnWithStdin(
 			"powershell.exe",
 			[
 				"-NoProfile",
 				"-Command",
-				"[Console]::InputEncoding = [System.Text.Encoding]::UTF8; Set-Clipboard -Value ([Console]::In.ReadToEnd())",
+				"[Console]::InputEncoding = [System.Text.Encoding]::UTF8; $text = [Console]::In.ReadToEnd(); if ($text.Length -eq 0) { Set-Clipboard -Value $null } else { Set-Clipboard -Value $text }",
 			],
 			text,
 		)

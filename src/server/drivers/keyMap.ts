@@ -61,6 +61,8 @@ export const VK_MAP: Record<string, number> = {
 	z: 0x5a,
 	meta: 0x5b,
 	win: 0x5b,
+	menu: 0x5d, // VK_APPS
+	contextmenu: 0x5d, // VK_APPS
 	f1: 0x70,
 	f2: 0x71,
 	f3: 0x72,
@@ -196,6 +198,8 @@ export const LINUX_KEY_MAP: Record<string, number> = {
 	printscreen: 0x63,
 	scrolllock: 0x46,
 	pause: 0x77,
+	menu: 0x7f, // KEY_COMPOSE (what a physical Menu key emits)
+	contextmenu: 0x7f, // KEY_COMPOSE
 	numlock: 0x45,
 
 	// ---- Digits ----
@@ -263,6 +267,23 @@ export const LINUX_KEY_MAP: Record<string, number> = {
 	audiostop: 0xa6, // KEY_STOPCD
 	audioplay: 0xa4, // KEY_PLAYPAUSE
 	audiopause: 0xa4, // KEY_PLAYPAUSE
+
+	// ---- Numpad (linux/input-event-codes.h) ----
+	numpad0: 0x52, // KEY_KP0
+	numpad1: 0x4f, // KEY_KP1
+	numpad2: 0x50, // KEY_KP2
+	numpad3: 0x51, // KEY_KP3
+	numpad4: 0x4b, // KEY_KP4
+	numpad5: 0x4c, // KEY_KP5
+	numpad6: 0x4d, // KEY_KP6
+	numpad7: 0x47, // KEY_KP7
+	numpad8: 0x48, // KEY_KP8
+	numpad9: 0x49, // KEY_KP9
+	numpadmultiply: 0x37, // KEY_KPASTERISK
+	numpadadd: 0x4e, // KEY_KPPLUS
+	numpadsubtract: 0x4a, // KEY_KPMINUS
+	numpaddecimal: 0x53, // KEY_KPDOT
+	numpaddivide: 0x62, // KEY_KPSLASH
 }
 
 export const MAC_KEY_MAP: Record<string, number> = {
@@ -331,6 +352,7 @@ export const MAC_KEY_MAP: Record<string, number> = {
 	space: 0x31,
 	" ": 0x31,
 
+	"0": 0x1d,
 	"1": 0x12,
 	"2": 0x13,
 	"3": 0x14,
@@ -490,6 +512,7 @@ export const VK_TO_SCANCODE: Record<number, number> = {
 	90: 0x2c,
 	91: 0x5b, // Windows / Meta
 	92: 0x5c, // Right Windows / Meta
+	93: 0x5d, // Menu / Apps
 	// Numpad 0-9
 	96: 0x52,
 	97: 0x4f,
@@ -554,6 +577,7 @@ export const EXTENDED_KEY_VKS = new Set<number>([
 	0x2e, // delete
 	0x5b, // meta / win
 	0x5c, // right meta / win
+	0x5d, // menu / apps
 	0x6f, // numpad divide
 	0xa3, // right control
 	0xa5, // right alt
