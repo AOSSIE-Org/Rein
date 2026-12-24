@@ -131,7 +131,7 @@ export const ScreenMirror = ({
 	useEffect(() => {
 		const video = videoElementRef.current
 		if (!video) return
-		video.muted = paused || audioMuted
+		video.muted = !videoStream || paused || audioMuted
 	}, [audioMuted, paused, videoStream])
 
 	const handleInteraction = () => {
