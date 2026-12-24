@@ -1,4 +1,10 @@
-import { execSync, spawnSync } from "node:child_process"
+import {
+	execSync,
+	spawn,
+	spawnSync,
+	type ChildProcess,
+} from "node:child_process"
+import { EventEmitter } from "node:events"
 import os from "node:os"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import { GstManager, probeGstreamer } from "@/server/gstreamer/gstManager.ts"
@@ -20,6 +26,14 @@ vi.mock("@/utils/logger.ts", () => ({
 
 vi.mock("@/utils/configHelper.ts", () => ({
 	loadServerConfig: vi.fn(() => ({})),
+}))
+
+vi.mock("@/server/gstreamer/captureProvider.ts", () => ({
+	createCaptureProvider: vi.fn(() => ({
+		initialize: vi.fn(async () => {}),
+		getGStreamerSource: vi.fn(async () => ["videotestsrc pattern=smpte"]),
+		dispose: vi.fn(async () => {}),
+	})),
 }))
 
 interface GstManagerPrivate {
@@ -68,6 +82,105 @@ describe("probeGstreamer", () => {
 		const result = probeGstreamer()
 		expect(result.ok).toBe(false)
 		expect(result.error).toContain("exited with code 1")
+	})
+})
+
+describe("GstManager.stop", () => {
+	class FakeChild extends EventEmitter {
+		pid = 4242
+		exitCode: number | null = null
+		signalCode: NodeJS.Signals | null = null
+		kills: Array<string | undefined> = []
+
+		kill(signal?: string) {
+			this.kills.push(signal)
+			return true
+		}
+
+		stdout = new EventEmitter()
+		stderr = new EventEmitter()
+
+		exit(code: number) {
+			this.exitCode = code
+			this.emit("close", code)
+		}
+	}
+
+	/**
+	 * Run the real lifecycle: mock `spawn`, then call `start()` so the production
+	 * handlers are attached. The private `process` field is never touched.
+	 * One assertion stays because a fake child cannot cover the whole
+	 * `ChildProcess` surface.
+	 */
+	async function startedManager(proc: FakeChild): Promise<GstManager> {
+		vi.mocked(spawn).mockReturnValue(proc as unknown as ChildProcess)
+		const manager = new GstManager()
+		await manager.start()
+		return manager
+	}
+
+	beforeEach(() => {
+		vi.clearAllMocks()
+	})
+
+	it("resolves when the pipeline already exited before stop()", async () => {
+		const proc = new FakeChild()
+		const manager = await startedManager(proc)
+		proc.exitCode = 0
+
+		await expect(manager.stop()).resolves.toBeUndefined()
+		expect(proc.kills).toEqual([])
+	})
+
+	it("resolves once the process closes after SIGTERM", async () => {
+		const proc = new FakeChild()
+		const manager = await startedManager(proc)
+		const stopped = manager.stop()
+
+		proc.exit(0)
+
+		await expect(stopped).resolves.toBeUndefined()
+		expect(proc.kills).toEqual(["SIGTERM"])
+	})
+
+	it("force-kills and resolves when SIGTERM is ignored", async () => {
+		vi.useFakeTimers()
+		try {
+			const proc = new FakeChild()
+			const manager = await startedManager(proc)
+			const stopped = manager.stop()
+
+			await vi.advanceTimersByTimeAsync(2000)
+
+			await expect(stopped).resolves.toBeUndefined()
+			expect(proc.kills).toEqual(["SIGTERM", "SIGKILL"])
+		} finally {
+			vi.useRealTimers()
+		}
+	})
+
+	it("ignores the late close of a child that stop() already retired", async () => {
+		vi.useFakeTimers()
+		try {
+			const proc = new FakeChild()
+			const manager = await startedManager(proc)
+			const onError = vi.fn()
+			manager.setOnError(onError)
+
+			const stopped = manager.stop()
+			await vi.advanceTimersByTimeAsync(2000)
+			await expect(stopped).resolves.toBeUndefined()
+
+			// The SIGKILL timer resolved first; `close` arrives afterwards.
+			proc.exit(137)
+			await vi.advanceTimersByTimeAsync(0)
+
+			expect(onError).not.toHaveBeenCalled()
+			expect(manager.getLastError()).toBeNull()
+			expect(manager.isRunning()).toBe(false)
+		} finally {
+			vi.useRealTimers()
+		}
 	})
 })
 
