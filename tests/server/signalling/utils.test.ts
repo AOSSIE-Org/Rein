@@ -10,7 +10,14 @@ vi.mock("@/server/tokenStore.ts", () => ({
 }))
 
 import {
+	MAX_SCREEN_DIMENSION,
+	MAX_SENSITIVITY,
+	MIN_SCREEN_DIMENSION,
+	MIN_SENSITIVITY,
+} from "@/server/constants.ts"
+import {
 	json,
+	parseInputConfig,
 	parseJsonBody,
 	parseRequestUrl,
 	PayloadTooLargeError,
@@ -476,5 +483,86 @@ describe("json", () => {
 		json(res as unknown as ServerResponse, 200, { ok: "é" })
 		expect(headers["Content-Length"]).toBe(Buffer.byteLength('{"ok":"é"}'))
 		expect(res.end).toHaveBeenCalledWith('{"ok":"é"}')
+	})
+})
+
+describe("parseInputConfig", () => {
+	it("accepts valid InputConfig fields including boundary values", () => {
+		expect(
+			parseInputConfig({
+				sensitivity: MIN_SENSITIVITY,
+				invertScroll: true,
+				acceleration: false,
+				screenWidth: MIN_SCREEN_DIMENSION,
+				screenHeight: MAX_SCREEN_DIMENSION,
+			}),
+		).toEqual({
+			ok: true,
+			config: {
+				sensitivity: MIN_SENSITIVITY,
+				invertScroll: true,
+				acceleration: false,
+				screenWidth: MIN_SCREEN_DIMENSION,
+				screenHeight: MAX_SCREEN_DIMENSION,
+			},
+		})
+
+		expect(
+			parseInputConfig({
+				sensitivity: MAX_SENSITIVITY,
+			}),
+		).toEqual({
+			ok: true,
+			config: { sensitivity: MAX_SENSITIVITY },
+		})
+	})
+
+	it("drops unknown keys and ignores undefined fields", () => {
+		expect(
+			parseInputConfig({
+				sensitivity: 2.1,
+				invertScroll: undefined,
+				extraFlag: "ignored",
+			}),
+		).toEqual({
+			ok: true,
+			config: { sensitivity: 2.1 },
+		})
+	})
+
+	it.each([
+		"fast",
+		null,
+		0,
+		-1,
+		MIN_SENSITIVITY - 0.01,
+		MAX_SENSITIVITY + 0.1,
+		Number.NaN,
+		Number.POSITIVE_INFINITY,
+		1e9,
+	])("rejects invalid sensitivity: %j", (sensitivity) => {
+		const res = parseInputConfig({ sensitivity })
+		expect(res.ok).toBe(false)
+	})
+
+	it.each(["false", "true", 1, 0, null, {}])(
+		"rejects non-boolean invertScroll and acceleration: %j",
+		(value) => {
+			expect(parseInputConfig({ invertScroll: value }).ok).toBe(false)
+			expect(parseInputConfig({ acceleration: value }).ok).toBe(false)
+		},
+	)
+
+	it.each([
+		0,
+		-1920,
+		1920.5,
+		MAX_SCREEN_DIMENSION + 1,
+		"1920",
+		Number.NaN,
+		null,
+	])("rejects invalid screenWidth and screenHeight: %j", (value) => {
+		expect(parseInputConfig({ screenWidth: value }).ok).toBe(false)
+		expect(parseInputConfig({ screenHeight: value }).ok).toBe(false)
 	})
 })
