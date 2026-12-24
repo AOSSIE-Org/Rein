@@ -301,7 +301,6 @@ export const i18n = {
 			prevSlide: "Prev",
 			nextSlide: "Next",
 			centerPad: "Cursor touch pad",
-			mediaPausedNote: "Screen mirror paused to save battery",
 			vibrationFeedback: "Vibration Feedback",
 			vibrationFeedbackDesc: "Vibrate on slide button presses and repeats",
 			vibrationFeedbackOffDesc: "Vibration feedback is off",

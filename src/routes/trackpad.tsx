@@ -510,10 +510,7 @@ function TrackpadPage() {
 								onReconnect={reconnect}
 							/>
 						) : presentationMode ? (
-							<div className="flex flex-1 flex-col items-center justify-center bg-base-300 p-2 gap-2 overflow-hidden">
-								<span className="text-xs text-base-content/60">
-									{t("presentation", "mediaPausedNote")}
-								</span>
+							<div className="flex flex-1 flex-col items-center justify-center bg-base-300 p-2 overflow-hidden">
 								<PresentationOverlay
 									slots={presentationSlots}
 									centerHandlers={handlers}
