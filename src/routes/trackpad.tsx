@@ -472,9 +472,9 @@ function TrackpadPage() {
 					>
 						<ExtraKeys
 							orientation="horizontal"
-							sendKey={(k) => {
+							sendKey={(k, pos) => {
 								if (modifier !== "Release") handleModifier(k)
-								else broadcastMessage({ type: "key", key: k })
+								else broadcastMessage({ type: "key", key: k, pos })
 							}}
 							onInputFocus={focusInput}
 						/>
@@ -502,9 +502,9 @@ function TrackpadPage() {
 							/>
 							<ExtraKeys
 								orientation="vertical"
-								sendKey={(k) => {
+																sendKey={(k, pos) => {
 									if (modifier !== "Release") handleModifier(k)
-									else broadcastMessage({ type: "key", key: k })
+									else broadcastMessage({ type: "key", key: k, pos })
 								}}
 								onInputFocus={focusInput}
 							/>
