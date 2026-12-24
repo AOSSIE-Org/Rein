@@ -17,11 +17,15 @@ const { holdDelayMs, repeatIntervalMs, centerZoneRatio, hapticMs } =
 	RADIAL_DEFAULTS
 const ARC_MID_OFFSET = METRICS.widgetRadius * ((centerZoneRatio + 1) / 2)
 
-function createHarness() {
+function createHarness(config?: {
+	vibrationFeedback?: boolean
+	audioFeedback?: boolean
+}) {
 	const westTrigger = vi.fn()
 	const eastTrigger = vi.fn()
 	const onStateChange = vi.fn()
 	const vibrate = vi.fn()
+	const playSound = vi.fn()
 
 	const slots: ArcSlotMap = {
 		west: { id: "prev", label: "Prev", trigger: westTrigger },
@@ -32,10 +36,19 @@ function createHarness() {
 		getSlots: () => slots,
 		getMetrics: () => METRICS,
 		onStateChange,
+		config,
 		vibrate,
+		playSound,
 	})
 
-	return { controller, westTrigger, eastTrigger, onStateChange, vibrate }
+	return {
+		controller,
+		westTrigger,
+		eastTrigger,
+		onStateChange,
+		vibrate,
+		playSound,
+	}
 }
 
 describe("hitTestArc", () => {
@@ -127,5 +140,28 @@ describe("createRadialController (outer arcs)", () => {
 		vi.advanceTimersByTime(holdDelayMs + repeatIntervalMs * 3)
 		expect(h.eastTrigger).toHaveBeenCalledTimes(1)
 		expect(h.controller.getState()).toEqual({ state: "IDLE", activeSlot: null })
+	})
+
+	it("toggles vibration and sound independently without fallback", () => {
+		const h = createHarness({
+			vibrationFeedback: false,
+			audioFeedback: true,
+		})
+		const press = {
+			pointerId: 1,
+			clientX: METRICS.centerX + ARC_MID_OFFSET,
+			clientY: METRICS.centerY,
+		}
+
+		h.controller.handlePointerDown(press)
+		expect(h.vibrate).not.toHaveBeenCalled()
+		expect(h.playSound).toHaveBeenCalledTimes(1)
+
+		h.controller.handlePointerUp(press)
+		h.controller.setConfig({ vibrationFeedback: true, audioFeedback: false })
+
+		h.controller.handlePointerDown(press)
+		expect(h.vibrate).toHaveBeenCalledWith(hapticMs)
+		expect(h.playSound).toHaveBeenCalledTimes(1)
 	})
 })
