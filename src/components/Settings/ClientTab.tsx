@@ -14,6 +14,8 @@ import { GamepadLayoutSettings } from "../Gamepad/GamepadLayoutSettings"
 import {
 	MonitorOff,
 	VolumeX,
+	Volume2,
+	Vibrate,
 	MousePointerClick,
 	MouseIcon,
 	Sun,
@@ -98,6 +100,14 @@ export function ClientTab({ authToken }: ClientTabProps) {
 		return saved !== null ? saved === "true" : true
 	})
 
+	const [presentationVibration, setPresentationVibration] = useState<boolean>(
+		() => getLocalStorageItem("rein_presentation_vibration") !== "false",
+	)
+
+	const [presentationSound, setPresentationSound] = useState<boolean>(
+		() => getLocalStorageItem("rein_presentation_sound") === "true",
+	)
+
 	const [theme, setTheme] = useState(() => {
 		const saved = getLocalStorageItem(APP_CONFIG.THEME_STORAGE_KEY)
 		return THEME_LIST.some((t) => t.value === saved) ? saved : "dracula"
@@ -152,6 +162,16 @@ export function ClientTab({ authToken }: ClientTabProps) {
 	const handleKeepAwakeChange = (val: boolean) => {
 		setKeepAwake(val)
 		setLocalStorageItem("rein_keep_awake", JSON.stringify(val))
+	}
+
+	const handlePresentationVibrationChange = (val: boolean) => {
+		setPresentationVibration(val)
+		setLocalStorageItem("rein_presentation_vibration", JSON.stringify(val))
+	}
+
+	const handlePresentationSoundChange = (val: boolean) => {
+		setPresentationSound(val)
+		setLocalStorageItem("rein_presentation_sound", JSON.stringify(val))
 	}
 
 	return (
@@ -274,6 +294,42 @@ export function ClientTab({ authToken }: ClientTabProps) {
 				</summary>
 				<div className="collapse-content pt-2">
 					<GamepadLayoutSettings />
+				</div>
+			</details>
+
+			{/* Presentation mode settings */}
+			<details className="collapse collapse-arrow border border-base-300 bg-base-100 rounded-box">
+				<summary
+					className="collapse-title text-sm font-medium cursor-pointer select-none"
+					id="presentation-settings-section"
+				>
+					{t("clientTab", "presentationSettings")}
+				</summary>
+				<div className="collapse-content pt-2 flex flex-col gap-3">
+					<SettingToggle
+						id="presentation-vibration-toggle"
+						icon={<Vibrate size={18} aria-hidden="true" />}
+						label={t("presentation", "vibrationFeedback")}
+						description={
+							presentationVibration
+								? t("presentation", "vibrationFeedbackDesc")
+								: t("presentation", "vibrationFeedbackOffDesc")
+						}
+						checked={presentationVibration}
+						onChange={handlePresentationVibrationChange}
+					/>
+					<SettingToggle
+						id="presentation-sound-toggle"
+						icon={<Volume2 size={18} aria-hidden="true" />}
+						label={t("presentation", "soundFeedback")}
+						description={
+							presentationSound
+								? t("presentation", "soundFeedbackDesc")
+								: t("presentation", "soundFeedbackOffDesc")
+						}
+						checked={presentationSound}
+						onChange={handlePresentationSoundChange}
+					/>
 				</div>
 			</details>
 		</div>

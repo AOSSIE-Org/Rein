@@ -23,6 +23,8 @@ export interface PresentationOverlayProps {
 	centerHandlers: React.HTMLAttributes<HTMLDivElement>
 	isCenterTracking?: boolean
 	disabled?: boolean
+	vibrationFeedback?: boolean
+	audioFeedback?: boolean
 }
 
 const VIEWBOX_SIZE = 320
@@ -88,6 +90,8 @@ export function PresentationOverlay({
 	centerHandlers,
 	isCenterTracking = false,
 	disabled = false,
+	vibrationFeedback = RADIAL_DEFAULTS.vibrationFeedback,
+	audioFeedback = RADIAL_DEFAULTS.audioFeedback,
 }: PresentationOverlayProps) {
 	const containerRef = useRef<HTMLDivElement | null>(null)
 	const slotsRef = useRef<PresentationSlotMap>(slots)
@@ -128,6 +132,10 @@ export function PresentationOverlay({
 			controllerRef.current = null
 		}
 	}, [])
+
+	useEffect(() => {
+		controllerRef.current?.setConfig({ vibrationFeedback, audioFeedback })
+	}, [vibrationFeedback, audioFeedback])
 
 	const handlePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
 		if (disabled) return

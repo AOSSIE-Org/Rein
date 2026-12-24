@@ -86,6 +86,12 @@ function TrackpadPage() {
 	const [keepAwake, setKeepAwake] = useState<boolean>(
 		() => getLocalStorageItem("rein_keep_awake") !== "false",
 	)
+	const [presentationVibration, setPresentationVibration] = useState<boolean>(
+		() => getLocalStorageItem("rein_presentation_vibration") !== "false",
+	)
+	const [presentationSound, setPresentationSound] = useState<boolean>(
+		() => getLocalStorageItem("rein_presentation_sound") === "true",
+	)
 
 	// Sync mirror/audio flags when changed in the Settings tab (same origin)
 	useEffect(() => {
@@ -98,6 +104,12 @@ function TrackpadPage() {
 			}
 			if (e.key === "rein_keep_awake") {
 				setKeepAwake(e.newValue !== "false")
+			}
+			if (e.key === "rein_presentation_vibration") {
+				setPresentationVibration(e.newValue !== "false")
+			}
+			if (e.key === "rein_presentation_sound") {
+				setPresentationSound(e.newValue === "true")
 			}
 		}
 		window.addEventListener("storage", onStorage)
@@ -472,6 +484,8 @@ function TrackpadPage() {
 									centerHandlers={handlers}
 									isCenterTracking={isTracking}
 									disabled={status !== "connected"}
+									vibrationFeedback={presentationVibration}
+									audioFeedback={presentationSound}
 								/>
 							</div>
 						) : (

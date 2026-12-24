@@ -47,6 +47,7 @@ export const i18n = {
 			keepAwakeDesc: "Screen will stay awake while the remote is active",
 			keepAwakeDisabledDesc:
 				"Screen will turn off according to system settings",
+			presentationSettings: "Presentation Mode",
 		},
 		gamepad: {
 			buttonLayoutPreview: "Button Layout Preview",
@@ -301,6 +302,12 @@ export const i18n = {
 			nextSlide: "Next",
 			centerPad: "Cursor touch pad",
 			mediaPausedNote: "Screen mirror paused to save battery",
+			vibrationFeedback: "Vibration Feedback",
+			vibrationFeedbackDesc: "Vibrate on slide button presses and repeats",
+			vibrationFeedbackOffDesc: "Vibration feedback is off",
+			soundFeedback: "Sound Feedback",
+			soundFeedbackDesc: "Play a soft click on slide button presses",
+			soundFeedbackOffDesc: "Sound feedback is off",
 		},
 	},
 } as const
