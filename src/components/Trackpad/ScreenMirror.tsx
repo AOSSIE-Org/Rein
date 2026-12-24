@@ -132,7 +132,7 @@ export const ScreenMirror = ({
 		const video = videoElementRef.current
 		if (!video) return
 		video.muted = paused || audioMuted
-	}, [audioMuted, paused])
+	}, [audioMuted, paused, videoStream])
 
 	const handleInteraction = () => {
 		if (pausedRef.current) return

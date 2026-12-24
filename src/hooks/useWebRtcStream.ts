@@ -127,6 +127,19 @@ export function useWebRtcStream({
 		}
 	}, [token])
 
+	const prevInputOnlyRef = useRef(inputOnly)
+	useEffect(() => {
+		if (prevInputOnlyRef.current !== inputOnly) {
+			prevInputOnlyRef.current = inputOnly
+			if (retryTimerRef.current) {
+				clearTimeout(retryTimerRef.current)
+				retryTimerRef.current = null
+			}
+			isRetryingRef.current = false
+			retryCountRef.current = 0
+		}
+	}, [inputOnly])
+
 	useEffect(() => {
 		trackActiveRef.current = trackActive
 	}, [trackActive])
