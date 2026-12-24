@@ -393,6 +393,14 @@ describe("useWebRtcStream cleanup lifecycle", () => {
 		expect(finalEs).not.toBeNull()
 
 		mockUnregisterDataChannels.mockClear()
+        // Audio track: a video track would reset retryCountRef and block exhaustion.
+		await act(async () => {
+			;(lastCreatedPc?.ontrack as ((event: unknown) => void) | null)?.({
+				track: { kind: "audio", id: "audio-track" },
+				streams: [],
+			})
+		})
+		expect(result.current.videoStream).not.toBeNull()
 
 		await act(async () => {
 			;(finalEs?.onerror as (() => void) | null)?.()
@@ -417,5 +425,17 @@ describe("useWebRtcStream cleanup lifecycle", () => {
 		expect(lastCreatedPc).not.toBe(finalPc)
 		expect(lastCreatedEs).not.toBe(finalEs)
 		expect(result.current.error).toBeNull()
+				const reconnectEs = lastCreatedEs
+		const reconnectPc = lastCreatedPc
+
+		await act(async () => {
+			;(reconnectEs?.onerror as (() => void) | null)?.()
+			await vi.advanceTimersByTimeAsync(2000)
+		})
+
+		expect(lastCreatedEs).not.toBe(reconnectEs)
+		expect(lastCreatedPc).not.toBe(reconnectPc)
+		expect(result.current.error).toBeNull()
+
 	})
 })
