@@ -393,7 +393,7 @@ describe("useWebRtcStream cleanup lifecycle", () => {
 		expect(finalEs).not.toBeNull()
 
 		mockUnregisterDataChannels.mockClear()
-        // Audio track: a video track would reset retryCountRef and block exhaustion.
+		// Audio track: a video track would reset retryCountRef and block exhaustion.
 		await act(async () => {
 			;(lastCreatedPc?.ontrack as ((event: unknown) => void) | null)?.({
 				track: { kind: "audio", id: "audio-track" },
@@ -425,7 +425,7 @@ describe("useWebRtcStream cleanup lifecycle", () => {
 		expect(lastCreatedPc).not.toBe(finalPc)
 		expect(lastCreatedEs).not.toBe(finalEs)
 		expect(result.current.error).toBeNull()
-				const reconnectEs = lastCreatedEs
+		const reconnectEs = lastCreatedEs
 		const reconnectPc = lastCreatedPc
 
 		await act(async () => {
@@ -436,6 +436,5 @@ describe("useWebRtcStream cleanup lifecycle", () => {
 		expect(lastCreatedEs).not.toBe(reconnectEs)
 		expect(lastCreatedPc).not.toBe(reconnectPc)
 		expect(result.current.error).toBeNull()
-
 	})
 })
