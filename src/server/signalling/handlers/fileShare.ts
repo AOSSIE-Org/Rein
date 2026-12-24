@@ -505,6 +505,26 @@ export function handleFileDelete(
 	}
 }
 
+const notifyClientCleanups = new WeakMap<ServerResponse, () => void>()
+
+export function closeFileShareEventClients(): void {
+	for (const res of [...notifyClients]) {
+		const cleanup = notifyClientCleanups.get(res)
+		if (cleanup) {
+			cleanup()
+		} else {
+			notifyClients.delete(res)
+		}
+		if (!res.writableEnded) {
+			try {
+				res.end()
+			} catch {
+				/* client gone already */
+			}
+		}
+	}
+}
+
 /** GET /api/files/events  — SSE stream for file share notifications */
 export function handleFileEvents(
 	req: IncomingMessage,
@@ -545,15 +565,16 @@ export function handleFileEvents(
 		try {
 			res.write(": keep-alive\n\n")
 		} catch {
-			clearInterval(keepAlive)
-			notifyClients.delete(res)
+			cleanup()
 		}
 	}, 15_000)
 
 	const cleanup = () => {
 		clearInterval(keepAlive)
 		notifyClients.delete(res)
+		notifyClientCleanups.delete(res)
 	}
+	notifyClientCleanups.set(res, cleanup)
 	res.on("close", cleanup)
 	res.on("error", cleanup)
 }
