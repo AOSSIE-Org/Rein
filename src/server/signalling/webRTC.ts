@@ -10,7 +10,7 @@ import { InputHandler } from "../InputHandler.ts"
 import logger from "../../utils/logger.ts"
 import type { InputMessage, InputConfig } from "../types.ts"
 import { isKnownToken } from "../tokenStore.ts"
-import { ICE_PORT_MAX, ICE_PORT_MIN } from "../constants.ts"
+import { ICE_PORT_MAX, ICE_PORT_MIN, MAX_SESSIONS } from "../constants.ts"
 import { loadServerConfig } from "../../utils/configHelper.ts"
 import { isLoopbackAddress } from "../../utils/net.ts"
 import { UdpSocketManager } from "./handlers/udpSocket.ts"
@@ -47,6 +47,7 @@ export interface HostDiagnostics {
 
 export class WebRTCManager {
 	private readonly clients = new Map<string, ClientSession>()
+	private readonly pendingOffers = new Set<string>()
 	private readonly udp: UdpSocketManager
 	private readonly getHostDiagnostics?: () => HostDiagnostics
 
@@ -89,6 +90,26 @@ export class WebRTCManager {
 	> {
 		if (!isAuthorized(remoteAddress, authHeader, queryToken)) {
 			return { ok: false, status: 401, error: "Unauthorized" }
+		}
+
+		// Reclaim slots from unanswered/non-connected sessions before rejecting;
+		// in-flight offer negotiations are skipped so a burst doesn't evict itself.
+		while (this.clients.size >= MAX_SESSIONS) {
+			const staleId = this.findOldestStaleSessionId()
+			if (staleId === null) break
+			logger.warn(
+				`WebRTC session cap (${MAX_SESSIONS}) reached — evicting stale session: ${staleId}`,
+			)
+			const sizeBefore = this.clients.size
+			cleanupSession(this.clients, staleId)
+			if (this.clients.size >= sizeBefore) break
+		}
+
+		if (this.clients.size >= MAX_SESSIONS) {
+			logger.warn(
+				`WebRTC session cap (${MAX_SESSIONS}) reached with active connections — rejecting offer`,
+			)
+			return { ok: false, status: 429, error: "Too many active sessions" }
 		}
 
 		const sessionId = crypto.randomUUID()
@@ -226,6 +247,7 @@ export class WebRTCManager {
 			createdAt: Date.now(),
 		}
 		this.clients.set(sessionId, session)
+		this.pendingOffers.add(sessionId)
 
 		let handshakeTimer: ReturnType<typeof setTimeout> | null = setTimeout(
 			() => {
@@ -311,6 +333,17 @@ export class WebRTCManager {
 		try {
 			const offer = await pc.createOffer()
 			await pc.setLocalDescription(offer)
+			if (!this.clients.has(sessionId)) {
+				if (handshakeTimer) {
+					clearTimeout(handshakeTimer)
+					handshakeTimer = null
+				}
+				return {
+					ok: false,
+					status: 500,
+					error: "Failed to create WebRTC offer",
+				}
+			}
 			logger.info(`Session created, offer sent: ${sessionId}`)
 			return { ok: true, sessionId, offer: offer as RTCSessionDescriptionInit }
 		} catch (err) {
@@ -321,6 +354,8 @@ export class WebRTCManager {
 			}
 			cleanupSession(this.clients, sessionId)
 			return { ok: false, status: 500, error: "Failed to create WebRTC offer" }
+		} finally {
+			this.pendingOffers.delete(sessionId)
 		}
 	}
 
@@ -437,6 +472,21 @@ export class WebRTCManager {
 	}
 
 	// Private helpers
+	private findOldestStaleSessionId(): string | null {
+		let oldestId: string | null = null
+		let oldestCreatedAt = Number.POSITIVE_INFINITY
+		for (const [id, session] of this.clients) {
+			if (this.pendingOffers.has(id)) continue
+			if (session.pc?.connectionState === "connected") continue
+			const createdAt = session.createdAt ?? 0
+			if (oldestId === null || createdAt < oldestCreatedAt) {
+				oldestId = id
+				oldestCreatedAt = createdAt
+			}
+		}
+		return oldestId
+	}
+
 	private loadConfig(): Partial<InputConfig> {
 		try {
 			const cfg = loadServerConfig()
