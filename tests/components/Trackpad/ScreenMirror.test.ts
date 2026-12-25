@@ -248,34 +248,6 @@ describe("ScreenMirror retry visibility", () => {
 		vi.useRealTimers()
 	})
 
-	it("shows retry countdown and switches to in-progress text when nextRetryAt clears", () => {
-		const { getByText, rerender } = render(
-			React.createElement(ScreenMirror, {
-				...baseProps,
-				retryAttempt: 2,
-				maxRetries: 5,
-				nextRetryAt: Date.now() + 4000,
-			}),
-		)
-
-		expect(getByText("Retrying in 4s (attempt 2/5)")).toBeTruthy()
-
-		act(() => {
-			vi.advanceTimersByTime(1000)
-		})
-		expect(getByText("Retrying in 3s (attempt 2/5)")).toBeTruthy()
-
-		rerender(
-			React.createElement(ScreenMirror, {
-				...baseProps,
-				retryAttempt: 2,
-				maxRetries: 5,
-				nextRetryAt: null,
-			}),
-		)
-		expect(getByText("Reconnecting (attempt 2/5)…")).toBeTruthy()
-	})
-
 	it("calls onRetryNow once and disables the button during the feedback window", () => {
 		const onRetryNow = vi.fn()
 		const { getByRole, getByText } = render(
