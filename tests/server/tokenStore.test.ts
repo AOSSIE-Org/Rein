@@ -84,6 +84,14 @@ describe("tokenStore", () => {
 		expect(store.isKnownToken("")).toBe(false)
 	})
 
+	it("compares tokens of any length or encoding", async () => {
+		const store = await load()
+		store.storeToken("tökén-ünicode")
+		expect(store.isKnownToken("tökén-ünicode")).toBe(true)
+		expect(store.isKnownToken("token-unicode")).toBe(false)
+		expect(store.isKnownToken("x".repeat(10_000))).toBe(false)
+	})
+
 	it("does not duplicate a token that is stored twice", async () => {
 		const store = await load()
 		store.storeToken("same-token")
