@@ -45,6 +45,7 @@ export const useTrackpadGesture = (
 	const TOUCH_TIMEOUT = 250
 	const PINCH_THRESHOLD = 10
 	const lastPinchDist = useRef<number | null>(null)
+	const pinchStartDist = useRef<number | null>(null)
 	const pinching = useRef(false)
 
 	/**
@@ -108,7 +109,9 @@ export const useTrackpadGesture = (
 			const dist = getTouchDistance(touches[0], touches[1])
 			const delta =
 				lastPinchDist.current !== null ? dist - lastPinchDist.current : 0
-			if (pinching.current || Math.abs(delta) > PINCH_THRESHOLD) {
+			const cumulativeDelta =
+				pinchStartDist.current !== null ? dist - pinchStartDist.current : 0
+			if (pinching.current || Math.abs(cumulativeDelta) > PINCH_THRESHOLD) {
 				pinching.current = true
 				lastPinchDist.current = dist
 				send({ type: "zoom", delta })
@@ -140,8 +143,8 @@ export const useTrackpadGesture = (
 	const handleTouchStart = (e: React.TouchEvent) => {
 		if (ongoingTouches.current.size === 0) {
 			startTimeStamp.current = e.timeStamp
+			moved.current = false
 		}
-		moved.current = false
 		const touches = e.changedTouches
 		for (let i = 0; i < touches.length; i++) {
 			const touch = touches[i]
@@ -162,7 +165,9 @@ export const useTrackpadGesture = (
 
 		if (ongoingTouches.current.size === 2) {
 			const touches = Array.from(ongoingTouches.current.values())
-			lastPinchDist.current = getTouchDistance(touches[0], touches[1])
+			const initialDist = getTouchDistance(touches[0], touches[1])
+			lastPinchDist.current = initialDist
+			pinchStartDist.current = initialDist
 			pinching.current = false
 		}
 
@@ -238,6 +243,7 @@ export const useTrackpadGesture = (
 
 		if (ongoingTouches.current.size < 2) {
 			lastPinchDist.current = null
+			pinchStartDist.current = null
 			pinching.current = false
 		}
 
@@ -334,6 +340,7 @@ export const useTrackpadGesture = (
 			moved.current = false
 			releasedCount.current = 0
 			lastPinchDist.current = null
+			pinchStartDist.current = null
 			pinching.current = false
 
 			if (dragging.current) {
@@ -347,6 +354,7 @@ export const useTrackpadGesture = (
 			}
 		} else if (ongoingTouches.current.size < 2) {
 			lastPinchDist.current = null
+			pinchStartDist.current = null
 			pinching.current = false
 		}
 	}
