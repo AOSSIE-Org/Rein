@@ -316,7 +316,13 @@ sudo pacman -S --needed \
   dbus fuse2 libxtst libx11 libxext
 ```
 
-**NixOS:** [`shell.nix`](shell.nix) provides the build and runtime libraries. Running `nix-shell` also installs npm packages, builds the AppImage and launches it.
+**NixOS:** [`shell.nix`](shell.nix) provides the build and runtime libraries. Entering `nix-shell` also tries to package and launch the app without building it first. Close the app if it opens, then run this inside the shell:
+
+```bash
+npm run build
+npm run dist
+appimage-run ./dist/Rein-1.0.0.AppImage
+```
 
 ### Quick Start
 
@@ -369,9 +375,17 @@ sudo ufw allow 4000:4050/udp
 
 **Linux (firewalld, e.g. Fedora / RHEL):**
 
+Find the zone of the network interface your clients connect through:
+
 ```bash
-sudo firewall-cmd --permanent --add-port=3000/tcp
-sudo firewall-cmd --permanent --add-port=4000-4050/udp
+firewall-cmd --get-active-zones
+```
+
+Then replace `<zone>` with that name:
+
+```bash
+sudo firewall-cmd --zone=<zone> --permanent --add-port=3000/tcp
+sudo firewall-cmd --zone=<zone> --permanent --add-port=4000-4050/udp
 sudo firewall-cmd --reload
 ```
 
