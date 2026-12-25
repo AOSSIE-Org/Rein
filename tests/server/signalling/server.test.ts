@@ -651,4 +651,38 @@ describe("signalling server lifecycle", () => {
 		await vi.advanceTimersByTimeAsync(5_000)
 		expect(exitSpy).toHaveBeenCalledWith(0)
 	})
+
+	it("bounds shutdown wait when startup is still pending when SIGINT arrives", async () => {
+		vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] })
+		let sigintHandler: (() => void) | undefined
+		vi.spyOn(process, "once").mockImplementation(((
+			event: string,
+			listener: () => void,
+		) => {
+			if (event === "SIGINT") sigintHandler = listener
+			return process
+		}) as typeof process.once)
+		const exitSpy = vi
+			.spyOn(process, "exit")
+			.mockImplementation((() => undefined) as never)
+
+		const startupGate = createDeferred()
+		mockState.gstStart.mockReturnValueOnce(startupGate.promise)
+
+		const { server } = await startHttpSignalingServer()
+		expect(mockState.gstStart).toHaveBeenCalledTimes(1)
+
+		sigintHandler?.()
+		expect(server.listening).toBe(false)
+		await flushMicrotasks()
+		// Cleanup is still queued behind the pending startup (e.g. Wayland portal prompt).
+		expect(mockState.gstStop).not.toHaveBeenCalled()
+		expect(exitSpy).not.toHaveBeenCalled()
+
+		await vi.advanceTimersByTimeAsync(5_000)
+		expect(exitSpy).toHaveBeenCalledWith(0)
+
+		startupGate.resolve()
+		await flushMicrotasks()
+	})
 })

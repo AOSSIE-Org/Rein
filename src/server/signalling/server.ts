@@ -756,35 +756,37 @@ export async function restartServer(): Promise<void> {
 function registerShutdownHandlers(): void {
 	const handleExitSignal = async (signal: string) => {
 		logger.info(`Received ${signal}, shutting down server...`)
-		let closePromise: Promise<void> = Promise.resolve()
+		let closeTimer: ReturnType<typeof setTimeout> | undefined
 		try {
 			const serverInstance = storedHttpServer
 			// Stop accepting new connections before waiting on queued lifecycle work.
-			if (serverInstance && typeof serverInstance.close === "function") {
-				closePromise = new Promise<void>((resolve) => {
-					serverInstance.close?.(() => resolve())
-				})
-			}
-			const stopPromise = stopServer()
+			const closePromise =
+				serverInstance && typeof serverInstance.close === "function"
+					? new Promise<void>((resolve) => {
+							serverInstance.close?.(() => resolve())
+						})
+					: Promise.resolve()
+			const stopPromise = stopServer().catch((err) => {
+				logger.error(`Error shutting down server on ${signal}: ${err}`)
+			})
 			if (
 				serverInstance &&
 				typeof serverInstance.closeIdleConnections === "function"
 			) {
 				serverInstance.closeIdleConnections()
 			}
-			await stopPromise
-		} catch (err) {
-			logger.error(`Error shutting down server on ${signal}: ${err}`)
-		} finally {
-			// Cap drain wait so a stalled HTTP download cannot block exit forever.
-			let closeTimer: ReturnType<typeof setTimeout> | undefined
+			// Bound both queued lifecycle work (e.g. pending Wayland portal setup)
+			// and HTTP connection drain so a stalled operation cannot block exit.
 			await Promise.race([
-				closePromise,
+				Promise.all([stopPromise, closePromise]),
 				new Promise<void>((resolve) => {
 					closeTimer = setTimeout(resolve, 5_000)
 					closeTimer.unref?.()
 				}),
 			])
+		} catch (err) {
+			logger.error(`Error shutting down server on ${signal}: ${err}`)
+		} finally {
 			if (closeTimer) clearTimeout(closeTimer)
 			process.exit(0)
 		}
