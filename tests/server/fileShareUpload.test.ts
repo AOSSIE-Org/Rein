@@ -173,10 +173,14 @@ describe("file upload names", () => {
 		expect(storedMimeType(uploaded.body().fileId)).toBe(type)
 	})
 
-	it("drops bidirectional control characters from the file name", async () => {
-		const res = await upload(`filename="photo\u202egpj.exe"`)
+	it("does not read a Content-Type after a Unicode line separator in the file name", async () => {
+		const uploaded = await upload(
+			`filename="x\u2028Content-Type: text/html"`,
+			undefined,
+			"image/png",
+		)
 
-		expect(path.basename(res.body().path ?? "")).toBe("photogpj.exe")
+		expect(storedMimeType(uploaded.body().fileId)).toBe("image/png")
 	})
 
 	it("keeps binary file data byte for byte", async () => {
@@ -241,6 +245,13 @@ describe("parseFilename", () => {
 		const started = performance.now()
 
 		expect(parseFilename(header)).toBe("a.txt")
+		expect(performance.now() - started).toBeLessThan(500)
+	})
+
+	it("reads a header full of line breaks in linear time", () => {
+		const started = performance.now()
+
+		expect(parseFilename(`${"\n".repeat(50_000)}x`)).toBeNull()
 		expect(performance.now() - started).toBeLessThan(500)
 	})
 
