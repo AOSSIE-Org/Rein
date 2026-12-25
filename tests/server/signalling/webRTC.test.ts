@@ -108,10 +108,11 @@ function addSession(manager: InstanceType<typeof WebRTCManager>, id: string) {
 }
 
 type FakePeer = {
+	iceConnectionState: string
 	connectionState: string
 	iceConnectionStateChange: { execute: (state: string) => void }
 	connect(): void
-	close(): void
+	close(): void | Promise<void>
 }
 
 const timeoutWarning = (sessionId: string) =>
@@ -320,28 +321,33 @@ describe("WebRTCManager concurrent session cap", () => {
 		expect(sessionIds).toContain(replacement.sessionId)
 	})
 
-	it("never evicts connected sessions and evicts non-connected states like connecting", async () => {
-		const connectedCloseSpies: ReturnType<typeof vi.spyOn>[] = []
-		for (let i = 0; i < MAX_SESSIONS - 1; i++) {
+	it("preserves connected and connecting sessions while evicting older stale offers", async () => {
+		const stale = await openSession(manager)
+		const staleClose = vi.spyOn(stale.peer, "close")
+
+		const protectedPeers: ReturnType<typeof vi.spyOn>[] = []
+		for (let i = 1; i < MAX_SESSIONS - 1; i++) {
 			const { peer } = await openSession(manager)
 			peer.connect()
-			connectedCloseSpies.push(vi.spyOn(peer, "close"))
+			protectedPeers.push(vi.spyOn(peer, "close"))
 		}
 		const connecting = await openSession(manager)
 		connecting.peer.connectionState = "connecting"
-		const connectingClose = vi.spyOn(connecting.peer, "close")
+		protectedPeers.push(vi.spyOn(connecting.peer, "close"))
 
 		const replacement = await openSession(manager)
 		const sessionIds = manager.getSessions().map((s) => s.id)
 
 		expect(sessionIds).toHaveLength(MAX_SESSIONS)
-		expect(sessionIds).not.toContain(connecting.sessionId)
+		expect(sessionIds).not.toContain(stale.sessionId)
+		expect(sessionIds).toContain(connecting.sessionId)
 		expect(sessionIds).toContain(replacement.sessionId)
-		expect(connectingClose).toHaveBeenCalledTimes(1)
-		for (const spy of connectedCloseSpies) {
+		expect(staleClose).toHaveBeenCalledTimes(1)
+		for (const spy of protectedPeers) {
 			expect(spy).not.toHaveBeenCalled()
 		}
 
+		// With only connected and connecting sessions remaining, new offers are rejected.
 		replacement.peer.connect()
 		const rejected = await manager.handleOffer("127.0.0.1", undefined, null)
 		expect(rejected).toEqual({
@@ -349,6 +355,124 @@ describe("WebRTCManager concurrent session cap", () => {
 			status: 429,
 			error: "Too many active sessions",
 		})
+	})
+
+	it("does not evict a disconnected session during pending ICE recovery and preserves the 10s grace period", async () => {
+		const opened: Awaited<ReturnType<typeof openSession>>[] = []
+		for (let i = 0; i < MAX_SESSIONS; i++) {
+			const entry = await openSession(manager)
+			entry.peer.connect()
+			opened.push(entry)
+		}
+
+		const recovering = opened[0]
+		const recoveringClose = vi.spyOn(recovering.peer, "close")
+		recovering.peer.connectionState = "disconnected"
+		recovering.peer.iceConnectionState = "disconnected"
+		recovering.peer.iceConnectionStateChange.execute("disconnected")
+
+		// During the 10s grace period, capacity offers must be rejected rather than evicting.
+		expect(await manager.handleOffer("127.0.0.1", undefined, null)).toEqual({
+			ok: false,
+			status: 429,
+			error: "Too many active sessions",
+		})
+		expect(recoveringClose).not.toHaveBeenCalled()
+		expect(manager.getSessions()).toHaveLength(MAX_SESSIONS)
+
+		// Once the 10s grace period elapses without recovery, cleanup still frees the slot.
+		await vi.advanceTimersByTimeAsync(10_000)
+		expect(recoveringClose).toHaveBeenCalledTimes(1)
+		expect(manager.getSessions()).toHaveLength(MAX_SESSIONS - 1)
+		expect(logger.warn).toHaveBeenCalledWith(
+			`ICE stayed disconnected for 10 s — cleaning up session: ${recovering.sessionId}`,
+		)
+
+		const replacement = await openSession(manager)
+		expect(replacement.sessionId).toBeTruthy()
+		expect(manager.getSessions()).toHaveLength(MAX_SESSIONS)
+	})
+
+	it.each(["connected", "completed"] as const)(
+		"does not evict an established session whose connectionState remains disconnected after ICE recovers to %s",
+		async (recoveredIceState) => {
+			const opened: Awaited<ReturnType<typeof openSession>>[] = []
+			for (let i = 0; i < MAX_SESSIONS; i++) {
+				const entry = await openSession(manager)
+				entry.peer.connect()
+				opened.push(entry)
+			}
+
+			const recovered = opened[0]
+			const recoveredClose = vi.spyOn(recovered.peer, "close")
+			recovered.peer.connectionState = "disconnected"
+			recovered.peer.iceConnectionState = "disconnected"
+			recovered.peer.iceConnectionStateChange.execute("disconnected")
+
+			// ICE recovers while werift leaves connectionState at "disconnected".
+			recovered.peer.iceConnectionState = recoveredIceState
+			recovered.peer.iceConnectionStateChange.execute(recoveredIceState)
+
+			expect(await manager.handleOffer("127.0.0.1", undefined, null)).toEqual({
+				ok: false,
+				status: 429,
+				error: "Too many active sessions",
+			})
+			expect(recoveredClose).not.toHaveBeenCalled()
+
+			// Grace timer was canceled on recovery, so advancing past 10s keeps the session.
+			await vi.advanceTimersByTimeAsync(15_000)
+			expect(recoveredClose).not.toHaveBeenCalled()
+			expect(manager.getSessions()).toHaveLength(MAX_SESSIONS)
+		},
+	)
+
+	it("awaits async pc.close() before reusing an evicted session's slot", async () => {
+		const opened: Awaited<ReturnType<typeof openSession>>[] = []
+		for (let i = 0; i < MAX_SESSIONS; i++) {
+			const entry = await openSession(manager)
+			if (i > 0) entry.peer.connect()
+			opened.push(entry)
+		}
+
+		const stale = opened[0]
+		let resolveClose!: () => void
+		const closeSpy = vi.spyOn(stale.peer, "close").mockImplementationOnce(
+			() =>
+				new Promise<void>((resolve) => {
+					resolveClose = () => {
+						stale.peer.connectionState = "closed"
+						resolve()
+					}
+				}),
+		)
+
+		const replacementPromise = manager.handleOffer("127.0.0.1", undefined, null)
+		await Promise.resolve()
+
+		// Replacement RTCPeerConnection is not created while stale ICE sockets are closing.
+		expect(closeSpy).toHaveBeenCalledTimes(1)
+		expect(peers).toHaveLength(MAX_SESSIONS)
+
+		// A concurrent offer must not reclaim the in-progress eviction slot or double-evict.
+		const concurrent = await manager.handleOffer("127.0.0.1", undefined, null)
+		expect(concurrent).toEqual({
+			ok: false,
+			status: 429,
+			error: "Too many active sessions",
+		})
+		expect(closeSpy).toHaveBeenCalledTimes(1)
+		expect(peers).toHaveLength(MAX_SESSIONS)
+
+		resolveClose()
+		const replacement = await replacementPromise
+		expect(replacement.ok).toBe(true)
+		expect(peers).toHaveLength(MAX_SESSIONS + 1)
+		expect(inputDestroy).toHaveBeenCalledTimes(1)
+		expect(manager.getSessions()).toHaveLength(MAX_SESSIONS)
+		expect(manager.getSessions().map((s) => s.id)).not.toContain(
+			stale.sessionId,
+		)
 	})
 
 	it("accepts new offers again after a connected session disconnects or fails", async () => {
@@ -450,5 +574,132 @@ describe("WebRTCManager concurrent session cap", () => {
 		const recovered = await openSession(manager)
 		expect(recovered.sessionId).toBeTruthy()
 		expect(manager.getSessions()).toHaveLength(MAX_SESSIONS)
+	})
+
+	it("returns 500, clears handshake timer, and recovers if session is removed while createOffer is pending", async () => {
+		const origCreateOffer = MockRTCPeerConnection.prototype.createOffer
+		let resolveOffer!: () => void
+		vi.spyOn(
+			MockRTCPeerConnection.prototype,
+			"createOffer",
+		).mockImplementationOnce(function (
+			this: InstanceType<typeof MockRTCPeerConnection>,
+		) {
+			return new Promise((resolve) => {
+				resolveOffer = () => resolve(origCreateOffer.call(this))
+			})
+		})
+		const sldSpy = vi.spyOn(
+			MockRTCPeerConnection.prototype,
+			"setLocalDescription",
+		)
+
+		const pendingOffer = manager.handleOffer("127.0.0.1", undefined, null)
+		const pendingId = manager.getSessions().at(-1)?.id
+		expect(pendingId).toBeTruthy()
+
+		expect(
+			manager.handleDisconnect("127.0.0.1", undefined, null, pendingId ?? ""),
+		).toEqual({ ok: true })
+		resolveOffer()
+
+		expect(await pendingOffer).toEqual({
+			ok: false,
+			status: 500,
+			error: "Failed to create WebRTC offer",
+		})
+		expect(sldSpy).not.toHaveBeenCalled()
+		expect(vi.getTimerCount()).toBe(0)
+
+		await vi.advanceTimersByTimeAsync(HANDSHAKE_TIMEOUT_MS * 2)
+		expect(logger.warn).not.toHaveBeenCalled()
+
+		const replacement = await openSession(manager)
+		expect(replacement.sessionId).toBeTruthy()
+		expect(manager.getSessions()).toHaveLength(1)
+	})
+
+	it("returns 500, clears handshake timer, and recovers if session is removed while setLocalDescription is pending", async () => {
+		const origSetLocal = MockRTCPeerConnection.prototype.setLocalDescription
+		let resolveSld!: () => void
+		let markSldEntered!: () => void
+		const sldEntered = new Promise<void>((resolve) => {
+			markSldEntered = resolve
+		})
+		vi.spyOn(
+			MockRTCPeerConnection.prototype,
+			"setLocalDescription",
+		).mockImplementationOnce(function (
+			this: InstanceType<typeof MockRTCPeerConnection>,
+			desc,
+		) {
+			markSldEntered()
+			return new Promise((resolve) => {
+				resolveSld = () => resolve(origSetLocal.call(this, desc))
+			})
+		})
+
+		const pendingOffer = manager.handleOffer("127.0.0.1", undefined, null)
+		await sldEntered
+		const pendingId = manager.getSessions().at(-1)?.id
+		expect(pendingId).toBeTruthy()
+
+		expect(
+			manager.handleDisconnect("127.0.0.1", undefined, null, pendingId ?? ""),
+		).toEqual({ ok: true })
+		resolveSld()
+
+		expect(await pendingOffer).toEqual({
+			ok: false,
+			status: 500,
+			error: "Failed to create WebRTC offer",
+		})
+		expect(vi.getTimerCount()).toBe(0)
+
+		await vi.advanceTimersByTimeAsync(HANDSHAKE_TIMEOUT_MS * 2)
+		expect(logger.warn).not.toHaveBeenCalled()
+
+		const replacement = await openSession(manager)
+		expect(replacement.sessionId).toBeTruthy()
+		expect(manager.getSessions()).toHaveLength(1)
+	})
+
+	it("settles offer and releases pending tracking even when setLocalDescription never settles after close", async () => {
+		let markSldEntered!: () => void
+		const sldEntered = new Promise<void>((resolve) => {
+			markSldEntered = resolve
+		})
+		vi.spyOn(
+			MockRTCPeerConnection.prototype,
+			"setLocalDescription",
+		).mockImplementationOnce(() => {
+			markSldEntered()
+			return new Promise<never>(() => {})
+		})
+
+		const pendingOffer = manager.handleOffer("127.0.0.1", undefined, null)
+		await sldEntered
+		const pendingId = manager.getSessions().at(-1)?.id
+		expect(pendingId).toBeTruthy()
+
+		expect(
+			manager.handleDisconnect("127.0.0.1", undefined, null, pendingId ?? ""),
+		).toEqual({ ok: true })
+
+		expect(await pendingOffer).toEqual({
+			ok: false,
+			status: 500,
+			error: "Failed to create WebRTC offer",
+		})
+		expect(vi.getTimerCount()).toBe(0)
+
+		const pendingOffers = (
+			manager as unknown as { pendingOffers: Map<string, () => void> }
+		).pendingOffers
+		expect(pendingOffers.size).toBe(0)
+
+		const replacement = await openSession(manager)
+		expect(replacement.sessionId).toBeTruthy()
+		expect(manager.getSessions()).toHaveLength(1)
 	})
 })
