@@ -88,6 +88,8 @@ const notifyClients = new Set<ServerResponse>()
 const MAX_FILE_BYTES = 512 * 1024 * 1024 // 512 MB hard ceiling
 // Part headers are a few hundred bytes in practice; refuse anything far larger.
 const MAX_PART_HEADER_BYTES = 16 * 1024
+// Unicode bidirectional marks, embeddings, overrides and isolates.
+const BIDI_CONTROLS = /[\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/g
 
 class PayloadTooLargeError extends Error {
 	constructor() {
@@ -148,8 +150,8 @@ function broadcastFileEvent(event: unknown): void {
 	}
 }
 
-// After a `\"`, the end of the header or `; name=` means the backslash was a
-// raw one (browsers do not escape it) and the quote closes the value.
+// In the lenient pass, a `\"` before the end of the header or `; name=` is
+// read as a raw backslash (browsers do not escape it) and the closing quote.
 const NEXT_PARAM = /\s*(?:$|;\s*[\w!#$%&'*+.^`|~-]+\*?\s*=)/y
 
 function closesValue(value: string, from: number): boolean {
@@ -162,11 +164,19 @@ function closesValue(value: string, from: number): boolean {
  * pass, honouring quoted strings so that `;` or `filename*=` inside a quoted
  * name stays part of it. Inside quotes `\"` becomes `"` and `\\` becomes
  * `\`; any other backslash is kept, since some clients send Windows paths
- * such as `C:\Users\a.txt` unescaped. A `\"` right before `; name=` or the
- * end of the header is read as a raw backslash and the closing quote. A
- * malformed header costs time proportional to its length.
+ * such as `C:\Users\a.txt` unescaped. A malformed header costs time
+ * proportional to its length.
+ *
+ * In strict mode every `\"` is an escape, and the call returns null unless the
+ * whole value is well formed: each quoted value is closed and followed only by
+ * `;` or the end, and no unquoted value holds a quote. In lenient mode a `\"`
+ * right before `; name=` or the end of the header is read as a raw backslash
+ * and the closing quote.
  */
-function parseDispositionParams(value: string): Map<string, string> {
+function parseDispositionParams(
+	value: string,
+	strict: boolean,
+): Map<string, string> | null {
 	const params = new Map<string, string>()
 	const len = value.length
 	// The first segment is the disposition type ("form-data"), not a parameter.
@@ -187,7 +197,8 @@ function parseDispositionParams(value: string): Map<string, string> {
 				const next = value[i + 1]
 				if (
 					value[i] === "\\" &&
-					(next === "\\" || (next === '"' && !closesValue(value, i + 2)))
+					(next === "\\" ||
+						(next === '"' && (strict || !closesValue(value, i + 2))))
 				) {
 					paramValue += next
 					i += 2
@@ -196,12 +207,18 @@ function parseDispositionParams(value: string): Map<string, string> {
 					i++
 				}
 			}
+			if (strict && i >= len) return null // unclosed quoted value
 			i++ // skip closing quote
+			if (strict) {
+				while (value[i] === " " || value[i] === "\t") i++
+				if (i < len && value[i] !== ";") return null
+			}
 			while (i < len && value[i] !== ";") i++
 		} else {
 			const valueStart = i
 			while (i < len && value[i] !== ";") i++
 			paramValue = value.slice(valueStart, i).trim()
+			if (strict && paramValue.includes('"')) return null
 		}
 		if (name && !params.has(name)) params.set(name, paramValue)
 	}
@@ -214,7 +231,13 @@ function parseDispositionParams(value: string): Map<string, string> {
  */
 export function parseFilename(headerBlock: string): string | null {
 	const line = headerBlock.match(/^\s*content-disposition:([^\r\n]*)/im)
-	const params = parseDispositionParams(line ? line[1] : headerBlock)
+	const disposition = line ? line[1] : headerBlock
+	// Read the header as escaped first; only a header that does not parse that
+	// way falls back to treating a backslash before the closing quote as raw.
+	const params =
+		parseDispositionParams(disposition, true) ??
+		parseDispositionParams(disposition, false) ??
+		new Map<string, string>()
 
 	const extended = params.get("filename*")
 	if (extended) {
@@ -238,8 +261,10 @@ export function parseFilename(headerBlock: string): string | null {
  * UTF-8, and the stored type is sent back later when the file is downloaded.
  */
 function partMimeType(headerBlock: string): string {
-	const value = headerBlock.match(/Content-Type:\s*([^\r\n]+)/i)?.[1].trim()
-	return value && /^[\x20-\x7e]+$/.test(value)
+	const value = headerBlock
+		.match(/^content-type:[ \t]*([^\r\n]+)/im)?.[1]
+		.trim()
+	return value && /^[\t\x20-\x7e]+$/.test(value)
 		? value
 		: "application/octet-stream"
 }
@@ -346,7 +371,9 @@ export async function handleFileUpload(
 		const uploadDir = getUploadDir()
 		// Normalize Windows slashes and extract safe basename
 		const normalizedName = name.replace(/\\/g, "/")
-		const safeName = path.basename(normalizedName)
+		// Drop bidirectional control characters, which can make a name show a
+		// different extension from the one it really has.
+		const safeName = path.basename(normalizedName).replace(BIDI_CONTROLS, "")
 		if (!safeName || safeName === "." || safeName === "..") {
 			json(res, 400, { ok: false, error: "Invalid file name" })
 			return
