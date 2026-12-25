@@ -1,0 +1,3 @@
+# Biome's format check expects LF, so check out text files with LF on every OS,
+# overriding core.autocrlf (which converts to CRLF on Windows by default).
+* text=auto eol=lf
