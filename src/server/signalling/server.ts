@@ -501,6 +501,14 @@ export function attachSignalingRoutes(server: any): void {
 									logger.error(
 										`Failed to restart server after config update: ${err}`,
 									)
+									const rollbackFields: Partial<ServerConfig> = {}
+									for (const key of Object.keys(gstFields) as Array<
+										keyof ServerConfig
+									>) {
+										;(rollbackFields as Record<string, unknown>)[key] =
+											currentCfg[key] ?? null
+									}
+									saveServerConfig(rollbackFields)
 									json(res, 500, {
 										ok: false,
 										error: `Failed to restart server: ${String(err)}`,
