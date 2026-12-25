@@ -48,6 +48,10 @@ export class WindowsGamepad {
 		}
 	}
 
+	isAvailable(): boolean {
+		return this.available
+	}
+
 	injectGamepadButton(button: string, isDown: boolean): void {
 		if (!this.available) return
 		const lowerBtn = button.toLowerCase()

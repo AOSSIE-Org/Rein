@@ -177,6 +177,10 @@ export class WindowsInputInjector {
 		this.gamepad.injectGamepadAxis(axis, ax, ay)
 	}
 
+	isGamepadAvailable(): boolean {
+		return this.gamepad.isAvailable()
+	}
+
 	// Cleanup
 	destroy(): void {
 		this.touch.destroy()
