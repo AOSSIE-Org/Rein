@@ -458,7 +458,9 @@ export function attachSignalingRoutes(server: any): void {
 						if ("framerate" in config) gstFields.framerate = framerate ?? null
 						if ("uploadDir" in config && typeof uploadDir === "string") {
 							const trimmedDir = uploadDir.trim()
-							if (trimmedDir && !trimmedDir.includes("\0")) {
+							if (trimmedDir === "") {
+								gstFields.uploadDir = ""
+							} else if (!trimmedDir.includes("\0")) {
 								gstFields.uploadDir = path.resolve(trimmedDir)
 							}
 						}
