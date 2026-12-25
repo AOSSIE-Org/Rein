@@ -191,11 +191,11 @@ Rein uses **WebRTC** for real-time communication instead of implementing a custo
 > crw-rw---- 1 root uinput ... /dev/uinput
 > ```
 >
-> Additionally, some native dependencies are required. Install them via your package manager (see [`shell.nix`](shell.nix) for the list), or use `nix-shell` directly.
+> Additionally, install the [Linux system dependencies](#linux-system-dependencies) for your distribution.
 >
 > **For Windows (Virtual Gamepad)**
 >
-> Virtual gamepad emulation requires the [ViGEmBus](https://github.com/nefarius/ViGEmBus/releases) kernel driver installed on the host machine. If ViGEmBus is not installed, virtual controller input injection will be disabled.
+> Virtual gamepad emulation requires the [ViGEmBus](https://github.com/nefarius/ViGEmBus/releases) kernel driver installed on the host machine. If ViGEmBus is not installed, virtual controller input injection will be disabled. See [Prerequisites: ViGEmBus](#prerequisites-vigembus-windows) for install steps.
 
 ### Prerequisites: GStreamer
 
@@ -264,35 +264,88 @@ nix-shell
 
 **Windows**
 
-Download and run the official GStreamer MSVC runtime installer from the [GStreamer download page](https://gstreamer.freedesktop.org/download/). Install both the **runtime** and **development** packages. During installation, select the **Complete** install type to include all plugins.
-
-After installation, ensure `C:\gstreamer\1.0\msvc_x86_64\bin` (or your install path) is added to your system `PATH`.
-
-Verify the installation with:
+1. Download the **MSVC x86_64** installer from the [GStreamer download page](https://gstreamer.freedesktop.org/download/). Since 1.28 it is a single `.exe` that replaces the separate runtime and development installers.
+2. Run it. Any install type includes the runtime, which is what Rein needs.
+3. Add the `bin` folder of your install to your `PATH` (search Windows for "Edit environment variables for your account"). The default folder depends on how you installed:
+   - All users: `C:\Program Files\gstreamer\1.0\msvc_x86_64\bin`
+   - Current user only: `%LOCALAPPDATA%\Programs\gstreamer\1.0\msvc_x86_64\bin`
+4. Open a **new** terminal and verify the installation:
 
 ```bash
 gst-launch-1.0 --version
 ```
 
+### Prerequisites: ViGEmBus (Windows)
+
+The virtual gamepad needs the ViGEmBus driver. You can skip this if you don't use the gamepad.
+
+1. Download `ViGEmBus_1.22.0_x64_x86_arm64.exe` from the [ViGEmBus releases page](https://github.com/nefarius/ViGEmBus/releases).
+2. Run the installer and approve the administrator prompt.
+3. Restart Rein if it is already running.
+
+> ViGEmBus has been retired by its author. 1.22.0 is the final release.
+
+### Linux system dependencies
+
+These are in addition to GStreamer. They cover audio device detection (`pactl`), clipboard sync (`wl-clipboard` or `xclip`) and the libraries used by the Electron app and AppImage.
+
+**Debian / Ubuntu** (on releases older than Ubuntu 24.04 or Debian 13, drop the `t64` suffix)
+
+```bash
+sudo apt-get install -y \
+  git pulseaudio-utils wl-clipboard xclip \
+  libgtk-3-0t64 libnss3 libnspr4 libasound2t64 libgbm1 libgl1 libegl1 \
+  libdbus-1-3 libfuse2t64 libxtst6 libx11-6 libxext6
+```
+
+**Fedora / RHEL**
+
+```bash
+sudo dnf install -y \
+  git pulseaudio-utils wl-clipboard xclip \
+  gtk3 nss nspr alsa-lib mesa-libgbm libglvnd \
+  dbus-libs fuse-libs libXtst libX11 libXext
+```
+
+**Arch / Manjaro**
+
+```bash
+sudo pacman -S --needed \
+  git libpulse wl-clipboard xclip \
+  gtk3 nss nspr alsa-lib mesa libglvnd \
+  dbus fuse2 libxtst libx11 libxext
+```
+
+**NixOS:** [`shell.nix`](shell.nix) provides the build and runtime libraries. Running `nix-shell` also installs npm packages, builds the AppImage and launches it.
+
 ### Quick Start
 
 You need [Node.js](https://nodejs.org/) v22.12.0 or later (required by the project dependencies) and npm (comes with Node.js). Contributors are expected to have access to both Windows and Linux (on bare metal or in a VM) for cross-platform validation.
 
-1. Install GStreamer for your platform (see [Prerequisites: GStreamer](#prerequisites-gstreamer) above).
+1. Clone the repository and change into it (install [Git](https://git-scm.com/downloads) first if needed):
 
-2. Install Node.js dependencies:
+   ```bash
+   git clone https://github.com/AOSSIE-Org/Rein.git
+   cd Rein
+   ```
+
+2. Install GStreamer for your platform (see [Prerequisites: GStreamer](#prerequisites-gstreamer) above).
+
+3. Install the platform extras: [ViGEmBus](#prerequisites-vigembus-windows) on Windows (for the gamepad), or the [system dependencies](#linux-system-dependencies) and [`/dev/uinput` access](#development-setup) on Linux.
+
+4. Install Node.js dependencies:
 
    ```bash
    npm install
    ```
 
-3. Start the development server:
+5. Start the development server:
 
    ```bash
    npm run dev
    ```
 
-4. Open the local application:
+6. Open the local application:
 
    ```text
    http://localhost:3000
@@ -313,6 +366,23 @@ Ensure the host allows incoming connections on:
 sudo ufw allow 3000/tcp
 sudo ufw allow 4000:4050/udp
 ```
+
+**Linux (firewalld, e.g. Fedora / RHEL):**
+
+```bash
+sudo firewall-cmd --permanent --add-port=3000/tcp
+sudo firewall-cmd --permanent --add-port=4000-4050/udp
+sudo firewall-cmd --reload
+```
+
+**Windows** (run PowerShell as administrator):
+
+```powershell
+New-NetFirewallRule -DisplayName "Rein TCP 3000" -Direction Inbound -Protocol TCP -LocalPort 3000 -Action Allow -Profile Private
+New-NetFirewallRule -DisplayName "Rein UDP 4000-4050" -Direction Inbound -Protocol UDP -LocalPort 4000-4050 -Action Allow -Profile Private
+```
+
+These rules apply to networks marked **Private**. Check that your Wi-Fi or Ethernet network is set to Private in Windows network settings.
 
 **NixOS:**
 
