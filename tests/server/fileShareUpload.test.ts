@@ -97,6 +97,15 @@ describe("file upload names", () => {
 		return res
 	}
 
+	function storedMimeType(fileId?: string) {
+		const list = new FakeResponse()
+		handleFileList(
+			uploadRequest("", Buffer.alloc(0)),
+			list as unknown as ServerResponse,
+		)
+		return list.body().files?.find((f) => f.id === fileId)?.mimeType
+	}
+
 	it.each([
 		"résumé.pdf",
 		"Fotos März.jpg",
@@ -141,14 +150,33 @@ describe("file upload names", () => {
 
 	it("stores a Content-Type that a response header can carry", async () => {
 		const uploaded = await upload(`filename="a.txt"`, undefined, "text/中文")
-		const list = new FakeResponse()
-		handleFileList(
-			uploadRequest("", Buffer.alloc(0)),
-			list as unknown as ServerResponse,
+
+		expect(storedMimeType(uploaded.body().fileId)).toBe(
+			"application/octet-stream",
+		)
+	})
+
+	it("reads the Content-Type from its own header line, not the file name", async () => {
+		const uploaded = await upload(
+			`filename="x Content-Type: text/html"`,
+			undefined,
+			"image/png",
 		)
 
-		const file = list.body().files?.find((f) => f.id === uploaded.body().fileId)
-		expect(file?.mimeType).toBe("application/octet-stream")
+		expect(storedMimeType(uploaded.body().fileId)).toBe("image/png")
+	})
+
+	it("keeps a Content-Type with a tab, which a header can carry", async () => {
+		const type = 'text/plain; a="b\tc"'
+		const uploaded = await upload(`filename="a.txt"`, undefined, type)
+
+		expect(storedMimeType(uploaded.body().fileId)).toBe(type)
+	})
+
+	it("drops bidirectional control characters from the file name", async () => {
+		const res = await upload(`filename="photo\u202egpj.exe"`)
+
+		expect(path.basename(res.body().path ?? "")).toBe("photogpj.exe")
 	})
 
 	it("keeps binary file data byte for byte", async () => {
@@ -200,6 +228,12 @@ describe("parseFilename", () => {
 
 	it("keeps an escaped quote followed by a semicolon inside the name", () => {
 		expect(parseFilename(`form-data; filename="a\\";b.txt"`)).toBe('a";b.txt')
+	})
+
+	it("keeps parameter-looking text after an escaped quote inside the name", () => {
+		expect(parseFilename(`form-data; filename="a\\";size=1.txt"`)).toBe(
+			'a";size=1.txt',
+		)
 	})
 
 	it("parses a header full of empty parameters in linear time", () => {
