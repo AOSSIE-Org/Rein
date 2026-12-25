@@ -88,8 +88,6 @@ const notifyClients = new Set<ServerResponse>()
 const MAX_FILE_BYTES = 512 * 1024 * 1024 // 512 MB hard ceiling
 // Part headers are a few hundred bytes in practice; refuse anything far larger.
 const MAX_PART_HEADER_BYTES = 16 * 1024
-// Unicode bidirectional marks, embeddings, overrides and isolates.
-const BIDI_CONTROLS = /[\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/g
 
 class PayloadTooLargeError extends Error {
 	constructor() {
@@ -230,7 +228,9 @@ function parseDispositionParams(
  * Prefers the RFC 5987 `filename*=UTF-8''...` form when present.
  */
 export function parseFilename(headerBlock: string): string | null {
-	const line = headerBlock.match(/^\s*content-disposition:([^\r\n]*)/im)
+	const line = headerBlock.match(
+		/(?:^|\r\n)[ \t]*content-disposition:([^\r\n]*)/i,
+	)
 	const disposition = line ? line[1] : headerBlock
 	// Read the header as escaped first; only a header that does not parse that
 	// way falls back to treating a backslash before the closing quote as raw.
@@ -262,7 +262,7 @@ export function parseFilename(headerBlock: string): string | null {
  */
 function partMimeType(headerBlock: string): string {
 	const value = headerBlock
-		.match(/^content-type:[ \t]*([^\r\n]+)/im)?.[1]
+		.match(/(?:^|\r\n)content-type:[ \t]*([^\r\n]+)/i)?.[1]
 		.trim()
 	return value && /^[\t\x20-\x7e]+$/.test(value)
 		? value
@@ -371,9 +371,7 @@ export async function handleFileUpload(
 		const uploadDir = getUploadDir()
 		// Normalize Windows slashes and extract safe basename
 		const normalizedName = name.replace(/\\/g, "/")
-		// Drop bidirectional control characters, which can make a name show a
-		// different extension from the one it really has.
-		const safeName = path.basename(normalizedName).replace(BIDI_CONTROLS, "")
+		const safeName = path.basename(normalizedName)
 		if (!safeName || safeName === "." || safeName === "..") {
 			json(res, 400, { ok: false, error: "Invalid file name" })
 			return
