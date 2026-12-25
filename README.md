@@ -231,6 +231,14 @@ sudo pacman -S --needed \
 
 **Linux (Fedora / RHEL)**
 
+The `x264enc` encoder comes from [RPM Fusion](https://rpmfusion.org/Configuration), so enable that repository first. On Fedora:
+
+```bash
+sudo dnf install -y https://mirrors.rpmfusion.org/free/fedora/rpmfusion-free-release-$(rpm -E %fedora).noarch.rpm
+```
+
+On RHEL, follow the RPM Fusion page linked above. Then install the packages:
+
 ```bash
 sudo dnf install -y \
   gstreamer1 \
@@ -256,23 +264,20 @@ gst_all_1.gst-libav
 pipewire
 ```
 
-Or use the provided `shell.nix` directly:
-
-```bash
-nix-shell
-```
+Or use the development shell described in [Linux system dependencies](#linux-system-dependencies).
 
 **Windows**
 
 1. Download the **MSVC x86_64** installer from the [GStreamer download page](https://gstreamer.freedesktop.org/download/). Since 1.28 it is a single `.exe` that replaces the separate runtime and development installers.
-2. Run it. Any install type includes the runtime, which is what Rein needs.
+2. Run it and keep the preselected install type. If you choose **Custom** instead, include the GPL-restricted codecs, which provide the `x264enc` encoder that Rein needs.
 3. Add the `bin` folder of your install to your `PATH` (search Windows for "Edit environment variables for your account"). The default folder depends on how you installed:
    - All users: `C:\Program Files\gstreamer\1.0\msvc_x86_64\bin`
    - Current user only: `%LOCALAPPDATA%\Programs\gstreamer\1.0\msvc_x86_64\bin`
-4. Open a **new** terminal and verify the installation:
+4. Open a **new** terminal and verify the installation and the encoder. The second command fails if `x264enc` is missing:
 
 ```bash
 gst-launch-1.0 --version
+gst-inspect-1.0 x264enc
 ```
 
 ### Prerequisites: ViGEmBus (Windows)
@@ -316,9 +321,17 @@ sudo pacman -S --needed \
   dbus fuse2 libxtst libx11 libxext
 ```
 
-**NixOS:** [`shell.nix`](shell.nix) provides the build and runtime libraries. Entering `nix-shell` also tries to package and launch the app without building it first. Close the app if it opens, then run this inside the shell:
+**NixOS:** use the development shell from [`flake.nix`](flake.nix). It provides the libraries and `pactl`, but no clipboard tool. From the repository folder, add one first (`wl-clipboard` on Wayland, or `xclip` on X11), then enter the development shell:
 
 ```bash
+nix --extra-experimental-features "nix-command flakes" shell nixpkgs#wl-clipboard
+nix --extra-experimental-features "nix-command flakes" develop
+```
+
+To package and launch the desktop app, run this inside that shell:
+
+```bash
+npm install
 npm run build
 npm run dist
 appimage-run ./dist/Rein-1.0.0.AppImage
