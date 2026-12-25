@@ -679,7 +679,10 @@ describe("signalling server lifecycle", () => {
 		expect(mockState.gstStop).not.toHaveBeenCalled()
 		expect(exitSpy).not.toHaveBeenCalled()
 
-		await vi.advanceTimersByTimeAsync(5_000)
+		await vi.advanceTimersByTimeAsync(4_999)
+		expect(exitSpy).not.toHaveBeenCalled()
+
+		await vi.advanceTimersByTimeAsync(1)
 		expect(exitSpy).toHaveBeenCalledWith(0)
 
 		startupGate.resolve()
