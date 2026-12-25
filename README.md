@@ -375,7 +375,7 @@ sudo ufw allow 4000:4050/udp
 
 **Linux (firewalld, e.g. Fedora / RHEL):**
 
-Find the zone of the network interface your clients connect through:
+Find the zone of the network interface your clients connect through. If the interface isn't listed, use the zone shown by `firewall-cmd --get-default-zone`:
 
 ```bash
 firewall-cmd --get-active-zones
