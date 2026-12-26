@@ -183,13 +183,28 @@ function parseMultipart(
 // ---------------------------------------------------------------------------
 
 /**
+ * True for any 127.0.0.0/8 address (also in ::ffff: mapped form) and ::1.
+ */
+function isLoopbackUploader(remoteAddress?: string | null): boolean {
+	if (!remoteAddress) return false
+	if (isLoopbackAddress(remoteAddress)) return true
+	const ipv4 = remoteAddress.startsWith("::ffff:")
+		? remoteAddress.slice("::ffff:".length)
+		: remoteAddress
+	const parts = ipv4.split(".")
+	if (parts.length !== 4) return false
+	if (parts.some((p) => !/^\d{1,3}$/.test(p) || Number(p) > 255)) return false
+	return parts[0] === "127"
+}
+
+/**
  * Label for whoever sent an upload: the host itself when the request came
  * from loopback, otherwise the remote client.
  */
 export function uploaderLabel(
 	remoteAddress?: string | null,
 ): "host" | "remote" {
-	return isLoopbackAddress(remoteAddress) ? "host" : "remote"
+	return isLoopbackUploader(remoteAddress) ? "host" : "remote"
 }
 
 /** POST /api/files/upload  — upload a file to host upload folder & broadcast notification */
