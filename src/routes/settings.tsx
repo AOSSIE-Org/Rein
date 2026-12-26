@@ -227,10 +227,7 @@ function SettingsPage() {
 						<div className="flex flex-col gap-2 w-full items-center">
 							{/* Recessed URL + solid tactile copy button */}
 							<div className="flex items-center gap-2 w-full bg-(--os-recessed) rounded-xl pl-3 pr-1.5 py-1.5">
-								<Link2
-									size={14}
-									className="shrink-0 text-(--os-muted)"
-								/>
+								<Link2 size={14} className="shrink-0 text-(--os-muted)" />
 								<span
 									className="flex-1 font-mono text-xs text-(--os-text) min-w-0 text-left"
 									style={{

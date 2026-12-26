@@ -127,7 +127,9 @@ function LatencyBadge() {
 				: "text-red-400"
 
 	return (
-		<div className={`flex items-center gap-1.5 rounded-full bg-(--os-surface-2) px-2.5 py-1 ${color}`}>
+		<div
+			className={`flex items-center gap-1.5 rounded-full bg-(--os-surface-2) px-2.5 py-1 ${color}`}
+		>
 			<div className="w-1.5 h-1.5 rounded-full bg-current" />
 			<span className="text-[11px] font-mono font-semibold whitespace-nowrap">
 				{latency}ms

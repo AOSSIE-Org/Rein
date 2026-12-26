@@ -171,51 +171,51 @@ export const ControlBar: React.FC<ControlBarProps> = ({
 					<MousePointer2 size={18} />
 				</button>
 
-			<button
-				type="button"
-				className={gridBtn}
-				{...activationHandlers(onLeftClick)}
-				aria-label={t("controlBar", "leftClick")}
-			>
-				<Mouse size={18} />
-			</button>
+				<button
+					type="button"
+					className={gridBtn}
+					{...activationHandlers(onLeftClick)}
+					aria-label={t("controlBar", "leftClick")}
+				>
+					<Mouse size={18} />
+				</button>
 
-			<button
-				type="button"
-				className={gridBtn}
-				{...activationHandlers(onRightClick)}
-				aria-label={t("controlBar", "rightClick")}
-			>
-				<Mouse size={18} className="rotate-180" />
-			</button>
+				<button
+					type="button"
+					className={gridBtn}
+					{...activationHandlers(onRightClick)}
+					aria-label={t("controlBar", "rightClick")}
+				>
+					<Mouse size={18} className="rotate-180" />
+				</button>
 
-			{/* Row 2 */}
-			<button
-				type="button"
-				className={gridBtn}
-				{...activationHandlers(onCopy)}
-				aria-label={t("controlBar", "copy")}
-			>
-				<Copy size={18} />
-			</button>
+				{/* Row 2 */}
+				<button
+					type="button"
+					className={gridBtn}
+					{...activationHandlers(onCopy)}
+					aria-label={t("controlBar", "copy")}
+				>
+					<Copy size={18} />
+				</button>
 
-			<button
-				type="button"
-				className={gridBtn}
-				{...activationHandlers(onPaste)}
-				aria-label={t("controlBar", "paste")}
-			>
-				<ClipboardPaste size={18} />
-			</button>
+				<button
+					type="button"
+					className={gridBtn}
+					{...activationHandlers(onPaste)}
+					aria-label={t("controlBar", "paste")}
+				>
+					<ClipboardPaste size={18} />
+				</button>
 
-			<button
-				type="button"
-				className={gridBtn}
-				{...activationHandlers(onKeyboardToggle)}
-				aria-label={t("controlBar", "keyboard")}
-			>
-				<Keyboard size={18} />
-			</button>
+				<button
+					type="button"
+					className={gridBtn}
+					{...activationHandlers(onKeyboardToggle)}
+					aria-label={t("controlBar", "keyboard")}
+				>
+					<Keyboard size={18} />
+				</button>
 
 				{/* Row 3 */}
 				<button

@@ -433,88 +433,88 @@ export function FileShareOverlay() {
 
 						{filterOpen && (
 							<div className="absolute right-0 mt-1.5 w-52 max-h-[calc(85dvh-10rem)] overflow-y-auto rounded-2xl bg-(--os-panel) border border-(--os-divider) shadow-md p-2.5 z-30 origin-top-right animate-in fade-in zoom-in-95 slide-in-from-top-1 duration-150 motion-reduce:animate-none">
-							<fieldset className="min-w-0">
-								<legend className="text-[10px] font-semibold uppercase tracking-wider text-(--os-muted) px-2 mb-1">
-									{t("sendFile", "sortBy")}
-								</legend>
-								<div className="flex flex-col gap-0.5">
-									{SORT_BY_OPTIONS.map((opt) => {
-										const checked = sortBy === opt.value
-										return (
-											<label
-												key={opt.value}
-												className={`flex items-center justify-between gap-2.5 px-2.5 py-1.5 rounded-xl cursor-pointer text-xs transition-colors duration-100 has-focus-visible:outline-2 has-focus-visible:outline-(--os-pink) ${
-													checked
-														? "bg-(--os-btn) text-(--os-text) font-semibold"
-														: "text-(--os-muted) hover:text-(--os-text) hover:bg-(--os-surface-2)"
-												}`}
-											>
-												<input
-													type="radio"
-													name="file-sort-by"
-													className="sr-only"
-													checked={checked}
-													onChange={() => setSortBy(opt.value)}
-												/>
-												<span>{t("sendFile", opt.labelKey)}</span>
-												<span
-													aria-hidden="true"
-													className={`flex items-center justify-center size-4 rounded-full shrink-0 transition-colors duration-100 ${
+								<fieldset className="min-w-0">
+									<legend className="text-[10px] font-semibold uppercase tracking-wider text-(--os-muted) px-2 mb-1">
+										{t("sendFile", "sortBy")}
+									</legend>
+									<div className="flex flex-col gap-0.5">
+										{SORT_BY_OPTIONS.map((opt) => {
+											const checked = sortBy === opt.value
+											return (
+												<label
+													key={opt.value}
+													className={`flex items-center justify-between gap-2.5 px-2.5 py-1.5 rounded-xl cursor-pointer text-xs transition-colors duration-100 has-focus-visible:outline-2 has-focus-visible:outline-(--os-pink) ${
 														checked
-															? "bg-(--os-pink) text-(--os-pink-fg)"
-															: "bg-(--os-recessed) border border-(--os-divider)"
+															? "bg-(--os-btn) text-(--os-text) font-semibold"
+															: "text-(--os-muted) hover:text-(--os-text) hover:bg-(--os-surface-2)"
 													}`}
 												>
-													{checked && <Check size={10} strokeWidth={3} />}
-												</span>
-											</label>
-										)
-									})}
-								</div>
-							</fieldset>
+													<input
+														type="radio"
+														name="file-sort-by"
+														className="sr-only"
+														checked={checked}
+														onChange={() => setSortBy(opt.value)}
+													/>
+													<span>{t("sendFile", opt.labelKey)}</span>
+													<span
+														aria-hidden="true"
+														className={`flex items-center justify-center size-4 rounded-full shrink-0 transition-colors duration-100 ${
+															checked
+																? "bg-(--os-pink) text-(--os-pink-fg)"
+																: "bg-(--os-recessed) border border-(--os-divider)"
+														}`}
+													>
+														{checked && <Check size={10} strokeWidth={3} />}
+													</span>
+												</label>
+											)
+										})}
+									</div>
+								</fieldset>
 
-							<div className="h-px bg-(--os-divider) my-2" />
+								<div className="h-px bg-(--os-divider) my-2" />
 
-							<fieldset className="min-w-0">
-								<legend className="text-[10px] font-semibold uppercase tracking-wider text-(--os-muted) px-2 mb-1">
-									{t("sendFile", "sortOrder")}
-								</legend>
-								<div className="flex flex-col gap-0.5">
-									{SORT_ORDER_OPTIONS.map((opt) => {
-										const checked = sortOrder === opt.value
-										return (
-											<label
-												key={opt.value}
-												className={`flex items-center justify-between gap-2.5 px-2.5 py-1.5 rounded-xl cursor-pointer text-xs transition-colors duration-100 has-focus-visible:outline-2 has-focus-visible:outline-(--os-pink) ${
-													checked
-														? "bg-(--os-btn) text-(--os-text) font-semibold"
-														: "text-(--os-muted) hover:text-(--os-text) hover:bg-(--os-surface-2)"
-												}`}
-											>
-												<input
-													type="radio"
-													name="file-sort-order"
-													className="sr-only"
-													checked={checked}
-													onChange={() => setSortOrder(opt.value)}
-												/>
-												<span>{t("sendFile", opt.labelKey)}</span>
-												<span
-													aria-hidden="true"
-													className={`flex items-center justify-center size-4 rounded-full shrink-0 transition-colors duration-100 ${
+								<fieldset className="min-w-0">
+									<legend className="text-[10px] font-semibold uppercase tracking-wider text-(--os-muted) px-2 mb-1">
+										{t("sendFile", "sortOrder")}
+									</legend>
+									<div className="flex flex-col gap-0.5">
+										{SORT_ORDER_OPTIONS.map((opt) => {
+											const checked = sortOrder === opt.value
+											return (
+												<label
+													key={opt.value}
+													className={`flex items-center justify-between gap-2.5 px-2.5 py-1.5 rounded-xl cursor-pointer text-xs transition-colors duration-100 has-focus-visible:outline-2 has-focus-visible:outline-(--os-pink) ${
 														checked
-															? "bg-(--os-pink) text-(--os-pink-fg)"
-															: "bg-(--os-recessed) border border-(--os-divider)"
+															? "bg-(--os-btn) text-(--os-text) font-semibold"
+															: "text-(--os-muted) hover:text-(--os-text) hover:bg-(--os-surface-2)"
 													}`}
 												>
-													{checked && <Check size={10} strokeWidth={3} />}
-												</span>
-											</label>
-										)
-									})}
-								</div>
-							</fieldset>
-						</div>
+													<input
+														type="radio"
+														name="file-sort-order"
+														className="sr-only"
+														checked={checked}
+														onChange={() => setSortOrder(opt.value)}
+													/>
+													<span>{t("sendFile", opt.labelKey)}</span>
+													<span
+														aria-hidden="true"
+														className={`flex items-center justify-center size-4 rounded-full shrink-0 transition-colors duration-100 ${
+															checked
+																? "bg-(--os-pink) text-(--os-pink-fg)"
+																: "bg-(--os-recessed) border border-(--os-divider)"
+														}`}
+													>
+														{checked && <Check size={10} strokeWidth={3} />}
+													</span>
+												</label>
+											)
+										})}
+									</div>
+								</fieldset>
+							</div>
 						)}
 					</div>
 				</div>

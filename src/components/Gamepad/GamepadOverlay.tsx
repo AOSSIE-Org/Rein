@@ -70,8 +70,7 @@ interface GamepadOverlayProps {
 	onDragGroup?: (id: LayoutGroup, x: number, y: number) => void
 }
 
-const SHOULDER_BASE =
-	"bg-(--os-btn) border-(--os-divider) text-(--os-text)"
+const SHOULDER_BASE = "bg-(--os-btn) border-(--os-divider) text-(--os-text)"
 
 interface BtnProps {
 	id: GamepadButtonId
@@ -443,9 +442,7 @@ function AnalogStick({
 						>
 							<div
 								className={`w-1/3 h-1/3 rounded-full ${
-									active.has(idPrefix)
-										? "bg-(--os-pink)"
-										: "bg-(--os-muted)"
+									active.has(idPrefix) ? "bg-(--os-pink)" : "bg-(--os-muted)"
 								}`}
 							/>
 						</div>
