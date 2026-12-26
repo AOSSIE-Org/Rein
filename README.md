@@ -321,10 +321,21 @@ sudo pacman -S --needed \
   dbus fuse2 libxtst libx11 libxext
 ```
 
-**NixOS:** use the development shell from [`flake.nix`](flake.nix). It provides the libraries and `pactl`, but no clipboard tool. From the repository folder, add one first (`wl-clipboard` on Wayland, or `xclip` on X11), then enter the development shell:
+**NixOS:** use the development shell from [`flake.nix`](flake.nix). It provides the libraries and `pactl`, but no clipboard tool. From the repository folder, first run the command for your desktop session to add one:
 
 ```bash
+# Wayland
 nix --extra-experimental-features "nix-command flakes" shell nixpkgs#wl-clipboard
+```
+
+```bash
+# X11
+nix --extra-experimental-features "nix-command flakes" shell nixpkgs#xclip
+```
+
+Then enter the development shell:
+
+```bash
 nix --extra-experimental-features "nix-command flakes" develop
 ```
 
@@ -351,7 +362,7 @@ You need [Node.js](https://nodejs.org/) v22.12.0 or later (required by the proje
 
 2. Install GStreamer for your platform (see [Prerequisites: GStreamer](#prerequisites-gstreamer) above).
 
-3. Install the platform extras: [ViGEmBus](#prerequisites-vigembus-windows) on Windows (for the gamepad), or the [system dependencies](#linux-system-dependencies) and [`/dev/uinput` access](#development-setup) on Linux.
+3. Install the platform extras: [ViGEmBus](#prerequisites-vigembus-windows) on Windows (for the gamepad), or the [system dependencies](#linux-system-dependencies) and [`/dev/uinput` access](#development-setup) on Linux. On NixOS, logging out closes both shells, so after logging back in, return to the repository folder and [enter them again](#linux-system-dependencies) before continuing.
 
 4. Install Node.js dependencies:
 
