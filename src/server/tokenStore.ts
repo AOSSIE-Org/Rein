@@ -20,11 +20,13 @@ function resolveDataDir(): string {
 	if (platform === "darwin") {
 		return path.join(os.homedir(), "Library", "Application Support", "Rein")
 	}
-	// Linux / other
-	return path.join(
-		process.env.XDG_DATA_HOME ?? path.join(os.homedir(), ".local", "share"),
-		"Rein",
-	)
+	// Linux / other. The XDG spec says an empty or relative value means "use the default".
+	const xdgData = process.env.XDG_DATA_HOME
+	const base =
+		xdgData && path.isAbsolute(xdgData)
+			? xdgData
+			: path.join(os.homedir(), ".local", "share")
+	return path.join(base, "Rein")
 }
 
 const DATA_DIR = resolveDataDir()
