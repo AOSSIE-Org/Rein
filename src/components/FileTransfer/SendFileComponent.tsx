@@ -13,10 +13,14 @@ import {
 } from "../../utils/fileShareGrouping"
 import { t } from "../../utils/i18n"
 import {
+	isAndroidChromium,
+	snapshotPickedFile,
+} from "../../utils/pickedFileSnapshot"
+import {
 	Upload,
 	X,
 	Folder,
-	File,
+	File as FileIcon,
 	FileText,
 	FileImage,
 	FileVideo,
@@ -91,7 +95,7 @@ function ItemIcon({ item, size = 20 }: { item: DirectoryItem; size?: number }) {
 		return <FileText size={size} className="text-info shrink-0" />
 	if (mime.includes("archive") || mime.includes("zip"))
 		return <Archive size={size} className="text-error shrink-0" />
-	return <File size={size} className="opacity-60 shrink-0" />
+	return <FileIcon size={size} className="opacity-60 shrink-0" />
 }
 
 export function FileShareOverlay() {
@@ -113,7 +117,8 @@ export function FileShareOverlay() {
 		uploadFile,
 	} = useFileShare()
 
-	const [uploading, setUploading] = useState(false)
+	const [activeOperations, setActiveOperations] = useState(0)
+	const [uploadError, setUploadError] = useState<string | null>(null)
 	const [dragging, setDragging] = useState(false)
 	const [searchQuery, setSearchQuery] = useState("")
 	const [prevPath, setPrevPath] = useState(currentPath)
@@ -132,12 +137,16 @@ export function FileShareOverlay() {
 	const dropZoneRef = useRef<HTMLDivElement>(null)
 	const filterRef = useRef<HTMLDivElement>(null)
 	const filterButtonRef = useRef<HTMLButtonElement>(null)
+	const pickerOperationIdRef = useRef(0)
+	const uploading = activeOperations > 0
 
 	useEffect(() => {
 		if (!overlayOpen) {
+			pickerOperationIdRef.current += 1
 			setSelectedItem(null)
 			setSearchQuery("")
 			setFilterOpen(false)
+			setUploadError(null)
 		}
 	}, [overlayOpen, setSelectedItem])
 
@@ -190,15 +199,12 @@ export function FileShareOverlay() {
 
 	const processFilesUpload = useCallback(
 		async (files: FileList | File[]) => {
-			setUploading(true)
 			try {
 				for (const file of Array.from(files)) {
 					await uploadFile(file)
 				}
 			} catch (err) {
 				console.error("Upload error:", err)
-			} finally {
-				setUploading(false)
 			}
 		},
 		[uploadFile],
@@ -208,19 +214,59 @@ export function FileShareOverlay() {
 		(e: React.DragEvent) => {
 			e.preventDefault()
 			setDragging(false)
-			if (e.dataTransfer.files.length) {
-				processFilesUpload(e.dataTransfer.files)
-			}
+			const files = e.dataTransfer.files
+			if (!files.length) return
+			setUploadError(null)
+			setActiveOperations((count) => count + 1)
+			void (async () => {
+				try {
+					await processFilesUpload(files)
+				} finally {
+					setActiveOperations((count) => Math.max(0, count - 1))
+				}
+			})()
 		},
 		[processFilesUpload],
 	)
 
 	const handleFileInput = useCallback(
 		(e: React.ChangeEvent<HTMLInputElement>) => {
-			if (e.target.files?.length) {
-				processFilesUpload(e.target.files)
-				e.target.value = ""
-			}
+			const input = e.target
+			const files = Array.from(input.files ?? [])
+			if (!files.length) return
+
+			const operationId = ++pickerOperationIdRef.current
+			setUploadError(null)
+			setActiveOperations((count) => count + 1)
+			void (async () => {
+				try {
+					let preparedFiles = files
+					if (isAndroidChromium(navigator.userAgent)) {
+						preparedFiles = []
+						for (const file of files) {
+							try {
+								preparedFiles.push(await snapshotPickedFile(file))
+							} catch (err) {
+								console.error("Upload error:", err)
+								if (pickerOperationIdRef.current === operationId) {
+									setUploadError(t("sendFile", "uploadReadError"))
+								}
+							}
+						}
+					}
+					await processFilesUpload(preparedFiles)
+				} catch (err) {
+					console.error("Upload error:", err)
+					if (pickerOperationIdRef.current === operationId) {
+						setUploadError(t("sendFile", "uploadReadError"))
+					}
+				} finally {
+					setActiveOperations((count) => Math.max(0, count - 1))
+					if (pickerOperationIdRef.current === operationId) {
+						input.value = ""
+					}
+				}
+			})()
 		},
 		[processFilesUpload],
 	)
@@ -320,6 +366,15 @@ export function FileShareOverlay() {
 						</button>
 					</div>
 				</div>
+
+				{uploadError && (
+					<div
+						role="alert"
+						className="px-4 py-2 text-xs font-medium text-error bg-error/10 border-b border-error/20"
+					>
+						{uploadError}
+					</div>
+				)}
 
 				<div className="flex items-center gap-1.5 px-4 py-2.5 bg-base-200/50 border-b border-base-300 text-xs overflow-x-auto select-none">
 					<button

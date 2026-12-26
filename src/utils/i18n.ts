@@ -270,6 +270,8 @@ export const i18n = {
 			fileExplorer: "File Explorer",
 			upload: "Upload",
 			uploadTitle: "Upload file to host",
+			uploadReadError:
+				"Could not read the selected file. Please pick it again.",
 			refreshDirectory: "Refresh directory",
 			upOneFolder: "Up one folder",
 			sharedRoot: "Shared Root",
