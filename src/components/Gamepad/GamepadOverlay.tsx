@@ -469,9 +469,38 @@ function AnalogStick({
 
 // ─── Draggable group wrapper ───────────────────────────────────────────────────
 
+interface Size {
+	width: number
+	height: number
+}
+
+// Keep the saved center and scale independent of the current screen size.
+function fitPlacement(
+	placement: Placement,
+	group: Size,
+	bounds: Size,
+): Placement {
+	if (!group.width || !group.height || !bounds.width || !bounds.height) {
+		return placement
+	}
+	const scale = Math.min(
+		placement.scale,
+		bounds.width / group.width,
+		bounds.height / group.height,
+	)
+	const insetX = (50 * group.width * scale) / bounds.width
+	const insetY = (50 * group.height * scale) / bounds.height
+	return {
+		x: Math.max(insetX, Math.min(100 - insetX, placement.x)),
+		y: Math.max(insetY, Math.min(100 - insetY, placement.y)),
+		scale,
+	}
+}
+
 interface GroupProps {
 	id: LayoutGroup
 	placement: Placement
+	bounds: Size
 	editable: boolean
 	selected: boolean
 	containerRef: React.RefObject<HTMLDivElement | null>
@@ -483,6 +512,7 @@ interface GroupProps {
 function Group({
 	id,
 	placement,
+	bounds,
 	editable,
 	selected,
 	containerRef,
@@ -491,6 +521,30 @@ function Group({
 	children,
 }: GroupProps) {
 	const dragging = useRef(false)
+	const groupRef = useRef<HTMLDivElement>(null)
+	const [size, setSize] = useState<Size>({ width: 0, height: 0 })
+	// Reserve the 2px ring and 4px offset even when unselected so selecting
+	// a group near an edge doesn't move it.
+	const outset = editable ? 6 : 0
+	const { x, y, scale } = fitPlacement(
+		placement,
+		{
+			width: size.width + 2 * outset,
+			height: size.height + 2 * outset,
+		},
+		bounds,
+	)
+
+	useEffect(() => {
+		const group = groupRef.current
+		if (!group) return
+		// ResizeObserver measures the group before its CSS scale is applied.
+		const observer = new ResizeObserver(([entry]) => {
+			setSize(entry.contentRect)
+		})
+		observer.observe(group)
+		return () => observer.disconnect()
+	}, [])
 
 	const handlePointerDown = (e: React.PointerEvent) => {
 		if (!editable) return
@@ -515,15 +569,16 @@ function Group({
 
 	return (
 		<div
-			className={`absolute pointer-events-auto ${editable ? "cursor-move" : ""} ${
+			ref={groupRef}
+			className={`absolute w-max pointer-events-auto ${editable ? "cursor-move" : ""} ${
 				editable && selected
 					? "ring-2 ring-primary ring-offset-4 ring-offset-transparent rounded-xl"
 					: ""
 			}`}
 			style={{
-				left: `${placement.x}%`,
-				top: `${placement.y}%`,
-				transform: `translate(-50%, -50%) scale(${placement.scale})`,
+				left: `${x}%`,
+				top: `${y}%`,
+				transform: `translate(-50%, -50%) scale(${scale})`,
 			}}
 			onPointerDown={handlePointerDown}
 			onPointerMove={handlePointerMove}
@@ -677,6 +732,7 @@ export function GamepadOverlay({
 	const groupProps = (id: LayoutGroup) => ({
 		id,
 		placement: layout[id],
+		bounds: videoRect,
 		editable,
 		selected: selectedGroup === id,
 		containerRef: videoRectRef,
