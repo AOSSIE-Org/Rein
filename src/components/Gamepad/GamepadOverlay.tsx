@@ -261,6 +261,9 @@ function DPad({ size, active, onPress, interactive }: DPadProps) {
 	)
 }
 
+const STICK_TRAVEL_RATIO = 0.32
+const STICK_NUB_SIZE_RATIO = 0.52
+
 interface StickProps {
 	idPrefix: "ls" | "rs"
 	size: number
@@ -280,10 +283,9 @@ function AnalogStick({
 	interactive,
 }: StickProps) {
 	const outer = size
-	const maxTravel = outer * 0.32
-	const innerSize = outer * 0.52
+	const maxTravel = outer * STICK_TRAVEL_RATIO
+	const innerSize = outer * STICK_NUB_SIZE_RATIO
 
-	const containerRef = useRef<HTMLDivElement | null>(null)
 	const nubElRef = useRef<HTMLDivElement | null>(null)
 	const isDragging = useRef(false)
 	const stickPressPointerId = useRef<number | null>(null)
@@ -310,6 +312,16 @@ function AnalogStick({
 		onAxisChange?.(idPrefix, ax, ay)
 	}
 
+	// The rendered bounds include both the saved scale and any auto-fit reduction.
+	const getLocalOffset = (e: React.PointerEvent<HTMLDivElement>) => {
+		const rect = e.currentTarget.getBoundingClientRect()
+		if (rect.width <= 0 || rect.height <= 0) return null
+		return {
+			dx: (e.clientX - rect.left - rect.width / 2) * (outer / rect.width),
+			dy: (e.clientY - rect.top - rect.height / 2) * (outer / rect.height),
+		}
+	}
+
 	const handlePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
 		if (!interactive) return
 
@@ -317,20 +329,15 @@ function AnalogStick({
 		e.currentTarget.setPointerCapture(e.pointerId)
 
 		if (dragPointerId.current !== null) return
+		const offset = getLocalOffset(e)
+		if (!offset) return
 		dragPointerId.current = e.pointerId
 		isDragging.current = true
 
-		const rect = containerRef.current?.getBoundingClientRect()
-		if (!rect) return
-
-		const cx = rect.left + rect.width / 2
-		const cy = rect.top + rect.height / 2
-
-		applyNub(e.clientX - cx, e.clientY - cy)
+		const { dx, dy } = offset
+		applyNub(dx, dy)
 
 		// If pressed near the center, treat it as LS/RS button press
-		const dx = e.clientX - cx
-		const dy = e.clientY - cy
 		const distance = Math.sqrt(dx * dx + dy * dy)
 
 		if (distance <= innerSize / 2) {
@@ -343,18 +350,14 @@ function AnalogStick({
 		if (
 			!interactive ||
 			!isDragging.current ||
-			dragPointerId.current !== e.pointerId ||
-			!containerRef.current
+			dragPointerId.current !== e.pointerId
 		)
 			return
 
 		e.stopPropagation()
 
-		const rect = containerRef.current.getBoundingClientRect()
-		const cx = rect.left + rect.width / 2
-		const cy = rect.top + rect.height / 2
-
-		applyNub(e.clientX - cx, e.clientY - cy)
+		const offset = getLocalOffset(e)
+		if (offset) applyNub(offset.dx, offset.dy)
 	}
 
 	const handlePointerUp = (e: React.PointerEvent<HTMLDivElement>) => {
@@ -377,7 +380,6 @@ function AnalogStick({
 
 	return (
 		<div
-			ref={containerRef}
 			className="
 			relative flex items-center justify-center
 			select-none touch-none
@@ -526,11 +528,16 @@ function Group({
 	// Reserve the 2px ring and 4px offset even when unselected so selecting
 	// a group near an edge doesn't move it.
 	const outset = editable ? 6 : 0
+	// The live nub can travel beyond the socket measured by ResizeObserver.
+	const extent =
+		!editable && (id === "leftStick" || id === "rightStick")
+			? 2 * STICK_TRAVEL_RATIO + STICK_NUB_SIZE_RATIO
+			: 1
 	const { x, y, scale } = fitPlacement(
 		placement,
 		{
-			width: size.width + 2 * outset,
-			height: size.height + 2 * outset,
+			width: size.width * extent + 2 * outset,
+			height: size.height * extent + 2 * outset,
 		},
 		bounds,
 	)
