@@ -6,6 +6,7 @@ import { t } from "../utils/i18n"
 
 interface UseWebRtcStreamOptions {
 	token: string | null
+	inputOnly?: boolean
 }
 
 const MAX_RETRIES = 5
@@ -88,7 +89,10 @@ function getLocalizedErrorTitle(errorType?: string): string {
 // Hook
 // ---------------------------------------------------------------------------
 
-export function useWebRtcStream({ token }: UseWebRtcStreamOptions) {
+export function useWebRtcStream({
+	token,
+	inputOnly = false,
+}: UseWebRtcStreamOptions) {
 	const [trackActive, setTrackActive] = useState(false)
 	const [videoStream, setVideoStream] = useState<MediaStream | null>(null)
 	const [error, setError] = useState<string | null>(null)
@@ -122,6 +126,19 @@ export function useWebRtcStream({ token }: UseWebRtcStreamOptions) {
 			setErrorHandle(null)
 		}
 	}, [token])
+
+	const prevInputOnlyRef = useRef(inputOnly)
+	useEffect(() => {
+		if (prevInputOnlyRef.current !== inputOnly) {
+			prevInputOnlyRef.current = inputOnly
+			if (retryTimerRef.current) {
+				clearTimeout(retryTimerRef.current)
+				retryTimerRef.current = null
+			}
+			isRetryingRef.current = false
+			retryCountRef.current = 0
+		}
+	}, [inputOnly])
 
 	useEffect(() => {
 		trackActiveRef.current = trackActive
@@ -306,6 +323,10 @@ export function useWebRtcStream({ token }: UseWebRtcStreamOptions) {
 			}
 			if (dcUnordered && dcOrdered) {
 				registerDataChannel(dcUnordered, dcOrdered)
+				if (inputOnly) {
+					setConnecting(false)
+					retryCountRef.current = 0
+				}
 			}
 		}
 
@@ -449,7 +470,11 @@ export function useWebRtcStream({ token }: UseWebRtcStreamOptions) {
 				const { sessionId: sid, offer } = await signalingPost<{
 					sessionId: string
 					offer: RTCSessionDescriptionInit
-				}>("/api/rtc/offer", token, {})
+				}>(
+					inputOnly ? "/api/rtc/offer?inputOnly=1" : "/api/rtc/offer",
+					token,
+					{},
+				)
 
 				if (isDisposed || isRetryingRef.current || terminalErrorRef.current) {
 					signalingDelete("/api/rtc/session", token, { sessionId: sid })
@@ -598,6 +623,7 @@ export function useWebRtcStream({ token }: UseWebRtcStreamOptions) {
 		}
 	}, [
 		token,
+		inputOnly,
 		registerDataChannel,
 		handleNetworkFailure,
 		reconnectAttempt,
