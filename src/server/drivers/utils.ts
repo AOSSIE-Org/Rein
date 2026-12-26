@@ -35,3 +35,37 @@ export function resolveChar(
 	}
 	return { code: undefined, shifted: false }
 }
+
+const SHIFT_KEYS = ["shift", "leftshift", "rightshift"]
+
+/**
+ * Resolve combo keys to codes, in press order. Symbols that need Shift
+ * (e.g. "+" on the "=" key) get it pressed before them, and Shift is only
+ * pressed once however it ends up in the combo. Letters ignore case.
+ */
+export function resolveComboCodes(
+	keys: string[],
+	map: Record<string, number>,
+): { codes: number[]; unknown: string[] } {
+	const codes: number[] = []
+	const unknown: string[] = []
+	let shiftHeld = false
+	for (const key of keys) {
+		const name = key.toLowerCase()
+		const base = SHIFTED_CHARS[name]
+		const code = map[name] ?? map[base]
+		if (code === undefined) {
+			unknown.push(key)
+			continue
+		}
+		if (SHIFT_KEYS.includes(name)) {
+			if (shiftHeld) continue
+			shiftHeld = true
+		} else if (base !== undefined && !shiftHeld) {
+			codes.push(map.shift)
+			shiftHeld = true
+		}
+		codes.push(code)
+	}
+	return { codes, unknown }
+}
