@@ -11,9 +11,12 @@ import {
 } from "../../utils/safeLocalStorage"
 import ThemePicker, { THEME_LIST } from "../ThemePicker/ThemePicker"
 import { GamepadLayoutSettings } from "../Gamepad/GamepadLayoutSettings"
+import { RADIAL_DEFAULTS } from "../Presentation/radialController"
 import {
 	MonitorOff,
 	VolumeX,
+	Volume2,
+	Vibrate,
 	MousePointerClick,
 	MouseIcon,
 	Sun,
@@ -98,6 +101,34 @@ export function ClientTab({ authToken }: ClientTabProps) {
 		return saved !== null ? saved === "true" : true
 	})
 
+	const [presentationVibration, setPresentationVibration] = useState<boolean>(
+		() => getLocalStorageItem("rein_presentation_vibration") !== "false",
+	)
+
+	const [presentationSound, setPresentationSound] = useState<boolean>(
+		() => getLocalStorageItem("rein_presentation_sound") === "true",
+	)
+
+	const [presentationHoldDelayMs, setPresentationHoldDelayMs] =
+		useState<number>(() => {
+			const saved = Number(
+				getLocalStorageItem("rein_presentation_hold_delay_ms"),
+			)
+			return Number.isFinite(saved) && saved >= 100 && saved <= 1000
+				? saved
+				: RADIAL_DEFAULTS.holdDelayMs
+		})
+
+	const [presentationRepeatIntervalMs, setPresentationRepeatIntervalMs] =
+		useState<number>(() => {
+			const saved = Number(
+				getLocalStorageItem("rein_presentation_repeat_interval_ms"),
+			)
+			return Number.isFinite(saved) && saved >= 50 && saved <= 600
+				? saved
+				: RADIAL_DEFAULTS.repeatIntervalMs
+		})
+
 	const [theme, setTheme] = useState(() => {
 		const saved = getLocalStorageItem(APP_CONFIG.THEME_STORAGE_KEY)
 		return THEME_LIST.some((t) => t.value === saved) ? saved : "dracula"
@@ -152,6 +183,34 @@ export function ClientTab({ authToken }: ClientTabProps) {
 	const handleKeepAwakeChange = (val: boolean) => {
 		setKeepAwake(val)
 		setLocalStorageItem("rein_keep_awake", JSON.stringify(val))
+	}
+
+	const handlePresentationVibrationChange = (val: boolean) => {
+		if (
+			setLocalStorageItem("rein_presentation_vibration", JSON.stringify(val))
+		) {
+			setPresentationVibration(val)
+		}
+	}
+
+	const handlePresentationSoundChange = (val: boolean) => {
+		if (setLocalStorageItem("rein_presentation_sound", JSON.stringify(val))) {
+			setPresentationSound(val)
+		}
+	}
+
+	const handlePresentationHoldDelayChange = (val: number) => {
+		if (setLocalStorageItem("rein_presentation_hold_delay_ms", String(val))) {
+			setPresentationHoldDelayMs(val)
+		}
+	}
+
+	const handlePresentationRepeatIntervalChange = (val: number) => {
+		if (
+			setLocalStorageItem("rein_presentation_repeat_interval_ms", String(val))
+		) {
+			setPresentationRepeatIntervalMs(val)
+		}
 	}
 
 	return (
@@ -274,6 +333,101 @@ export function ClientTab({ authToken }: ClientTabProps) {
 				</summary>
 				<div className="collapse-content pt-2">
 					<GamepadLayoutSettings />
+				</div>
+			</details>
+
+			{/* Presentation mode settings */}
+			<details className="collapse collapse-arrow border border-base-300 bg-base-100 rounded-box">
+				<summary
+					className="collapse-title text-sm font-medium cursor-pointer select-none"
+					id="presentation-settings-section"
+				>
+					{t("clientTab", "presentationSettings")}
+				</summary>
+				<div className="collapse-content pt-2 flex flex-col gap-3">
+					<SettingToggle
+						id="presentation-vibration-toggle"
+						icon={<Vibrate size={18} aria-hidden="true" />}
+						label={t("presentation", "vibrationFeedback")}
+						description={
+							presentationVibration
+								? t("presentation", "vibrationFeedbackDesc")
+								: t("presentation", "vibrationFeedbackOffDesc")
+						}
+						checked={presentationVibration}
+						onChange={handlePresentationVibrationChange}
+					/>
+					<SettingToggle
+						id="presentation-sound-toggle"
+						icon={<Volume2 size={18} aria-hidden="true" />}
+						label={t("presentation", "soundFeedback")}
+						description={
+							presentationSound
+								? t("presentation", "soundFeedbackDesc")
+								: t("presentation", "soundFeedbackOffDesc")
+						}
+						checked={presentationSound}
+						onChange={handlePresentationSoundChange}
+					/>
+					<div className="form-control w-full pt-1">
+						<label className="label py-1" htmlFor="presentation-hold-delay">
+							<span className="label-text text-sm font-medium">
+								{t("presentation", "holdDelay")}
+							</span>
+							<span className="label-text-alt font-mono">
+								{presentationHoldDelayMs} ms
+							</span>
+						</label>
+						<input
+							type="range"
+							id="presentation-hold-delay"
+							min="100"
+							max="1000"
+							step="50"
+							value={presentationHoldDelayMs}
+							onChange={(e) => {
+								const val = Number.parseInt(e.target.value, 10)
+								if (Number.isFinite(val)) {
+									handlePresentationHoldDelayChange(val)
+								}
+							}}
+							className="range range-primary range-sm w-full"
+						/>
+						<span className="mt-1 text-xs opacity-50">
+							{t("presentation", "holdDelayDesc")}
+						</span>
+					</div>
+					<div className="form-control w-full pt-1">
+						<label
+							className="label py-1"
+							htmlFor="presentation-repeat-interval"
+						>
+							<span className="label-text text-sm font-medium">
+								{t("presentation", "repeatInterval")}
+							</span>
+							<span className="label-text-alt font-mono">
+								{presentationRepeatIntervalMs} ms
+							</span>
+						</label>
+						<input
+							type="range"
+							id="presentation-repeat-interval"
+							min="50"
+							max="600"
+							step="25"
+							value={presentationRepeatIntervalMs}
+							onChange={(e) => {
+								const val = Number.parseInt(e.target.value, 10)
+								if (Number.isFinite(val)) {
+									handlePresentationRepeatIntervalChange(val)
+								}
+							}}
+							className="range range-primary range-sm w-full"
+						/>
+						<span className="mt-1 text-xs opacity-50">
+							{t("presentation", "repeatIntervalDesc")}
+						</span>
+					</div>
 				</div>
 			</details>
 		</div>

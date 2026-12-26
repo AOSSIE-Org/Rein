@@ -1,8 +1,13 @@
 import { BufferBar } from "@/components/Trackpad/Buffer"
 import type { ModifierState } from "@/types"
 import { createFileRoute } from "@tanstack/react-router"
-import { useRef, useState, useEffect, useCallback } from "react"
-import { Keyboard } from "lucide-react"
+import { useRef, useState, useEffect, useCallback, useMemo } from "react"
+import { ChevronLeft, ChevronRight, Keyboard } from "lucide-react"
+import {
+	PresentationOverlay,
+	type PresentationSlotMap,
+} from "../components/Presentation/PresentationOverlay"
+import { RADIAL_DEFAULTS } from "../components/Presentation/radialController"
 import { ControlBar } from "../components/Trackpad/ControlBar"
 import { ExtraKeys } from "../components/Trackpad/ExtraKeys"
 import { TouchArea } from "../components/Trackpad/TouchArea"
@@ -68,8 +73,10 @@ function TrackpadPage() {
 	const isComposingRef = useRef(false)
 	const [keyboardOpen, setKeyboardOpen] = useState(false)
 	const [extraKeysVisible, setExtraKeysVisible] = useState(true)
+	const [presentationMode, setPresentationMode] = useState(false)
 	const [noKeyboardToast, setNoKeyboardToast] = useState(false)
 	const toastTimeoutRef = useRef<NodeJS.Timeout | null>(null)
+	const mediaPausedRef = useRef(false)
 
 	const [mirrorPaused, setMirrorPaused] = useState<boolean>(
 		() => getLocalStorageItem("rein_mirror_paused") === "true",
@@ -80,6 +87,30 @@ function TrackpadPage() {
 	const [keepAwake, setKeepAwake] = useState<boolean>(
 		() => getLocalStorageItem("rein_keep_awake") !== "false",
 	)
+	const [presentationVibration, setPresentationVibration] = useState<boolean>(
+		() => getLocalStorageItem("rein_presentation_vibration") !== "false",
+	)
+	const [presentationSound, setPresentationSound] = useState<boolean>(
+		() => getLocalStorageItem("rein_presentation_sound") === "true",
+	)
+	const [presentationHoldDelayMs, setPresentationHoldDelayMs] =
+		useState<number>(() => {
+			const saved = Number(
+				getLocalStorageItem("rein_presentation_hold_delay_ms"),
+			)
+			return Number.isFinite(saved) && saved >= 100 && saved <= 1000
+				? saved
+				: RADIAL_DEFAULTS.holdDelayMs
+		})
+	const [presentationRepeatIntervalMs, setPresentationRepeatIntervalMs] =
+		useState<number>(() => {
+			const saved = Number(
+				getLocalStorageItem("rein_presentation_repeat_interval_ms"),
+			)
+			return Number.isFinite(saved) && saved >= 50 && saved <= 600
+				? saved
+				: RADIAL_DEFAULTS.repeatIntervalMs
+		})
 
 	// Sync mirror/audio flags when changed in the Settings tab (same origin)
 	useEffect(() => {
@@ -92,6 +123,28 @@ function TrackpadPage() {
 			}
 			if (e.key === "rein_keep_awake") {
 				setKeepAwake(e.newValue !== "false")
+			}
+			if (e.key === "rein_presentation_vibration") {
+				setPresentationVibration(e.newValue !== "false")
+			}
+			if (e.key === "rein_presentation_sound") {
+				setPresentationSound(e.newValue === "true")
+			}
+			if (e.key === "rein_presentation_hold_delay_ms") {
+				const val = Number(e.newValue)
+				setPresentationHoldDelayMs(
+					Number.isFinite(val) && val >= 100 && val <= 1000
+						? val
+						: RADIAL_DEFAULTS.holdDelayMs,
+				)
+			}
+			if (e.key === "rein_presentation_repeat_interval_ms") {
+				const val = Number(e.newValue)
+				setPresentationRepeatIntervalMs(
+					Number.isFinite(val) && val >= 50 && val <= 600
+						? val
+						: RADIAL_DEFAULTS.repeatIntervalMs,
+				)
 			}
 		}
 		window.addEventListener("storage", onStorage)
@@ -110,6 +163,7 @@ function TrackpadPage() {
 		activeSessionId,
 	} = useWebRtcStream({
 		token,
+		mediaPaused: presentationMode,
 	})
 
 	// A new session starts with the server's config file values, so apply the
@@ -131,10 +185,53 @@ function TrackpadPage() {
 		[send],
 	)
 
+	// Gate per-session RTP forwarding only while Presentation Mode is active.
+	useEffect(() => {
+		if (status !== "connected") return
+		if (presentationMode) {
+			mediaPausedRef.current = true
+			broadcastMessage({ type: "media", paused: true })
+			return
+		}
+		if (mediaPausedRef.current) {
+			mediaPausedRef.current = false
+			broadcastMessage({ type: "media", paused: false })
+		}
+	}, [presentationMode, status, broadcastMessage])
+
+	useEffect(() => {
+		return () => {
+			if (mediaPausedRef.current) {
+				mediaPausedRef.current = false
+				broadcastMessage({ type: "media", paused: false })
+			}
+		}
+	}, [broadcastMessage])
+
+	const presentationSlots = useMemo<PresentationSlotMap>(
+		() => ({
+			west: {
+				id: "prev-slide",
+				label: t("presentation", "prevSlide"),
+				icon: <ChevronLeft size={28} aria-hidden="true" />,
+				trigger: () =>
+					broadcastMessage({ type: "key", key: "arrowleft", pos: "" }),
+			},
+			east: {
+				id: "next-slide",
+				label: t("presentation", "nextSlide"),
+				icon: <ChevronRight size={28} aria-hidden="true" />,
+				trigger: () =>
+					broadcastMessage({ type: "key", key: "arrowright", pos: "" }),
+			},
+		}),
+		[broadcastMessage],
+	)
+
 	const gesture = useTrackpadGesture(broadcastMessage, scrollMode)
 	const { isTracking, handlers } = gesture
 
-	const mouseInput = useMouseInput(broadcastMessage)
+	const mouseInput = useMouseInput(broadcastMessage, !presentationMode)
 	const {
 		isLocked: isPointerLocked,
 		showLockHint,
@@ -407,38 +504,53 @@ function TrackpadPage() {
 				{/* Left/top: screen mirror only (no control bar on desktop) */}
 				<div className="flex flex-col flex-1 min-h-0 min-w-0">
 					<div className="flex-1 min-h-0 relative flex flex-col border-b border-base-200">
-						<TouchArea
-							isTracking={isTracking}
-							scrollMode={scrollMode}
-							handlers={handlers}
-						/>
 						{error && errorHandle ? (
 							<ErrorComponent
 								error={error}
 								errorHandle={errorHandle}
 								onReconnect={reconnect}
 							/>
-						) : (
-							<ScreenMirror
-								isTracking={isTracking}
-								scrollMode={scrollMode}
-								handlers={handlers}
-								videoStream={videoStream}
-								trackActive={trackActive}
-								connecting={connecting}
-								status={status}
-								mouseContainerRef={mouseContainerRef}
-								onMouseClick={mouseHandlers.onClick}
-								isPointerLocked={isPointerLocked}
-								showLockHint={showLockHint}
-								paused={mirrorPaused}
-								muted={audioMuted}
-							/>
-						)}
-						{scrollMode && (
-							<div className="absolute top-4 right-4 z-40 badge badge-info shadow-lg pointer-events-none select-none">
-								{t("trackpad", "scrollActive")}
+						) : presentationMode ? (
+							<div className="flex flex-1 flex-col items-center justify-center bg-base-300 p-2 overflow-hidden">
+								<PresentationOverlay
+									slots={presentationSlots}
+									centerHandlers={handlers}
+									isCenterTracking={isTracking}
+									disabled={status !== "connected"}
+									vibrationFeedback={presentationVibration}
+									audioFeedback={presentationSound}
+									holdDelayMs={presentationHoldDelayMs}
+									repeatIntervalMs={presentationRepeatIntervalMs}
+								/>
 							</div>
+						) : (
+							<>
+								<TouchArea
+									isTracking={isTracking}
+									scrollMode={scrollMode}
+									handlers={handlers}
+								/>
+								<ScreenMirror
+									isTracking={isTracking}
+									scrollMode={scrollMode}
+									handlers={handlers}
+									videoStream={videoStream}
+									trackActive={trackActive}
+									connecting={connecting}
+									status={status}
+									mouseContainerRef={mouseContainerRef}
+									onMouseClick={mouseHandlers.onClick}
+									isPointerLocked={isPointerLocked}
+									showLockHint={showLockHint}
+									paused={mirrorPaused}
+									muted={audioMuted}
+								/>
+								{scrollMode && (
+									<div className="absolute top-4 right-4 z-40 badge badge-info shadow-lg pointer-events-none select-none">
+										{t("trackpad", "scrollActive")}
+									</div>
+								)}
+							</>
 						)}
 						{bufferText !== "" && <BufferBar bufferText={bufferText} />}
 					</div>
@@ -453,6 +565,8 @@ function TrackpadPage() {
 							buffer={buffer.join(" + ")}
 							keyboardOpen={keyboardOpen}
 							extraKeysVisible={extraKeysVisible}
+							presentationMode={presentationMode}
+							onTogglePresentation={() => setPresentationMode((prev) => !prev)}
 							onToggleScroll={() => setScrollMode(!scrollMode)}
 							onLeftClick={() => handleClick("left")}
 							onRightClick={() => handleClick("right")}
@@ -464,8 +578,9 @@ function TrackpadPage() {
 
 					{/* Mobile-only: ExtraKeys below the control bar */}
 					<div
+						inert={!extraKeysVisible || keyboardOpen || presentationMode}
 						className={`lg:hidden shrink-0 overflow-hidden transition-all duration-300 ${
-							!extraKeysVisible || keyboardOpen
+							!extraKeysVisible || keyboardOpen || presentationMode
 								? "max-h-0 opacity-0 pointer-events-none"
 								: "max-h-[50vh] opacity-100"
 						}`}
@@ -493,6 +608,10 @@ function TrackpadPage() {
 								buffer={buffer.join(" + ")}
 								keyboardOpen={keyboardOpen}
 								extraKeysVisible={extraKeysVisible}
+								presentationMode={presentationMode}
+								onTogglePresentation={() =>
+									setPresentationMode((prev) => !prev)
+								}
 								onToggleScroll={() => setScrollMode(!scrollMode)}
 								onLeftClick={() => handleClick("left")}
 								onRightClick={() => handleClick("right")}

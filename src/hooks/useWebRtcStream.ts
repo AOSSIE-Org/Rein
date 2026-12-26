@@ -6,6 +6,7 @@ import { t } from "../utils/i18n"
 
 interface UseWebRtcStreamOptions {
 	token: string | null
+	mediaPaused?: boolean
 }
 
 const MAX_RETRIES = 5
@@ -88,7 +89,10 @@ function getLocalizedErrorTitle(errorType?: string): string {
 // Hook
 // ---------------------------------------------------------------------------
 
-export function useWebRtcStream({ token }: UseWebRtcStreamOptions) {
+export function useWebRtcStream({
+	token,
+	mediaPaused = false,
+}: UseWebRtcStreamOptions) {
 	const [trackActive, setTrackActive] = useState(false)
 	const [videoStream, setVideoStream] = useState<MediaStream | null>(null)
 	const [error, setError] = useState<string | null>(null)
@@ -111,6 +115,10 @@ export function useWebRtcStream({ token }: UseWebRtcStreamOptions) {
 	const retryCountRef = useRef(0)
 	const isRetryingRef = useRef(false)
 	const terminalErrorRef = useRef(false)
+	const mediaPausedRef = useRef(mediaPaused)
+	useEffect(() => {
+		mediaPausedRef.current = mediaPaused
+	}, [mediaPaused])
 
 	const prevTokenRef = useRef(token)
 	useEffect(() => {
@@ -540,6 +548,7 @@ export function useWebRtcStream({ token }: UseWebRtcStreamOptions) {
 
 		let lastBytesReceived = 0
 		let lastBytesTime = Date.now()
+		let wasPaused = mediaPausedRef.current
 
 		const isWatchdogActive = () =>
 			!isDisposed &&
@@ -552,9 +561,18 @@ export function useWebRtcStream({ token }: UseWebRtcStreamOptions) {
 			if (!isWatchdogActive()) {
 				return
 			}
+			if (mediaPausedRef.current) {
+				wasPaused = true
+				return
+			}
+			if (wasPaused) {
+				wasPaused = false
+				lastBytesTime = Date.now()
+				return
+			}
 			try {
 				const stats = await pc.getStats()
-				if (!isWatchdogActive()) {
+				if (!isWatchdogActive() || mediaPausedRef.current) {
 					return
 				}
 				for (const report of stats.values()) {
