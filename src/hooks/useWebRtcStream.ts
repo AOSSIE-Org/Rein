@@ -119,6 +119,11 @@ export function useWebRtcStream({ token }: UseWebRtcStreamOptions) {
 		if (prevTokenRef.current !== token) {
 			prevTokenRef.current = token
 			terminalErrorRef.current = false
+			if (retryTimerRef.current) {
+				clearTimeout(retryTimerRef.current)
+				retryTimerRef.current = null
+			}
+			isRetryingRef.current = false
 			retryCountRef.current = 0
 			setRetryAttempt(0)
 			setNextRetryAt(null)
@@ -633,6 +638,5 @@ export function useWebRtcStream({ token }: UseWebRtcStreamOptions) {
 		activeSessionId,
 		retryAttempt,
 		nextRetryAt,
-		maxRetries: MAX_RETRIES,
 	}
 }

@@ -110,7 +110,6 @@ function TrackpadPage() {
 		activeSessionId,
 		retryAttempt,
 		nextRetryAt,
-		maxRetries,
 	} = useWebRtcStream({
 		token,
 	})
@@ -438,7 +437,6 @@ function TrackpadPage() {
 								muted={audioMuted}
 								retryAttempt={retryAttempt}
 								nextRetryAt={nextRetryAt}
-								maxRetries={maxRetries}
 								onRetryNow={reconnect}
 							/>
 						)}

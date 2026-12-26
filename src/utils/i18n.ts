@@ -182,8 +182,7 @@ export const i18n = {
 			mouseLockedHint: "Mouse locked. Press {key} to unlock.",
 			enterFullscreen: "Enter Fullscreen",
 			exitFullscreen: "Exit Fullscreen",
-			retryCountdown: "Retrying in {seconds}s (attempt {attempt}/{max})",
-			retryInProgress: "Reconnecting (attempt {attempt}/{max})…",
+			retryCountdown: "Retrying in {seconds}s",
 			retryNow: "Retry now",
 		},
 		errorComponent: {

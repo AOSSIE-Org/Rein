@@ -39,9 +39,10 @@ interface ScreenMirrorProps {
 	muted?: boolean
 	retryAttempt?: number
 	nextRetryAt?: number | null
-	maxRetries?: number
 	onRetryNow?: () => void
 }
+
+const RETRY_FEEDBACK_MS = 450
 
 const TEXTS = {
 	get AUTOMATIC() {
@@ -66,16 +67,20 @@ export const ScreenMirror = ({
 	muted: audioMuted = false,
 	retryAttempt = 0,
 	nextRetryAt = null,
-	maxRetries = 5,
 	onRetryNow,
 }: ScreenMirrorProps) => {
 	const videoElementRef = useRef<HTMLVideoElement | null>(null)
 	const [isFullscreen, setIsFullscreen] = useState(false)
 	const [, setTick] = useState(0)
 	const [isRetryingNow, setIsRetryingNow] = useState(false)
+	const [manualRetryPending, setManualRetryPending] = useState(false)
+	const [holdReconnectText, setHoldReconnectText] = useState(false)
 	const retryFeedbackTimerRef = useRef<ReturnType<typeof setTimeout> | null>(
 		null,
 	)
+	const holdTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+	const prevNextRetryAtRef = useRef<number | null>(nextRetryAt)
+	const prevRetryAttemptRef = useRef<number>(retryAttempt)
 	const pointerTypeRef = useRef<string>("mouse")
 	const pausedRef = useRef(paused)
 
@@ -86,9 +91,52 @@ export const ScreenMirror = ({
 	}, [nextRetryAt])
 
 	useEffect(() => {
+		const prevNextRetryAt = prevNextRetryAtRef.current
+		prevNextRetryAtRef.current = nextRetryAt
+
+		if (trackActive || retryAttempt === 0) {
+			if (holdTimerRef.current) {
+				clearTimeout(holdTimerRef.current)
+				holdTimerRef.current = null
+			}
+			setHoldReconnectText(false)
+			return
+		}
+
+		// Hold the reconnecting state briefly so fast failures don't flicker back to the countdown.
+		if (prevNextRetryAt !== null && nextRetryAt === null) {
+			setHoldReconnectText(true)
+			if (holdTimerRef.current) {
+				clearTimeout(holdTimerRef.current)
+			}
+			holdTimerRef.current = setTimeout(() => {
+				holdTimerRef.current = null
+				setHoldReconnectText(false)
+			}, RETRY_FEEDBACK_MS)
+		}
+	}, [nextRetryAt, retryAttempt, trackActive])
+
+	useEffect(() => {
+		const prevRetryAttempt = prevRetryAttemptRef.current
+		prevRetryAttemptRef.current = retryAttempt
+
+		if (
+			manualRetryPending &&
+			(trackActive ||
+				!connecting ||
+				(prevRetryAttempt === 0 && retryAttempt > 0))
+		) {
+			setManualRetryPending(false)
+		}
+	}, [connecting, manualRetryPending, retryAttempt, trackActive])
+
+	useEffect(() => {
 		return () => {
 			if (retryFeedbackTimerRef.current) {
 				clearTimeout(retryFeedbackTimerRef.current)
+			}
+			if (holdTimerRef.current) {
+				clearTimeout(holdTimerRef.current)
 			}
 		}
 	}, [])
@@ -97,18 +145,27 @@ export const ScreenMirror = ({
 	const retryInSeconds = nextRetryAt
 		? Math.max(0, Math.ceil((nextRetryAt - Date.now()) / 1000))
 		: 0
+	const showRetryStatus =
+		retryAttempt > 0 || isRetryingNow || manualRetryPending
+	const isReconnecting =
+		isRetryingNow ||
+		manualRetryPending ||
+		holdReconnectText ||
+		!nextRetryAt ||
+		retryInSeconds <= 0
 
 	const handleRetryNow = (e: React.MouseEvent) => {
 		e.stopPropagation()
 		if (!onRetryNow || isRetryingNow) return
 		setIsRetryingNow(true)
+		setManualRetryPending(true)
 		if (retryFeedbackTimerRef.current) {
 			clearTimeout(retryFeedbackTimerRef.current)
 		}
 		retryFeedbackTimerRef.current = setTimeout(() => {
 			retryFeedbackTimerRef.current = null
 			setIsRetryingNow(false)
-		}, 450)
+		}, RETRY_FEEDBACK_MS)
 		onRetryNow()
 	}
 
@@ -313,47 +370,37 @@ export const ScreenMirror = ({
 						<p className="font-semibold text-lg">{getWaitingText()}</p>
 						<p className="text-sm opacity-60">{getSubText()}</p>
 					</div>
-					{(retryAttempt > 0 || isRetryingNow) && (
+					{showRetryStatus && (
 						// Keep the button above the z-10 gesture overlay so taps reach it.
 						<div className="relative z-20 flex flex-col items-center gap-2.5 mt-1">
-							<p
-								className="min-h-5 text-sm text-primary font-medium tabular-nums"
-								aria-live="polite"
-							>
-								{isRetryingNow
-									? t("screenMirror", "retryInProgress", {
-											attempt: retryAttempt || 1,
-											max: maxRetries,
-										})
-									: nextRetryAt
-										? t("screenMirror", "retryCountdown", {
-												seconds: retryInSeconds,
-												attempt: retryAttempt,
-												max: maxRetries,
-											})
-										: t("screenMirror", "retryInProgress", {
-												attempt: retryAttempt,
-												max: maxRetries,
-											})}
-							</p>
 							{onRetryNow && (
 								<button
 									type="button"
-									disabled={isRetryingNow}
+									disabled={isReconnecting}
 									className="btn btn-sm btn-primary gap-1.5 active:scale-95 transition-transform duration-150 disabled:opacity-80"
 									onPointerDown={(e) => e.stopPropagation()}
 									onTouchStart={(e) => e.stopPropagation()}
+									onKeyDown={(e) => e.stopPropagation()}
 									onClick={handleRetryNow}
 								>
 									<RefreshCw
 										size={14}
 										className={
-											isRetryingNow ? "motion-safe:animate-spin" : undefined
+											isReconnecting ? "motion-safe:animate-spin" : undefined
 										}
 									/>
 									{t("screenMirror", "retryNow")}
 								</button>
 							)}
+							<p
+								className="min-h-5 min-w-[14ch] text-center text-sm text-primary font-medium tabular-nums"
+								aria-live="polite"
+							>
+								{!isReconnecting &&
+									t("screenMirror", "retryCountdown", {
+										seconds: retryInSeconds,
+									})}
+							</p>
 						</div>
 					)}
 				</div>
