@@ -6,6 +6,7 @@ import path from "node:path"
 import { Readable } from "node:stream"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import {
+	closeFileShareEventClients,
 	type DirectoryItem,
 	handleFileBrowse,
 	handleFileDelete,
@@ -461,5 +462,19 @@ describe("file share event stream", () => {
 		expect(res.json()).toEqual({
 			error: "File not found on disk",
 		})
+	})
+
+	it("closes all active event streams and clears keep-alive timers on shutdown", async () => {
+		const res = connect()
+		expect(vi.getTimerCount()).toBe(1)
+
+		closeFileShareEventClients()
+
+		expect(res.ended).toBe(true)
+		expect(vi.getTimerCount()).toBe(0)
+
+		const beforeCount = res.events().length
+		await upload("after-close.txt")
+		expect(res.events()).toHaveLength(beforeCount)
 	})
 })
