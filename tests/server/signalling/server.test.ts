@@ -2,10 +2,16 @@ import type { IncomingMessage, ServerResponse } from "node:http"
 import { PassThrough } from "node:stream"
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest"
 
-const { saveServerConfig, updateConfig } = vi.hoisted(() => ({
-	saveServerConfig: vi.fn(),
-	updateConfig: vi.fn(),
-}))
+const { saveServerConfig, updateConfig, getInputHandler, handleInputMessage } =
+	vi.hoisted(() => {
+		const handleInputMessage = vi.fn(() => Promise.resolve())
+		return {
+			saveServerConfig: vi.fn(),
+			updateConfig: vi.fn(),
+			handleInputMessage,
+			getInputHandler: vi.fn(() => ({ handleMessage: handleInputMessage })),
+		}
+	})
 
 vi.mock("@/utils/logger.ts", () => ({
 	default: {
@@ -47,6 +53,7 @@ vi.mock("@/server/gstreamer/gstManager.ts", () => ({
 vi.mock("@/server/signalling/webRTC.ts", () => ({
 	WebRTCManager: class {
 		updateConfig = updateConfig
+		getInputHandler = getInputHandler
 		hasError() {
 			return false
 		}
@@ -84,6 +91,8 @@ describe("POST /api/config", () => {
 	beforeEach(() => {
 		saveServerConfig.mockClear()
 		updateConfig.mockClear()
+		getInputHandler.mockClear()
+		handleInputMessage.mockClear()
 	})
 
 	/** Sends a loopback POST /api/config and resolves with status and parsed JSON body. */
@@ -210,6 +219,70 @@ describe("POST /api/config", () => {
 				expect(saveServerConfig).not.toHaveBeenCalled()
 			},
 		)
+	})
+	/** Sends a loopback POST with a raw string body and resolves with status and parsed JSON body. */
+	function postRaw(
+		url: string,
+		rawBody: string,
+	): Promise<{
+		status: number
+		body: { ok?: boolean; error?: string; text?: string }
+	}> {
+		return new Promise((resolve) => {
+			const req = Object.assign(new PassThrough(), {
+				url,
+				method: "POST",
+				headers: { "content-type": "application/json" },
+				socket: { remoteAddress: "127.0.0.1" },
+			})
+			let status = 0
+			let raw = ""
+			const res = {
+				writeHead: (code: number) => {
+					status = code
+				},
+				end: (chunk?: string) => {
+					if (chunk) raw += chunk
+					resolve({
+						status,
+						body: raw
+							? (JSON.parse(raw) as {
+									ok?: boolean
+									error?: string
+									text?: string
+								})
+							: {},
+					})
+				},
+			}
+			handleApiRequest(
+				req as unknown as IncomingMessage,
+				res as unknown as ServerResponse,
+			)
+			req.end(rawBody)
+		})
+	}
+
+	describe("POST /api/clipboard/copy", () => {
+		it.each(["{bad json", "[]", "null"])(
+			"returns 400 on invalid JSON body %s without triggering copy",
+			async (rawBody) => {
+				const res = await postRaw("/api/clipboard/copy", rawBody)
+				expect(res).toEqual({
+					status: 400,
+					body: { ok: false, error: "Failed to copy clipboard" },
+				})
+				expect(getInputHandler).not.toHaveBeenCalled()
+				expect(handleInputMessage).not.toHaveBeenCalled()
+			},
+		)
+
+		it("still accepts an empty body and triggers copy", async () => {
+			const res = await postRaw("/api/clipboard/copy", "")
+			expect(res).toEqual({ status: 200, body: { ok: true, text: "" } })
+			expect(getInputHandler).toHaveBeenCalledWith(undefined)
+			expect(handleInputMessage).toHaveBeenCalledWith({ type: "copy" })
+		})
 	})
 })
 
