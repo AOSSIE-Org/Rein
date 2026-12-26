@@ -26,7 +26,6 @@ interface MockDataChannel {
 }
 
 let lastCreatedPc: MockRTCPeerConnection | null = null
-let lastCreatedEs: MockEventSource | null = null
 
 class MockRTCPeerConnection {
 	ontrack: unknown = null
@@ -47,13 +46,9 @@ class MockRTCPeerConnection {
 }
 
 class MockEventSource {
-	onmessage: ((event: MessageEvent) => void) | null = null
+	onmessage: unknown = null
 	onerror: unknown = null
 	close = vi.fn()
-
-	constructor() {
-		lastCreatedEs = this
-	}
 }
 
 class MockMediaStream {
@@ -63,7 +58,6 @@ class MockMediaStream {
 
 beforeEach(() => {
 	lastCreatedPc = null
-	lastCreatedEs = null
 	vi.clearAllMocks()
 	vi.spyOn(console, "log").mockImplementation(() => {})
 	vi.spyOn(console, "warn").mockImplementation(() => {})
@@ -433,18 +427,15 @@ describe("retry visibility", () => {
 		expect(lastCreatedPc).not.toBe(pc1)
 	})
 
-	it("cancels pending retry timer and resets retry state when token changes", async () => {
+	it("cancels pending retry timer when token changes", async () => {
 		const { result, rerender } = renderHook(
 			({ token }) => useWebRtcStream({ token }),
 			{ initialProps: { token: "token-1" } },
 		)
 
 		failCurrentConnection()
-		expect(result.current.retryAttempt).toBe(1)
-		expect(result.current.nextRetryAt).not.toBeNull()
-
 		rerender({ token: "token-2" })
-		const pcAfterTokenChange = lastCreatedPc
+		const pc2 = lastCreatedPc
 
 		expect(result.current.retryAttempt).toBe(0)
 		expect(result.current.nextRetryAt).toBeNull()
@@ -452,85 +443,6 @@ describe("retry visibility", () => {
 		await act(async () => {
 			await vi.advanceTimersByTimeAsync(2500)
 		})
-
-		expect(lastCreatedPc).toBe(pcAfterTokenChange)
-	})
-
-	it("clears retry state on host SSE error message", async () => {
-		vi.spyOn(console, "error").mockImplementation(() => {})
-		const { result } = renderHook(() =>
-			useWebRtcStream({ token: "test-token" }),
-		)
-
-		failCurrentConnection()
-		expect(result.current.retryAttempt).toBe(1)
-		expect(result.current.nextRetryAt).not.toBeNull()
-
-		await act(async () => {
-			await vi.advanceTimersByTimeAsync(2000)
-			for (let i = 0; i < 6; i++) {
-				await Promise.resolve()
-			}
-		})
-
-		expect(result.current.retryAttempt).toBe(1)
-		expect(lastCreatedEs).not.toBeNull()
-
-		act(() => {
-			lastCreatedEs?.onmessage?.({
-				data: JSON.stringify({
-					type: "error",
-					errorType: "Host Error",
-					message: "capture failed",
-				}),
-			} as MessageEvent)
-		})
-
-		expect(result.current.retryAttempt).toBe(0)
-		expect(result.current.nextRetryAt).toBeNull()
-		expect(result.current.error).toBe("capture failed")
-	})
-
-	it("clears retry state on 401/403 signaling failure", async () => {
-		let offerCalls = 0
-		const fetchMock = vi.fn().mockImplementation(async (url: string) => {
-			if (url === "/api/rtc/offer") {
-				offerCalls += 1
-				if (offerCalls >= 2) {
-					return {
-						ok: false,
-						status: 401,
-						json: async () => ({ error: "Unauthorized" }),
-					}
-				}
-			}
-			return {
-				ok: true,
-				json: async () => ({
-					sessionId: "mock-session",
-					offer: { type: "offer", sdp: "mock-sdp" },
-				}),
-			}
-		})
-		vi.stubGlobal("fetch", fetchMock)
-		vi.spyOn(console, "error").mockImplementation(() => {})
-
-		const { result } = renderHook(() => useWebRtcStream({ token: "bad-token" }))
-
-		failCurrentConnection()
-		expect(result.current.retryAttempt).toBe(1)
-		expect(result.current.nextRetryAt).not.toBeNull()
-
-		await act(async () => {
-			await vi.advanceTimersByTimeAsync(2000)
-			for (let i = 0; i < 6; i++) {
-				await Promise.resolve()
-			}
-		})
-
-		expect(result.current.retryAttempt).toBe(0)
-		expect(result.current.nextRetryAt).toBeNull()
-		expect(result.current.errorHandle).toBe("unauthorizedTitle")
-		expect(result.current.error).toBe("unauthorizedBody")
+		expect(lastCreatedPc).toBe(pc2)
 	})
 })

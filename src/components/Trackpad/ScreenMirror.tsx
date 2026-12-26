@@ -74,12 +74,9 @@ export const ScreenMirror = ({
 	const [, setTick] = useState(0)
 	const [isRetryingNow, setIsRetryingNow] = useState(false)
 	const [manualRetryPending, setManualRetryPending] = useState(false)
-	const [holdReconnectText, setHoldReconnectText] = useState(false)
 	const retryFeedbackTimerRef = useRef<ReturnType<typeof setTimeout> | null>(
 		null,
 	)
-	const holdTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
-	const prevNextRetryAtRef = useRef<number | null>(nextRetryAt)
 	const prevRetryAttemptRef = useRef<number>(retryAttempt)
 	const pointerTypeRef = useRef<string>("mouse")
 	const pausedRef = useRef(paused)
@@ -89,32 +86,6 @@ export const ScreenMirror = ({
 		const id = setInterval(() => setTick((n) => n + 1), 250)
 		return () => clearInterval(id)
 	}, [nextRetryAt])
-
-	useEffect(() => {
-		const prevNextRetryAt = prevNextRetryAtRef.current
-		prevNextRetryAtRef.current = nextRetryAt
-
-		if (trackActive || retryAttempt === 0) {
-			if (holdTimerRef.current) {
-				clearTimeout(holdTimerRef.current)
-				holdTimerRef.current = null
-			}
-			setHoldReconnectText(false)
-			return
-		}
-
-		// Hold the reconnecting state briefly so fast failures don't flicker back to the countdown.
-		if (prevNextRetryAt !== null && nextRetryAt === null) {
-			setHoldReconnectText(true)
-			if (holdTimerRef.current) {
-				clearTimeout(holdTimerRef.current)
-			}
-			holdTimerRef.current = setTimeout(() => {
-				holdTimerRef.current = null
-				setHoldReconnectText(false)
-			}, RETRY_FEEDBACK_MS)
-		}
-	}, [nextRetryAt, retryAttempt, trackActive])
 
 	useEffect(() => {
 		const prevRetryAttempt = prevRetryAttemptRef.current
@@ -135,9 +106,6 @@ export const ScreenMirror = ({
 			if (retryFeedbackTimerRef.current) {
 				clearTimeout(retryFeedbackTimerRef.current)
 			}
-			if (holdTimerRef.current) {
-				clearTimeout(holdTimerRef.current)
-			}
 		}
 	}, [])
 
@@ -148,11 +116,7 @@ export const ScreenMirror = ({
 	const showRetryStatus =
 		retryAttempt > 0 || isRetryingNow || manualRetryPending
 	const isReconnecting =
-		isRetryingNow ||
-		manualRetryPending ||
-		holdReconnectText ||
-		!nextRetryAt ||
-		retryInSeconds <= 0
+		isRetryingNow || manualRetryPending || !nextRetryAt || retryInSeconds <= 0
 
 	const handleRetryNow = (e: React.MouseEvent) => {
 		e.stopPropagation()

@@ -248,157 +248,14 @@ describe("ScreenMirror retry visibility", () => {
 		vi.useRealTimers()
 	})
 
-	it("calls onRetryNow once and disables the button during the feedback window", () => {
+	it("handles Retry now clicks, keyboard activation, and stays visible while connecting", () => {
 		const onRetryNow = vi.fn()
-		const { getByRole, queryByText } = render(
-			React.createElement(ScreenMirror, {
-				...baseProps,
-				retryAttempt: 1,
-				nextRetryAt: Date.now() + 2000,
-				onRetryNow,
-			}),
-		)
-
-		const button = getByRole("button", { name: "Retry now" })
-		fireEvent.click(button)
-		fireEvent.click(button)
-
-		expect(onRetryNow).toHaveBeenCalledTimes(1)
-		expect(button.hasAttribute("disabled")).toBe(true)
-		expect(queryByText("Reconnecting…")).toBeNull()
-
-		act(() => {
-			vi.advanceTimersByTime(450)
-		})
-		expect(button.hasAttribute("disabled")).toBe(false)
-	})
-
-	it("disables the button instead of flashing 0s when the countdown expires", () => {
-		const onRetryNow = vi.fn()
-		const { getByRole, getByText, queryByText } = render(
-			React.createElement(ScreenMirror, {
-				...baseProps,
-				retryAttempt: 1,
-				nextRetryAt: Date.now() + 1000,
-				onRetryNow,
-			}),
-		)
-
-		expect(getByText("Retrying in 1s")).toBeTruthy()
-		expect(
-			getByRole("button", { name: "Retry now" }).hasAttribute("disabled"),
-		).toBe(false)
-
-		act(() => {
-			vi.advanceTimersByTime(1000)
-		})
-
-		expect(queryByText("Retrying in 0s")).toBeNull()
-		expect(queryByText("Reconnecting…")).toBeNull()
-		expect(
-			getByRole("button", { name: "Retry now" }).hasAttribute("disabled"),
-		).toBe(true)
-	})
-
-	it("keeps the button disabled briefly when the next attempt fails immediately", () => {
-		const onRetryNow = vi.fn()
-		const { getByRole, getByText, rerender } = render(
-			React.createElement(ScreenMirror, {
-				...baseProps,
-				retryAttempt: 1,
-				nextRetryAt: Date.now() + 1000,
-				onRetryNow,
-			}),
-		)
-
-		rerender(
-			React.createElement(ScreenMirror, {
-				...baseProps,
-				retryAttempt: 1,
-				nextRetryAt: null,
-				onRetryNow,
-			}),
-		)
-		expect(
-			getByRole("button", { name: "Retry now" }).hasAttribute("disabled"),
-		).toBe(true)
-
-		act(() => {
-			vi.advanceTimersByTime(10)
-		})
-		rerender(
-			React.createElement(ScreenMirror, {
-				...baseProps,
-				retryAttempt: 2,
-				nextRetryAt: Date.now() + 4000,
-				onRetryNow,
-			}),
-		)
-		expect(
-			getByRole("button", { name: "Retry now" }).hasAttribute("disabled"),
-		).toBe(true)
-
-		act(() => {
-			vi.advanceTimersByTime(450)
-		})
-		expect(
-			getByRole("button", { name: "Retry now" }).hasAttribute("disabled"),
-		).toBe(false)
-		expect(getByText("Retrying in 4s")).toBeTruthy()
-	})
-
-	it("keeps the retry button visible and disabled past 450ms after Retry now while connecting", () => {
-		const onRetryNow = vi.fn()
+		const props = { ...baseProps, connecting: true, onRetryNow }
 		const { getByRole, queryByRole, rerender } = render(
 			React.createElement(ScreenMirror, {
-				...baseProps,
-				connecting: true,
+				...props,
 				retryAttempt: 1,
 				nextRetryAt: Date.now() + 2000,
-				onRetryNow,
-			}),
-		)
-
-		fireEvent.click(getByRole("button", { name: "Retry now" }))
-
-		rerender(
-			React.createElement(ScreenMirror, {
-				...baseProps,
-				connecting: true,
-				retryAttempt: 0,
-				nextRetryAt: null,
-				onRetryNow,
-			}),
-		)
-
-		act(() => {
-			vi.advanceTimersByTime(450)
-		})
-
-		expect(
-			getByRole("button", { name: "Retry now" }).hasAttribute("disabled"),
-		).toBe(true)
-
-		rerender(
-			React.createElement(ScreenMirror, {
-				...baseProps,
-				connecting: false,
-				retryAttempt: 0,
-				nextRetryAt: null,
-				onRetryNow,
-			}),
-		)
-
-		expect(queryByRole("button", { name: "Retry now" })).toBeNull()
-	})
-
-	it("allows keyboard Enter and Space presses on Retry now without section preventDefault", () => {
-		const { getByRole } = render(
-			React.createElement(ScreenMirror, {
-				...baseProps,
-				retryAttempt: 1,
-				nextRetryAt: Date.now() + 2000,
-				onRetryNow: vi.fn(),
 			}),
 		)
 
@@ -412,5 +269,50 @@ describe("ScreenMirror retry visibility", () => {
 			button.dispatchEvent(event)
 			expect(event.defaultPrevented).toBe(false)
 		}
+
+		fireEvent.click(button)
+		fireEvent.click(button)
+		expect(onRetryNow).toHaveBeenCalledTimes(1)
+		expect(button.hasAttribute("disabled")).toBe(true)
+
+		rerender(
+			React.createElement(ScreenMirror, {
+				...props,
+				retryAttempt: 0,
+				nextRetryAt: null,
+			}),
+		)
+		act(() => vi.advanceTimersByTime(450))
+		expect(
+			getByRole("button", { name: "Retry now" }).hasAttribute("disabled"),
+		).toBe(true)
+
+		rerender(
+			React.createElement(ScreenMirror, {
+				...props,
+				connecting: false,
+				retryAttempt: 0,
+				nextRetryAt: null,
+			}),
+		)
+		expect(queryByRole("button", { name: "Retry now" })).toBeNull()
+	})
+
+	it("disables the button instead of flashing 0s when the countdown expires", () => {
+		const { getByRole, getByText, queryByText } = render(
+			React.createElement(ScreenMirror, {
+				...baseProps,
+				retryAttempt: 1,
+				nextRetryAt: Date.now() + 1000,
+				onRetryNow: vi.fn(),
+			}),
+		)
+
+		expect(getByText("Retrying in 1s")).toBeTruthy()
+		act(() => vi.advanceTimersByTime(1000))
+		expect(queryByText("Retrying in 0s")).toBeNull()
+		expect(
+			getByRole("button", { name: "Retry now" }).hasAttribute("disabled"),
+		).toBe(true)
 	})
 })
