@@ -5,7 +5,6 @@
  * handling contact allocation, movement, release, and synchronization
  * while emitting the appropriate touch and tool events to a uinput device.
  */
-import type { UinputDevice } from "@imxade/inject/linux"
 import {
 	EV_ABS,
 	EV_KEY,
@@ -27,8 +26,13 @@ import {
 } from "./constants.ts"
 import type { TouchContact } from "../../types.ts"
 
+export interface TouchUinputDevice {
+	emit(type: number, code: number, value: number): void
+	sync(): void
+}
+
 export class LinuxTouch {
-	private device: UinputDevice
+	private device: TouchUinputDevice
 	// slot :tracking id
 	private slotTrackingIds: Int32Array
 	// sourceId :slot index
@@ -36,8 +40,10 @@ export class LinuxTouch {
 	private freeSlots: number[] = []
 	private nextTrackingId = 1
 	private activeContactCount = 0
+	private pendingToolButtons = false
+	private pendingSync = false
 
-	constructor(device: UinputDevice) {
+	constructor(device: TouchUinputDevice) {
 		this.device = device
 		this.slotTrackingIds = new Int32Array(MAX_CONTACTS).fill(
 			MT_TRACKING_ID_RELEASED,
@@ -50,89 +56,110 @@ export class LinuxTouch {
 	injectTouch(contacts: TouchContact[]): void {
 		if (contacts.length === 0) return
 
-		const releasedSourceIds: number[] = []
 		let slotChanged = -1
+		let emitted = false
 
 		for (const contact of contacts) {
 			if (contact.state === "up") {
-				this.liftContact(contact.id)
-				releasedSourceIds.push(contact.id)
+				const nextSlot = this.liftContact(contact.id, slotChanged)
+				if (nextSlot !== null) {
+					slotChanged = nextSlot
+					emitted = true
+				}
 				continue
 			}
 
 			let slot = this.contactSlotMap.get(contact.id)
 
 			if (slot === undefined) {
-				// New contact — allocate a slot
+				// New contact — allocate a slot and commit mapping only after tracking ID succeeds
 				const free = this.freeSlots.pop()
 				if (free === undefined) {
 					console.warn("[LinuxTouch] Max contacts reached")
 					continue
 				}
 				slot = free
+				const trackingId = (this.nextTrackingId % 0x7fffffff) + 1
+				try {
+					this.selectSlot(slot, slotChanged)
+					slotChanged = slot
+					this.device.emit(EV_ABS, ABS_MT_TRACKING_ID, trackingId)
+				} catch (err) {
+					this.freeSlots.push(slot)
+					throw err
+				}
+				this.nextTrackingId = trackingId
 				this.contactSlotMap.set(contact.id, slot)
-				this.nextTrackingId = (this.nextTrackingId % 0x7fffffff) + 1
-				this.slotTrackingIds[slot] = this.nextTrackingId
+				this.slotTrackingIds[slot] = trackingId
 				this.activeContactCount++
-
-				// Assign slot + tracking id
-				this.selectSlot(slot, slotChanged)
-				slotChanged = slot
-				this.device.emit(EV_ABS, ABS_MT_TRACKING_ID, this.nextTrackingId)
+				this.pendingToolButtons = true
+				this.pendingSync = true
 			} else if (slot !== slotChanged) {
 				this.selectSlot(slot, slotChanged)
 				slotChanged = slot
 			}
 
+			// Mark sync pending before partial position writes so a mid-contact throw can recover
+			this.pendingSync = true
 			this.device.emit(EV_ABS, ABS_MT_POSITION_X, Math.round(contact.x))
 			this.device.emit(EV_ABS, ABS_MT_POSITION_Y, Math.round(contact.y))
 			this.device.emit(EV_ABS, ABS_MT_PRESSURE, 128)
 			this.device.emit(EV_ABS, ABS_MT_TOUCH_MAJOR, 4)
+			emitted = true
 		}
 
-		// Update BTN_TOUCH / BTN_TOOL_* based on live contact count
-		this.emitToolButtons()
+		if (!emitted && !this.pendingToolButtons && !this.pendingSync) return
+
+		// Update BTN_TOUCH / BTN_TOOL_* based on live contact count when events were emitted or a prior emission failed
+		if (emitted || this.pendingToolButtons) {
+			this.emitToolButtons()
+		}
 		this.sync()
-
-		// Clean up released slots after sync
-		for (const id of releasedSourceIds) {
-			const slot = this.contactSlotMap.get(id)
-			if (slot !== undefined) {
-				this.contactSlotMap.delete(id)
-				this.freeSlots.push(slot)
-			}
-		}
 	}
 
 	releaseAll(): void {
-		if (this.contactSlotMap.size === 0) return
+		if (this.contactSlotMap.size === 0) {
+			if (this.pendingToolButtons) {
+				this.emitToolButtons()
+				this.sync()
+			} else if (this.pendingSync) {
+				this.sync()
+			}
+			return
+		}
 
 		for (const [, slot] of this.contactSlotMap) {
 			this.device.emit(EV_ABS, ABS_MT_SLOT, slot)
 			this.device.emit(EV_ABS, ABS_MT_TRACKING_ID, MT_TRACKING_ID_RELEASED)
 		}
 
-		this.device.emit(EV_KEY, BTN_TOUCH, KEY_RELEASE)
-		this.device.emit(EV_KEY, BTN_TOOL_FINGER, KEY_RELEASE)
-		this.sync()
-
+		this.activeContactCount = 0
 		this.contactSlotMap.clear()
 		this.slotTrackingIds.fill(MT_TRACKING_ID_RELEASED)
 		this.freeSlots = Array.from(
 			{ length: MAX_CONTACTS },
 			(_, i) => MAX_CONTACTS - 1 - i,
 		)
-		this.activeContactCount = 0
+
+		this.emitToolButtons()
+		this.sync()
 	}
 
-	private liftContact(sourceId: number): void {
+	private liftContact(sourceId: number, currentSlot: number): number | null {
 		const slot = this.contactSlotMap.get(sourceId)
-		if (slot === undefined) return
+		if (slot === undefined) return null
 
-		this.device.emit(EV_ABS, ABS_MT_SLOT, slot)
+		this.selectSlot(slot, currentSlot)
 		this.device.emit(EV_ABS, ABS_MT_TRACKING_ID, MT_TRACKING_ID_RELEASED)
 		this.slotTrackingIds[slot] = MT_TRACKING_ID_RELEASED
 		this.activeContactCount = Math.max(0, this.activeContactCount - 1)
+		// Mark button update and frame sync as pending before removing the mapping,
+		// so a failure later in the same contact loop can still recover on retry.
+		this.pendingToolButtons = true
+		this.pendingSync = true
+		this.contactSlotMap.delete(sourceId)
+		this.freeSlots.push(slot)
+		return slot
 	}
 
 	private selectSlot(slot: number, currentSlot: number): void {
@@ -142,6 +169,7 @@ export class LinuxTouch {
 	}
 
 	private emitToolButtons(): void {
+		this.pendingToolButtons = true
 		const n = this.activeContactCount
 		this.device.emit(EV_KEY, BTN_TOUCH, n > 0 ? KEY_PRESS : KEY_RELEASE)
 		this.device.emit(EV_KEY, BTN_TOOL_FINGER, n === 1 ? KEY_PRESS : KEY_RELEASE)
@@ -156,9 +184,12 @@ export class LinuxTouch {
 			n === 3 ? KEY_PRESS : KEY_RELEASE,
 		)
 		this.device.emit(EV_KEY, BTN_TOOL_QUADTAP, n >= 4 ? KEY_PRESS : KEY_RELEASE)
+		this.pendingToolButtons = false
 	}
 
 	private sync(): void {
+		this.pendingSync = true
 		this.device.sync()
+		this.pendingSync = false
 	}
 }
