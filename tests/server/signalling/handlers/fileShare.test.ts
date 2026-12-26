@@ -11,6 +11,7 @@ import {
 	handleFileDelete,
 	handleFileDownload,
 	handleFileEvents,
+	handleFileList,
 	handleFileUpload,
 	sortDirectoryItems,
 } from "@/server/signalling/handlers/fileShare.ts"
@@ -115,12 +116,13 @@ async function upload(name: string): Promise<string> {
 	return JSON.parse(res.body).fileId
 }
 
-function remove(fileId: string) {
+async function remove(fileId: string) {
 	const res = new FakeResponse()
-	handleFileDelete(
+	await handleFileDelete(
 		loopbackRequest(`/api/files?fileId=${fileId}`),
 		asResponse(res),
 	)
+	return res
 }
 
 describe("file-share HTTP handlers", () => {
@@ -356,7 +358,7 @@ describe("file share event stream", () => {
 		before.emit("close")
 
 		// While A is away, the file is deleted. A never sees file-deleted.
-		remove(gone)
+		await remove(gone)
 
 		// A reconnects.
 		const events = connect().events()
@@ -370,7 +372,7 @@ describe("file share event stream", () => {
 	it("keeps sending later changes as separate events after the snapshot", async () => {
 		const res = connect()
 		const added = await upload("late.txt")
-		remove(added)
+		await remove(added)
 
 		const types = res.events().map((e) => e.type)
 		expect(types).toEqual(["snapshot", "incoming-file", "file-deleted"])
@@ -461,5 +463,117 @@ describe("file share event stream", () => {
 		expect(res.json()).toEqual({
 			error: "File not found on disk",
 		})
+	})
+})
+
+describe("file share disk lifecycle & sanitization", () => {
+	afterEach(() => {
+		vi.restoreAllMocks()
+	})
+
+	it("sanitizes Content-Type with control characters and cleans up failed upload dirs", async () => {
+		const localTempDir = await fs.promises.mkdtemp(
+			path.join(os.tmpdir(), "rein-fileshare-test-"),
+		)
+		tempDir = localTempDir
+		try {
+			const boundary = "X-CTRL"
+			const body = Buffer.from(
+				`--${boundary}\r\nContent-Disposition: form-data; name="file"; filename="ctrl.txt"\r\nContent-Type: text/plain\u0001\r\n\r\nhello\r\n--${boundary}--\r\n`,
+			)
+			const req = Readable.from([body]) as unknown as IncomingMessage
+			Object.assign(req, {
+				url: "/api/files/upload",
+				headers: {
+					host: "localhost",
+					"content-type": `multipart/form-data; boundary=${boundary}`,
+				},
+				socket: { remoteAddress: "127.0.0.1" },
+			})
+			const uploadRes = new FakeResponse()
+			await handleFileUpload(req, asResponse(uploadRes), "phone")
+			expect(uploadRes.statusCode).toBe(200)
+			const { fileId } = uploadRes.json() as { fileId: string }
+
+			// Verify stored mimeType was sanitized
+			const listRes = new FakeResponse()
+			handleFileList(loopbackRequest("/api/files/list"), asResponse(listRes))
+			const listed = (
+				listRes.json().files as Array<{ id: string; mimeType: string }>
+			).find((f) => f.id === fileId)
+			expect(listed?.mimeType).toBe("application/octet-stream")
+
+			// Clean up uploaded file and verify UUID directory is removed
+			const delRes = await remove(fileId)
+			expect(delRes.statusCode).toBe(200)
+			expect(fs.existsSync(path.join(localTempDir, fileId))).toBe(false)
+
+			// Failed writeFile (even after creating a partial file) cleans up file + UUID directory
+			const writeSpy = vi
+				.spyOn(fs.promises, "writeFile")
+				.mockImplementationOnce(async (targetPath) => {
+					await fs.promises.appendFile(String(targetPath), "partial")
+					throw Object.assign(new Error("EFBIG"), { code: "EFBIG" })
+				})
+			const failRes = new FakeResponse()
+			await handleFileUpload(
+				multipartUpload("fail.txt"),
+				asResponse(failRes),
+				"phone",
+			)
+			writeSpy.mockRestore()
+			expect(failRes.statusCode).toBe(400)
+			expect(failRes.json()).toEqual(
+				expect.objectContaining({
+					ok: false,
+					error: expect.stringContaining("EFBIG"),
+				}),
+			)
+			const remaining = await fs.promises.readdir(localTempDir)
+			expect(remaining).toEqual([])
+		} finally {
+			tempDir = ""
+			await fs.promises.rm(localTempDir, { recursive: true, force: true })
+		}
+	})
+
+	it("cleans up UUID directory after ENOENT and retains record on unlink failure", async () => {
+		const localTempDir = await fs.promises.mkdtemp(
+			path.join(os.tmpdir(), "rein-fileshare-del-"),
+		)
+		tempDir = localTempDir
+		try {
+			// ENOENT on already-removed file still prunes the empty UUID directory
+			const id1 = await upload("already-gone.txt")
+			const uuidDir1 = path.join(localTempDir, id1)
+			await fs.promises.unlink(path.join(uuidDir1, "already-gone.txt"))
+			const res1 = await remove(id1)
+			expect(res1.statusCode).toBe(200)
+			expect(fs.existsSync(uuidDir1)).toBe(false)
+
+			// Non-ENOENT unlink error retains metadata and returns 500
+			const id2 = await upload("locked.txt")
+			const unlinkSpy = vi
+				.spyOn(fs.promises, "unlink")
+				.mockRejectedValueOnce(
+					Object.assign(new Error("EACCES"), { code: "EACCES" }),
+				)
+			const res2 = await remove(id2)
+			unlinkSpy.mockRestore()
+			expect(res2.statusCode).toBe(500)
+			const listRes = new FakeResponse()
+			handleFileList(loopbackRequest("/api/files/list"), asResponse(listRes))
+			expect(
+				(listRes.json().files as Array<{ id: string }>).some(
+					(f) => f.id === id2,
+				),
+			).toBe(true)
+
+			// Clean up id2
+			await remove(id2)
+		} finally {
+			tempDir = ""
+			await fs.promises.rm(localTempDir, { recursive: true, force: true })
+		}
 	})
 })
