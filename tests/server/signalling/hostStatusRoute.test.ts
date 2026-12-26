@@ -3,7 +3,9 @@ import { PassThrough } from "node:stream"
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest"
 import { attachSignalingRoutes } from "@/server/signalling/server.ts"
 
-const { saveServerConfig } = vi.hoisted(() => ({ saveServerConfig: vi.fn() }))
+const { probeInputInjector } = vi.hoisted(() => ({
+	probeInputInjector: vi.fn(),
+}))
 
 vi.mock("@/utils/logger.ts", () => ({
 	default: {
@@ -17,7 +19,7 @@ vi.mock("@/utils/logger.ts", () => ({
 
 vi.mock("@/utils/configHelper.ts", () => ({
 	loadServerConfig: () => ({ frontendPort: 3000 }),
-	saveServerConfig,
+	saveServerConfig: vi.fn(),
 	getUploadDir: () => "uploads",
 }))
 
@@ -56,7 +58,7 @@ vi.mock("@/server/signalling/webRTC.ts", () => ({
 }))
 
 vi.mock("@/server/InputHandler.ts", () => ({
-	probeInputInjector: () => ({ ok: true }),
+	probeInputInjector,
 	clearInputInjectorProbeCache: () => {},
 }))
 
@@ -68,7 +70,16 @@ vi.mock("@/server/clipboard.ts", () => ({
 type ApiHandler = (req: IncomingMessage, res: ServerResponse) => void
 let handleApiRequest: ApiHandler
 
+interface StatusBody {
+	healthy: boolean
+	checks: {
+		inputDevice: Record<string, unknown>
+		gamepad?: { ok: boolean; error?: string }
+	}
+}
+
 beforeAll(() => {
+	probeInputInjector.mockReturnValue({ ok: true })
 	attachSignalingRoutes({
 		middlewares: {
 			use: (fn: ApiHandler) => {
@@ -79,44 +90,60 @@ beforeAll(() => {
 })
 
 beforeEach(() => {
-	saveServerConfig.mockClear()
+	probeInputInjector.mockReset()
 })
 
-/** Sends a loopback POST /api/config and resolves with the status code. */
-function postConfig(body: unknown): Promise<number> {
+/** Sends a loopback GET /api/host/status and resolves with the parsed body. */
+function getStatus(): Promise<StatusBody> {
 	return new Promise((resolve) => {
 		const req = Object.assign(new PassThrough(), {
-			url: "/api/config",
-			method: "POST",
-			headers: { "content-type": "application/json" },
+			url: "/api/host/status",
+			method: "GET",
+			headers: {},
 			socket: { remoteAddress: "127.0.0.1" },
 		})
-		let status = 0
 		const res = {
-			writeHead: (code: number) => {
-				status = code
-			},
-			end: () => resolve(status),
+			writeHead: () => {},
+			end: (payload: string) => resolve(JSON.parse(payload)),
 		}
 		handleApiRequest(
 			req as unknown as IncomingMessage,
 			res as unknown as ServerResponse,
 		)
-		req.end(JSON.stringify(body))
+		req.end()
 	})
 }
 
-describe("POST /api/config frontendPort", () => {
-	it("saves a valid port", async () => {
-		expect(await postConfig({ frontendPort: 3005 })).toBe(200)
-		expect(saveServerConfig).toHaveBeenCalledWith({ frontendPort: 3005 })
+describe("GET /api/host/status gamepad check", () => {
+	it("reports a failed gamepad without touching inputDevice", async () => {
+		probeInputInjector.mockReturnValue({
+			ok: true,
+			gamepad: { ok: false, error: "Install the ViGEmBus driver" },
+		})
+		const body = await getStatus()
+		expect(body.checks.gamepad).toEqual({
+			ok: false,
+			error: "Install the ViGEmBus driver",
+		})
+		expect(body.checks.inputDevice).toEqual({ ok: true })
+		expect("gamepad" in body.checks.inputDevice).toBe(false)
 	})
 
-	it.each([0, 65536, 3000.5, "3005", null])(
-		"ignores an invalid port: %s",
-		async (frontendPort) => {
-			expect(await postConfig({ frontendPort })).toBe(200)
-			expect(saveServerConfig).not.toHaveBeenCalled()
-		},
-	)
+	it("leaves healthy unchanged when the gamepad is missing", async () => {
+		probeInputInjector.mockReturnValue({ ok: true, gamepad: { ok: true } })
+		const working = await getStatus()
+		probeInputInjector.mockReturnValue({
+			ok: true,
+			gamepad: { ok: false, error: "Install the ViGEmBus driver" },
+		})
+		const failing = await getStatus()
+		expect(failing.healthy).toBe(working.healthy)
+		expect(failing.healthy).toBe(true)
+	})
+
+	it("omits checks.gamepad when the probe has no gamepad result", async () => {
+		probeInputInjector.mockReturnValue({ ok: true })
+		const body = await getStatus()
+		expect("gamepad" in body.checks).toBe(false)
+	})
 })

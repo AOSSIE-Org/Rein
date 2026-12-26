@@ -1,6 +1,7 @@
 import type React from "react"
 import { useState } from "react"
 import { t } from "@/utils/i18n"
+import { activationHandlers } from "./activationHandlers"
 import {
 	ArrowDown,
 	ArrowLeft,
@@ -223,21 +224,24 @@ export const ExtraKeys: React.FC<ExtraKeysProps> = ({
 		type?: string
 		label?: string
 		action?: () => void
-	}) => (
-		<button
-			type="button"
-			key={k.key}
-			className={`h-10 w-full rounded-xl ${getBtnClass(k.type)} flex items-center justify-center p-0 text-xs font-semibold hover:brightness-110 active:scale-95 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--os-pink) transition-all duration-100 cursor-pointer`}
-			onPointerDown={(e) => {
-				e.preventDefault()
-				if (k.action) k.action()
-				else if (k.key) sendKey(k.key)
-			}}
-			aria-label={k.label || k.key}
-		>
-			{k.icon || k.label || k.key}
-		</button>
-	)
+	}) => {
+		const trigger = () => {
+			if (k.action) k.action()
+			else if (k.key) sendKey(k.key)
+		}
+
+		return (
+			<button
+				type="button"
+				key={k.key}
+				className={`h-10 w-full rounded-xl ${getBtnClass(k.type)} flex items-center justify-center p-0 text-xs font-semibold hover:brightness-110 active:scale-95 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--os-pink) transition-all duration-100 cursor-pointer`}
+				{...activationHandlers(trigger)}
+				aria-label={k.label || k.key}
+			>
+				{k.icon || k.label || k.key}
+			</button>
+		)
+	}
 	const verticalGroupLabels = ["Media", "Keys", "Navigation", "Function"]
 	if (orientation === "vertical") {
 		return (

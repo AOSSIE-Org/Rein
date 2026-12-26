@@ -1,10 +1,17 @@
-<img width="1915" height="718" alt="Rein remote desktop banner showing desktop host and mobile browser client" src="https://github.com/user-attachments/assets/f1560464-bd32-455b-b5a5-a8bfdb76e1f4" />
 
-# What's Rein
+# Rein
 
 Rein is a **cross-platform remote desktop tool** with a browser-based client for both **touchscreen** and non-touch devices. The desktop server runs on supported host platforms, while clients connect through a web browser over your local network without installing separate client applications.
 
 Rein provides screen mirroring, mouse and keyboard control, touch gestures, a virtual gamepad, clipboard copy and paste, and file sharing through a browser-based interface.
+
+## Showcase :
+
+<div align="center">
+
+https://github.com/user-attachments/assets/7639862a-d6a9-4fb0-8632-67f671166449
+
+</div>
 
 ## Platform Support
 
@@ -157,7 +164,7 @@ Rein uses **WebRTC** for real-time communication instead of implementing a custo
 >
 > Rein uses a virtual input device (`/dev/uinput`) for keyboard and mouse injection.
 >
-> On Wayland, screen capture requires a working PipeWire + XDG Desktop Portal setup (typically provided by your desktop environment).
+> On Wayland, screen capture requires a working PipeWire + XDG Desktop Portal setup (typically provided by your desktop environment). GStreamer also needs its PipeWire plugin installed — see Prerequisites: GStreamer for the package name for your distribution.
 >
 > Your user must also have permission to access `/dev/uinput`. A recommended setup is:
 >
@@ -178,6 +185,9 @@ Rein uses **WebRTC** for real-time communication instead of implementing a custo
 >
 > You can verify access with:
 >
+
+
+
 > ```bash
 > ls -l /dev/uinput
 > ```
@@ -209,7 +219,8 @@ sudo apt-get install -y \
   gstreamer1.0-plugins-good \
   gstreamer1.0-plugins-bad \
   gstreamer1.0-plugins-ugly \
-  gstreamer1.0-libav
+  gstreamer1.0-libav \
+  gstreamer1.0-pipewire
 ```
 
 **Linux (Arch / Manjaro)**
@@ -221,7 +232,8 @@ sudo pacman -S --needed \
   gst-plugins-good \
   gst-plugins-bad \
   gst-plugins-ugly \
-  gst-libav
+  gst-libav \
+  gst-plugin-pipewire
 ```
 
 **Linux (Fedora / RHEL)**
@@ -233,7 +245,8 @@ sudo dnf install -y \
   gstreamer1-plugins-good \
   gstreamer1-plugins-bad-free \
   gstreamer1-plugins-ugly \
-  gstreamer1-libav
+  gstreamer1-libav \
+  pipewire-gstreamer
 ```
 
 **Linux (NixOS)**
@@ -247,6 +260,7 @@ gst_all_1.gst-plugins-good
 gst_all_1.gst-plugins-bad
 gst_all_1.gst-plugins-ugly
 gst_all_1.gst-libav
+pipewire
 ```
 
 Or use the provided `shell.nix` directly:
@@ -268,6 +282,8 @@ gst-launch-1.0 --version
 ```
 
 ### Quick Start
+
+You need [Node.js](https://nodejs.org/) v22.12.0 or later (required by the project dependencies) and npm (comes with Node.js). Contributors are expected to have access to both Windows and Linux (on bare metal or in a VM) for cross-platform validation.
 
 1. Install GStreamer for your platform (see [Prerequisites: GStreamer](#prerequisites-gstreamer) above).
 
@@ -367,3 +383,47 @@ The architecture separates the browser-based client from the host-side services,
 For a deeper look at the architecture, communication flow, WebRTC,
 screen capture, input handling, and platform-specific implementation,
 see the **[Rein Wiki](../../wiki)**.
+
+---
+
+## Contributing
+
+Please read the [AOSSIE contribution guide](./CONTRIBUTING.md). Rein adds these rules:
+
+**Platform scope:** Windows and Linux are the supported host platforms. Limit issues and pull requests to supported host platforms and the browser client.
+
+### Tests and Code Style
+
+Rein uses Vitest for tests and [Biome](https://biomejs.dev/) for formatting and linting. Before submitting a PR:
+
+```bash
+npm run test       # run tests
+npm run typecheck  # type-check (tsc --noEmit)
+npm run check      # format & lint
+npm run check:fix  # auto-fix formatting & linting issues
+```
+
+- **Priority:** simplicity, modularity, and realtime behavior (i.e. failure over delay).
+- Avoid hardcoded values.
+- Maintain type safety; avoid `any` when possible.
+- If your PR adds a new feature or behavior, add it to the functionality checklist in the PR template.
+
+### Issue Assignment
+
+- One contributor per issue, unless labeled `Open to All` or specified otherwise.
+- Do not ask for assignment. If an issue has no PR activity for 2+ days, and you have the clarity to handle it, share your approach under the issue and begin.
+- Authors can immediately start working on the issues they open.
+- Avoid working on issues assigned to someone, even if they are inactive.
+- Check for existing PRs before starting, as some PRs don't mention the related issue.
+- Check pinned issues for issues needing immediate attention.
+- Avoid working on issues labeled as "questions" unless there is a justified urgent need.
+- Locked issues are mainly for GSoC, aiming for working prototypes before going ahead with a defined approach. Share the prototype/video in the Discord channel for feedback.
+- Mark duplicate issues and PRs, and reference the original ones.
+
+### AI Use
+
+- Understand the project beyond what an LLM can provide. PR count matters less than real understanding. Do not let LLMs define the "how".
+- Avoid LLM-suggested bounties.
+- Be careful when addressing changes suggested by CodeRabbit, as they can be problematic.
+
+We are looking for long-term maintainers, not just GSoC participants. Initiative and the ability to guide others matter.

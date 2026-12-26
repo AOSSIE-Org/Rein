@@ -10,6 +10,11 @@ const DAY = 24 * 60 * 60 * 1000
 const fsState = vi.hoisted(() => ({
 	active: 0,
 	snapshots: [] as string[],
+	writeTargets: [] as string[],
+	writeModes: [] as (number | string | undefined)[],
+	unlinkedTargets: [] as string[],
+	failNextWriteFile: false,
+	failNextRename: false,
 	gate: null as Promise<void> | null,
 }))
 
@@ -26,11 +31,41 @@ vi.mock("node:fs/promises", async (importOriginal) => {
 		},
 		writeFile: async (...args: Parameters<typeof actual.writeFile>) => {
 			fsState.snapshots.push(String(args[1]))
+			fsState.writeTargets.push(String(args[0]))
+			const opts = args[2]
+			fsState.writeModes.push(
+				typeof opts === "object" && opts !== null ? opts.mode : undefined,
+			)
 			try {
 				await actual.writeFile(...args)
+				if (fsState.failNextWriteFile) {
+					fsState.failNextWriteFile = false
+					throw new Error("Simulated writeFile failure")
+				}
 				const gate = fsState.gate
 				fsState.gate = null
 				if (gate) await gate
+			} catch (e) {
+				fsState.active--
+				throw e
+			}
+		},
+		rename: async (...args: Parameters<typeof actual.rename>) => {
+			try {
+				if (fsState.failNextRename) {
+					fsState.failNextRename = false
+					throw new Error("Simulated rename failure")
+				}
+				await actual.rename(...args)
+			} finally {
+				fsState.active--
+			}
+		},
+		unlink: async (...args: Parameters<typeof actual.unlink>) => {
+			fsState.active++
+			fsState.unlinkedTargets.push(String(args[0]))
+			try {
+				await actual.unlink(...args)
 			} finally {
 				fsState.active--
 			}
@@ -46,6 +81,11 @@ describe("tokenStore", () => {
 		process.env.REIN_DATA_DIR = dir
 		fsState.active = 0
 		fsState.snapshots = []
+		fsState.writeTargets = []
+		fsState.writeModes = []
+		fsState.unlinkedTargets = []
+		fsState.failNextWriteFile = false
+		fsState.failNextRename = false
 		fsState.gate = null
 		vi.resetModules()
 	})
@@ -64,6 +104,19 @@ describe("tokenStore", () => {
 		JSON.parse(fs.readFileSync(path.join(dir, "tokens.json"), "utf-8")) as {
 			token: string
 		}[]
+	const seedTokens = (tokenList: string[]) => {
+		const now = Date.now()
+		fs.writeFileSync(
+			path.join(dir, "tokens.json"),
+			JSON.stringify(
+				tokenList.map((token) => ({
+					token,
+					createdAt: now,
+					lastUsed: now,
+				})),
+			),
+		)
+	}
 
 	it("starts empty and creates a token on demand", async () => {
 		const store = await load()
@@ -82,6 +135,14 @@ describe("tokenStore", () => {
 		expect(store.isKnownToken(`${token.slice(0, -1)}x`)).toBe(false)
 		expect(store.isKnownToken("short")).toBe(false)
 		expect(store.isKnownToken("")).toBe(false)
+	})
+
+	it("compares tokens of any length or encoding", async () => {
+		const store = await load()
+		store.storeToken("tökén-ünicode")
+		expect(store.isKnownToken("tökén-ünicode")).toBe(true)
+		expect(store.isKnownToken("token-unicode")).toBe(false)
+		expect(store.isKnownToken("x".repeat(10_000))).toBe(false)
 	})
 
 	it("does not duplicate a token that is stored twice", async () => {
@@ -168,4 +229,56 @@ describe("tokenStore", () => {
 		expect(tokens(fsState.snapshots[0])).toEqual(["a"])
 		expect(tokens(fsState.snapshots[1])).toEqual(["a", "b"])
 	})
+
+	it("writes atomically via a mode 0o600 temp file and cleans it up", async () => {
+		const store = await load()
+		store.storeToken("secret-token")
+		await settled()
+
+		expect(fsState.writeTargets).toHaveLength(1)
+		expect(fsState.writeTargets[0]).toMatch(/tokens\.json\..+\.tmp$/)
+		expect(fsState.writeModes[0]).toBe(0o600)
+		expect(fs.readdirSync(dir)).toEqual(["tokens.json"])
+		expect(readSaved()).toHaveLength(1)
+	})
+
+	it.each([
+		[
+			"writeFile",
+			() => {
+				fsState.failNextWriteFile = true
+			},
+		],
+		[
+			"rename",
+			() => {
+				fsState.failNextRename = true
+			},
+		],
+	])(
+		"preserves tokens.json, cleans up tmpFile on %s failure, and recovers on next save",
+		async (_stage, triggerFailure) => {
+			seedTokens(["seeded-token"])
+			const store = await load()
+
+			triggerFailure()
+			store.storeToken("failed-token")
+			await settled()
+
+			expect(fsState.unlinkedTargets).toHaveLength(1)
+			expect(fsState.unlinkedTargets[0]).toBe(fsState.writeTargets[0])
+			expect(fs.readdirSync(dir)).toEqual(["tokens.json"])
+			expect(readSaved().map((t) => t.token)).toEqual(["seeded-token"])
+
+			store.storeToken("recovered-token")
+			await settled()
+
+			expect(fs.readdirSync(dir)).toEqual(["tokens.json"])
+			expect(readSaved().map((t) => t.token)).toEqual([
+				"seeded-token",
+				"failed-token",
+				"recovered-token",
+			])
+		},
+	)
 })

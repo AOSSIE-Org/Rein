@@ -50,7 +50,7 @@ function makeRequest(url: string, body?: string): IncomingMessage {
 function makeMalformedRequest(): IncomingMessage {
 	return Object.assign(new EventEmitter(), {
 		url: "http://[",
-		headers: { host: "[" },
+		headers: { host: "localhost" },
 		socket: { remoteAddress: "192.0.2.10" },
 	}) as unknown as IncomingMessage
 }

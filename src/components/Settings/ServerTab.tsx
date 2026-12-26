@@ -1,7 +1,7 @@
-﻿import { useEffect, useRef, useState } from "react"
+import { useEffect, useRef, useState } from "react"
 import { Check, TriangleAlert } from "lucide-react"
 import { APP_CONFIG } from "../../config"
-import { getAuthHeaders } from "../../utils/net"
+import { getAuthHeaders } from "../../utils/authHeaders"
 import { t } from "../../utils/i18n"
 
 export type StreamQuality = "performance" | "intermediate" | "quality"
@@ -275,16 +275,15 @@ export function ServerTab({ ip, setIp, authToken }: ServerTabProps) {
 					id="server-ip-input"
 					type="text"
 					placeholder="192.168.1.X"
+					aria-describedby="server-ip-help"
 					className="input w-full rounded-xl border-0 bg-(--os-recessed) text-(--os-text) placeholder:text-(--os-muted)"
 					value={ip}
 					onChange={(e) => setIp(e.target.value)}
 				/>
 
-				<label className="label" htmlFor="server-ip-input">
-					<span className="label-text-alt opacity-50">
-						{t("serverTab", "lanIpHelp")}
-					</span>
-				</label>
+				<p id="server-ip-help" className="mt-1 text-xs opacity-50">
+					{t("serverTab", "lanIpHelp")}
+				</p>
 			</div>
 			<div className="flex items-center gap-2.5 rounded-xl bg-(--os-surface-2) px-3.5 py-2.5 text-xs text-(--os-muted)">
 				<TriangleAlert className="w-4 h-4 text-warning shrink-0" />
@@ -325,11 +324,15 @@ export function ServerTab({ ip, setIp, authToken }: ServerTabProps) {
 					id="upload-dir-input"
 					type="text"
 					placeholder={t("serverTab", "sharedDirectoryPlaceholder")}
+					aria-describedby="upload-dir-help"
 					className="input w-full rounded-xl border-0 bg-(--os-recessed) text-(--os-text) placeholder:text-(--os-muted)"
 					value={uploadDir}
 					onChange={(e) => setUploadDir(e.target.value)}
 				/>
-				<p className="mt-1.5 text-xs text-base-content/60 whitespace-normal break-words">
+				<p
+					id="upload-dir-help"
+					className="mt-1.5 text-xs text-(--os-muted) whitespace-normal break-words"
+				>
 					{t("serverTab", "sharedDirectoryHelp")}
 				</p>
 			</div>

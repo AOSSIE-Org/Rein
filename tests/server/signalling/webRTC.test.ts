@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
-import { WebRTCManager } from "@/server/signalling/webRTC.ts"
+import type { ClientSession } from "@/server/signalling/handlers/sessionStore.ts"
 
 const HANDSHAKE_TIMEOUT_MS = 30_000
 
@@ -89,19 +89,65 @@ vi.mock("werift", () => {
 	return { RTCPeerConnection, MediaStreamTrack, RTCRtpCodecParameters }
 })
 
+const { WebRTCManager } = await import("@/server/signalling/webRTC.ts")
+
+function addSession(manager: InstanceType<typeof WebRTCManager>, id: string) {
+	const updateConfig = vi.fn()
+	const clients = (
+		manager as unknown as { clients: Map<string, ClientSession> }
+	).clients
+	clients.set(id, {
+		inputHandler: { updateConfig },
+	} as unknown as ClientSession)
+	return updateConfig
+}
+
 type FakePeer = { connect(): void; close(): void }
 
 const timeoutWarning = (sessionId: string) =>
 	`WebRTC handshake timed out for session: ${sessionId}`
 
-async function openSession(manager: WebRTCManager) {
+async function openSession(manager: InstanceType<typeof WebRTCManager>) {
 	const offer = await manager.handleOffer("127.0.0.1", undefined, null)
 	if (!offer.ok) throw new Error("offer was rejected")
 	return { sessionId: offer.sessionId, peer: peers.at(-1) as FakePeer }
 }
 
+describe("WebRTCManager.updateConfig", () => {
+	it("updates only the given session", () => {
+		const manager = new WebRTCManager()
+		const a = addSession(manager, "a")
+		const b = addSession(manager, "b")
+
+		manager.updateConfig({ sensitivity: 0.5 }, "b")
+
+		expect(a).not.toHaveBeenCalled()
+		expect(b).toHaveBeenCalledWith({ sensitivity: 0.5 })
+	})
+
+	it("does not fall back to every session for an empty sessionId", () => {
+		const manager = new WebRTCManager()
+		const a = addSession(manager, "a")
+
+		manager.updateConfig({ sensitivity: 0.5 }, "")
+
+		expect(a).not.toHaveBeenCalled()
+	})
+
+	it("updates every session when no sessionId is given", () => {
+		const manager = new WebRTCManager()
+		const a = addSession(manager, "a")
+		const b = addSession(manager, "b")
+
+		manager.updateConfig({ invertScroll: true })
+
+		expect(a).toHaveBeenCalledWith({ invertScroll: true })
+		expect(b).toHaveBeenCalledWith({ invertScroll: true })
+	})
+})
+
 describe("WebRTCManager handshake watchdog", () => {
-	let manager: WebRTCManager
+	let manager: InstanceType<typeof WebRTCManager>
 
 	beforeEach(() => {
 		vi.useFakeTimers()

@@ -2,7 +2,7 @@ import os from "node:os"
 
 import crypto from "node:crypto"
 import fs from "node:fs"
-import { mkdir, writeFile } from "node:fs/promises"
+import { mkdir, rename, unlink, writeFile } from "node:fs/promises"
 import path from "node:path"
 
 interface TokenEntry {
@@ -67,15 +67,20 @@ async function save(force = false): Promise<void> {
 		return
 	}
 
+	const tmpFile = `${TOKENS_FILE}.${process.pid}.${crypto.randomUUID()}.tmp`
 	isSaving = true
 	try {
 		await mkdir(DATA_DIR, { recursive: true })
-		await writeFile(TOKENS_FILE, JSON.stringify(tokens, null, 2), {
+		// Write to a fresh temp file so mode 0o600 is always applied on POSIX,
+		// then rename atomically to replace any existing tokens.json.
+		await writeFile(tmpFile, JSON.stringify(tokens, null, 2), {
 			encoding: "utf-8",
-			mode: 0o600, // Restricted to owner only
+			mode: 0o600,
 		})
+		await rename(tmpFile, TOKENS_FILE)
 		lastSaveTime = now
 	} catch (e) {
+		await unlink(tmpFile).catch(() => {})
 		console.error("Failed to persist tokens:", e)
 	} finally {
 		isSaving = false
@@ -93,14 +98,18 @@ function purgeExpired(): void {
 	if (tokens.length !== before) save(true)
 }
 
-/** Constant-time string comparison to prevent timing attacks. */
+/**
+ * Constant-time string comparison to prevent timing attacks.
+ *
+ * Both sides are hashed to a fixed-size digest first: comparing the strings
+ * directly would need a length check, and returning early on a length
+ * mismatch does the same work for every wrong-length guess while doing more
+ * for a right-length one, which leaks the token length through timing.
+ */
 function timingSafeEqual(a: string, b: string): boolean {
-	if (a.length !== b.length) return false
-	try {
-		return crypto.timingSafeEqual(Buffer.from(a), Buffer.from(b))
-	} catch {
-		return false
-	}
+	const digestA = crypto.createHash("sha256").update(a, "utf8").digest()
+	const digestB = crypto.createHash("sha256").update(b, "utf8").digest()
+	return crypto.timingSafeEqual(digestA, digestB)
 }
 
 /**
