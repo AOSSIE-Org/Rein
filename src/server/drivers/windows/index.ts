@@ -49,9 +49,9 @@ export class WindowsInputInjector {
 	}
 
 	// ---- Mouse ----
-	injectMouseMove(dx: number, dy: number): void {
-		if (dx === 0 && dy === 0) return
-		sendInput([
+	injectMouseMove(dx: number, dy: number): "ok" {
+		if (dx === 0 && dy === 0) return "ok"
+		const sent = sendInput([
 			{
 				type: INPUT_MOUSE,
 				u: {
@@ -64,6 +64,8 @@ export class WindowsInputInjector {
 				},
 			},
 		])
+		if (sent !== 1) throw new Error("SendInput rejected mouse movement")
+		return "ok"
 	}
 
 	// Teleports the cursor to an absolute screen position.
@@ -71,7 +73,7 @@ export class WindowsInputInjector {
 	injectMouseAbsolute(x: number, y: number): void {
 		const absX = Math.round((x / this.config.screenWidth) * 65535)
 		const absY = Math.round((y / this.config.screenHeight) * 65535)
-		sendInput([
+		const sent = sendInput([
 			{
 				type: INPUT_MOUSE,
 				u: {
@@ -84,6 +86,7 @@ export class WindowsInputInjector {
 				},
 			},
 		])
+		if (sent !== 1) throw new Error("SendInput rejected absolute movement")
 	}
 
 	injectMouseButton(

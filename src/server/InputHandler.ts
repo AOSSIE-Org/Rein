@@ -19,18 +19,34 @@ import {
 	ZOOM_IDLE_RESET_MS,
 	ZOOM_SCALE,
 } from "./constants.ts"
-import type { InputConfig, InputMessage, PlatformInjector } from "./types.ts"
+import type {
+	InputConfig,
+	InputMessage,
+	MouseMoveResult,
+	PlatformInjector,
+} from "./types.ts"
 
 const VALID_BUTTONS = ["left", "right", "middle"] as const
 type MouseButton = (typeof VALID_BUTTONS)[number]
+type MoveBatch = {
+	dx: number
+	dy: number
+	remainderX: bigint
+	remainderY: bigint
+}
 
 export class InputHandler {
 	private injector: PlatformInjector
+	private destroyed = false
 	private platform: "win32" | "linux" | "darwin" | "other"
-	private lastMoveTime = 0
-	private lastScrollTime = 0
-	private pendingMove: InputMessage | null = null
-	private pendingScroll: InputMessage | null = null
+	private lastMoveTime = Number.NEGATIVE_INFINITY
+	private lastScrollTime = Number.NEGATIVE_INFINITY
+	private pendingMove: MoveBatch | null = null
+	private moveRemainderX = 0n
+	private moveRemainderY = 0n
+	private moveParityX = 0
+	private moveParityY = 0
+	private pendingScroll: { dx: number; dy: number } | null = null
 	private moveTimer: ReturnType<typeof setTimeout> | null = null
 	private scrollTimer: ReturnType<typeof setTimeout> | null = null
 	private lastLsTime = 0
@@ -112,11 +128,8 @@ export class InputHandler {
 	}
 
 	async handleMessage(msg: InputMessage): Promise<void> {
+		if (this.destroyed) return
 		this.sanitizeMessage(msg)
-
-		if (msg.type === "move" || msg.type === "scroll") {
-			if (this.throttle(msg)) return
-		}
 
 		if (msg.type === "gamepad-axis") {
 			if (this.throttleAxis(msg)) return
@@ -143,6 +156,9 @@ export class InputHandler {
 	}
 
 	destroy(): void {
+		if (this.destroyed) return
+		this.destroyed = true
+
 		for (const key of this.heldKeys) {
 			try {
 				this.injector.injectKey(key, "RELEASE")
@@ -176,15 +192,17 @@ export class InputHandler {
 		}
 		this.heldGamepadButtons.clear()
 
-		this.injector.destroy()
 		clearTimeout(this.moveTimer ?? undefined)
 		clearTimeout(this.scrollTimer ?? undefined)
 		clearTimeout(this.lsTimer ?? undefined)
 		clearTimeout(this.rsTimer ?? undefined)
 		this.moveTimer = null
+		this.pendingMove = null
 		this.scrollTimer = null
+		this.pendingScroll = null
 		this.lsTimer = null
 		this.rsTimer = null
+		this.injector.destroy()
 		console.log("[InputHandler] Destroyed")
 	}
 
@@ -206,35 +224,127 @@ export class InputHandler {
 		}
 	}
 
-	private throttle(msg: InputMessage): boolean {
-		const now = Date.now()
-		const isMove = msg.type === "move"
-		const lastKey = isMove ? "lastMoveTime" : "lastScrollTime"
-		const pendingKey = isMove ? "pendingMove" : "pendingScroll"
-		const timerKey = isMove ? "moveTimer" : "scrollTimer"
+	private handleMove(dx: number, dy: number): void {
+		if (dx === 0 && dy === 0) return
+		// Acceleration is nonlinear, so scale each event before batching.
+		const motion = applyMotion(dx, dy, this.config)
+		if (!Number.isFinite(motion.ax) || !Number.isFinite(motion.ay)) return
 
-		if (now - this[lastKey] < this.throttleMs) {
-			this[pendingKey] = msg
-			if (!this[timerKey]) {
-				this[timerKey] = setTimeout(() => {
-					this[timerKey] = null
-					const pending = this[pendingKey]
-					if (pending) {
-						this[pendingKey] = null
-						this.handleMessage(pending).catch((err) =>
-							console.error(
-								`[InputHandler] Error flushing pending ${msg.type}:`,
-								err,
-							),
-						)
-					}
-				}, this.throttleMs)
-			}
-			return true
+		// Advance the exact target per event. A flush only commits the resulting
+		// integer displacement and the new fractional carry.
+		const pending = this.pendingMove
+		const pendingX = pending?.dx ?? 0
+		const pendingY = pending?.dy ?? 0
+		const x = advanceMovement(
+			motion.ax,
+			pending?.remainderX ?? this.moveRemainderX,
+			this.moveParityX + pendingX,
+		)
+		const y = advanceMovement(
+			motion.ay,
+			pending?.remainderY ?? this.moveRemainderY,
+			this.moveParityY + pendingY,
+		)
+		const batch: MoveBatch = {
+			dx: pendingX + x.step,
+			dy: pendingY + y.step,
+			remainderX: x.remainder,
+			remainderY: y.remainder,
 		}
+		// Reject only the new vector if the rounded batch exceeds one native call.
+		if (!fitsNativeMovement(batch.dx) || !fitsNativeMovement(batch.dy)) return
 
-		this[lastKey] = now
-		return false
+		// Include arrivals even if the timer is due but hasn't run yet.
+		this.pendingMove = batch
+		if (pending) return
+		const remaining = this.throttleMs - (Date.now() - this.lastMoveTime)
+		if (remaining <= 0) this.flushMove()
+		else this.moveTimer = setTimeout(() => this.flushMove(), remaining)
+	}
+
+	private resetMovementOrigin(resetX = true, resetY = true): void {
+		if (resetX) {
+			this.moveParityX = 0
+			this.moveRemainderX = 0n
+		}
+		if (resetY) {
+			this.moveParityY = 0
+			this.moveRemainderY = 0n
+		}
+	}
+
+	private flushMove(): boolean {
+		if (!this.pendingMove) return true
+		if (this.moveTimer) clearTimeout(this.moveTimer)
+		this.moveTimer = null
+		const { dx, dy, remainderX, remainderY } = this.pendingMove
+		this.pendingMove = null
+
+		// A cancelled batch leaves both the whole position and the carry unchanged.
+		if (
+			dx === 0 &&
+			dy === 0 &&
+			remainderX === this.moveRemainderX &&
+			remainderY === this.moveRemainderY
+		)
+			return true
+
+		// Consume a failed batch once. Only advance axes the driver confirmed.
+		let result: MouseMoveResult = "ok"
+		try {
+			if (dx !== 0 || dy !== 0) result = this.injector.injectMouseMove(dx, dy)
+		} catch (err) {
+			console.error("[InputHandler] Failed to inject movement:", err)
+			return false
+		}
+		this.lastMoveTime = Date.now()
+		if (typeof result === "object") {
+			// The next sync may still deliver these writes. Never retry them.
+			this.resetMovementOrigin(result.unsyncedX, result.unsyncedY)
+			return false
+		}
+		this.moveParityX = (this.moveParityX + dx) & 1
+		this.moveRemainderX = remainderX
+		if (result === "x-only") return false
+		this.moveParityY = (this.moveParityY + dy) & 1
+		this.moveRemainderY = remainderY
+		return true
+	}
+
+	private handleScroll(dx: number, dy: number): void {
+		const pending = this.pendingScroll
+		if (pending) {
+			// Keep the original per-call limit without clipping a sum or letting
+			// a new window overtake a timer waiting in the event loop.
+			if (
+				Date.now() - this.lastScrollTime < this.throttleMs &&
+				Math.abs(pending.dx + dx) <= MAX_COORD &&
+				Math.abs(pending.dy + dy) <= MAX_COORD
+			) {
+				pending.dx += dx
+				pending.dy += dy
+				return
+			}
+			this.flushScroll()
+		}
+		this.pendingScroll = { dx, dy }
+		const remaining = this.throttleMs - (Date.now() - this.lastScrollTime)
+		if (remaining <= 0) this.flushScroll()
+		else this.scrollTimer = setTimeout(() => this.flushScroll(), remaining)
+	}
+
+	private flushScroll(): void {
+		if (!this.pendingScroll) return
+		if (this.scrollTimer) clearTimeout(this.scrollTimer)
+		this.scrollTimer = null
+		const { dx, dy } = this.pendingScroll
+		this.pendingScroll = null
+		this.lastScrollTime = Date.now()
+		try {
+			this.injector.injectMouseWheel(dx, dy)
+		} catch (err) {
+			console.error("[InputHandler] Failed to inject scroll:", err)
+		}
 	}
 
 	private throttleAxis(msg: InputMessage): boolean {
@@ -316,28 +426,28 @@ export class InputHandler {
 	private dispatch(msg: InputMessage): void {
 		switch (msg.type) {
 			case "move": {
-				if (msg.dx === 0 && msg.dy === 0) break
-				const { ax, ay } = applyMotion(msg.dx ?? 0, msg.dy ?? 0, this.config)
-				this.injector.injectMouseMove(ax, ay)
+				this.handleMove(msg.dx ?? 0, msg.dy ?? 0)
 				break
 			}
 
-			case "click": {
-				if (!isValidButton(msg.button)) break
-				if (typeof msg.press !== "boolean") break
-				if (msg.press) this.heldMouseButtons.add(msg.button)
-				this.injector.injectMouseButton(msg.button, msg.press)
-				if (!msg.press) this.heldMouseButtons.delete(msg.button)
-				break
-			}
-
+			case "click":
 			case "absoluteClick": {
 				if (!isValidButton(msg.button)) break
 				if (typeof msg.press !== "boolean") break
-				const absX = msg.x * this.config.screenWidth
-				const absY = msg.y * this.config.screenHeight
-				this.injector.injectMouseAbsolute(absX, absY)
-				console.log({ "Injected at": { absX, absY } })
+				// Skip a press at a stale position, but never strand a held button.
+				const moveComplete = this.flushMove()
+				if (msg.type === "absoluteClick") {
+					try {
+						this.injector.injectMouseAbsolute(
+							msg.x * this.config.screenWidth,
+							msg.y * this.config.screenHeight,
+						)
+						this.resetMovementOrigin()
+					} catch (err) {
+						console.error("[InputHandler] Failed to position cursor:", err)
+						if (msg.press) break
+					}
+				} else if (!moveComplete && msg.press) break
 				if (msg.press) this.heldMouseButtons.add(msg.button)
 				this.injector.injectMouseButton(msg.button, msg.press)
 				if (!msg.press) this.heldMouseButtons.delete(msg.button)
@@ -345,7 +455,7 @@ export class InputHandler {
 			}
 
 			case "scroll": {
-				this.injector.injectMouseWheel(msg.dx ?? 0, msg.dy ?? 0)
+				this.handleScroll(msg.dx ?? 0, msg.dy ?? 0)
 				break
 			}
 
@@ -492,6 +602,48 @@ export class InputHandler {
 	}
 }
 
+// Both drivers use signed 32-bit deltas. Check after resolving ties.
+function fitsNativeMovement(value: number): boolean {
+	return (
+		Number.isInteger(value) && value >= -0x8000_0000 && value <= 0x7fff_ffff
+	)
+}
+
+const MOVE_UNIT = 1n << 1074n
+const HALF_UNIT = MOVE_UNIT >> 1n
+const NEGATIVE_HALF_UNIT = -HALF_UNIT
+
+// All binary64 fractions are integer multiples of 2^-1074. Scaling by
+// powers of two is exact. Split the shift so neither product can overflow.
+function fractionUnits(fraction: number): bigint {
+	const scaled = fraction * 2 ** 128
+	if (Number.isInteger(scaled)) return BigInt(scaled) << 946n
+	// A non-integer has magnitude below 2^52, so the product is below 2^998.
+	return BigInt(scaled * 2 ** 946)
+}
+
+// Only the parity of the cumulative integer position matters at a tie.
+function advanceMovement(
+	motion: number,
+	carry: bigint,
+	positionParity: number,
+): { step: number; remainder: bigint } {
+	const whole = Math.trunc(motion)
+	if (motion === 0 || (motion === whole && carry === 0n))
+		return { step: whole, remainder: carry }
+	const remainder =
+		motion === whole ? carry : carry + fractionUnits(motion - whole)
+	const odd = (positionParity + whole) % 2 !== 0
+	if (remainder > HALF_UNIT || (remainder === HALF_UNIT && odd))
+		return { step: whole + 1, remainder: remainder - MOVE_UNIT }
+	if (
+		remainder < NEGATIVE_HALF_UNIT ||
+		(remainder === NEGATIVE_HALF_UNIT && odd)
+	)
+		return { step: whole - 1, remainder: remainder + MOVE_UNIT }
+	return { step: whole, remainder }
+}
+
 function clampFinite(value: unknown, min: number, max: number): number {
 	if (typeof value !== "number" || !Number.isFinite(value)) return 0
 	return Math.max(min, Math.min(max, value))
@@ -509,7 +661,9 @@ function createStubInjector(): PlatformInjector {
 		console.warn(`[InputHandler] ${method} called on unsupported platform`)
 	return {
 		updateConfig: () => {},
-		injectMouseMove: () => warn("injectMouseMove"),
+		injectMouseMove: () => {
+			throw new Error("Mouse movement unavailable on unsupported platform")
+		},
 		injectMouseAbsolute: () => warn("injectMouseAbsolute"),
 		injectMouseButton: () => warn("injectMouseButton"),
 		injectMouseWheel: () => warn("injectMouseWheel"),
