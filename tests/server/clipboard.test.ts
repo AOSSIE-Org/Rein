@@ -100,6 +100,24 @@ describe("Clipboard helper", () => {
 		)
 	})
 
+	it("should write clipboard on win32 via powershell with windowsHide", async () => {
+		vi.mocked(os.platform).mockReturnValue("win32")
+		const mockProc = createMockProcess({ exitCode: 0 })
+		vi.mocked(spawn).mockReturnValue(mockProc)
+
+		await setSystemClipboard("hello")
+		expect(spawn).toHaveBeenCalledWith(
+			"powershell.exe",
+			expect.arrayContaining([
+				expect.stringMatching(
+					/\[Console\]::InputEncoding\s*=\s*\[System\.Text\.Encoding\]::UTF8;.*Set-Clipboard/,
+				),
+			]),
+			expect.objectContaining({ windowsHide: true }),
+		)
+		expect(mockProc.stdin.end).toHaveBeenCalledWith("hello", "utf-8")
+	})
+
 	it("should keep a character split across stdout chunks", async () => {
 		vi.mocked(os.platform).mockReturnValue("win32")
 		const proc = createMockProcess({})
