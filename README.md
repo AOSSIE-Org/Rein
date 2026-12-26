@@ -1,10 +1,17 @@
-<img width="1915" height="718" alt="Rein remote desktop banner showing desktop host and mobile browser client" src="https://github.com/user-attachments/assets/f1560464-bd32-455b-b5a5-a8bfdb76e1f4" />
 
-# What's Rein
+# Rein
 
 Rein is a **cross-platform remote desktop tool** with a browser-based client for both **touchscreen** and non-touch devices. The desktop server runs on supported host platforms, while clients connect through a web browser over your local network without installing separate client applications.
 
 Rein provides screen mirroring, mouse and keyboard control, touch gestures, a virtual gamepad, clipboard copy and paste, and file sharing through a browser-based interface.
+
+## Showcase :
+
+<div align="center">
+
+https://github.com/user-attachments/assets/7639862a-d6a9-4fb0-8632-67f671166449
+
+</div>
 
 ## Platform Support
 
