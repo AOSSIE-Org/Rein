@@ -334,7 +334,7 @@ To package and launch the desktop app, run this inside that shell:
 npm install
 npm run build
 npm run dist
-appimage-run ./dist/Rein-1.0.0.AppImage
+appimage-run ./dist/Rein-*.AppImage
 ```
 
 ### Quick Start
