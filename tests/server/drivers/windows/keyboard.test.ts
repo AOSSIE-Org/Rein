@@ -113,8 +113,12 @@ describe("WindowsKeyboard Driver Unit Tests", () => {
 		expect(getKeyboardInput(events[0]).dwFlags).toBe(KEYEVENTF_SCANCODE)
 	})
 
-	it("holds Shift for a shifted digit symbol in combos", () => {
-		keyboard.injectCombo(["control", "!"])
+	it.each([
+		["!", 0x31],
+		["+", 0xbb],
+		["?", 0xbf],
+	])("holds Shift for %s in combos", (symbol, vk) => {
+		keyboard.injectCombo(["control", symbol])
 
 		expect(mockSendInput).toHaveBeenCalledTimes(1)
 		const [events] = mockSendInput.mock.calls[0]
@@ -125,8 +129,8 @@ describe("WindowsKeyboard Driver Unit Tests", () => {
 		expect(keys).toEqual([
 			[0x11, 0], // Ctrl
 			[0x10, 0], // Shift
-			[0x31, 0], // 1
-			[0x31, KEYEVENTF_KEYUP],
+			[vk, 0],
+			[vk, KEYEVENTF_KEYUP],
 			[0x10, KEYEVENTF_KEYUP],
 			[0x11, KEYEVENTF_KEYUP],
 		])

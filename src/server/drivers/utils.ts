@@ -36,10 +36,12 @@ export function resolveChar(
 	return { code: undefined, shifted: false }
 }
 
+const SHIFT_KEYS = ["shift", "leftshift", "rightshift"]
+
 /**
- * Resolve combo keys to codes, holding Shift for symbols that need it
- * (e.g. "+" becomes Shift and "=") unless the combo already includes Shift.
- * Keys the map knows directly are used as they are, and letters ignore case.
+ * Resolve combo keys to codes, in press order. Symbols that need Shift
+ * (e.g. "+" on the "=" key) get it pressed before them, and Shift is only
+ * pressed once however it ends up in the combo. Letters ignore case.
  */
 export function resolveComboCodes(
 	keys: string[],
@@ -47,16 +49,19 @@ export function resolveComboCodes(
 ): { codes: number[]; unknown: string[] } {
 	const codes: number[] = []
 	const unknown: string[] = []
-	let shiftHeld = keys.some((k) =>
-		["shift", "leftshift", "rightshift"].includes(k.toLowerCase()),
-	)
+	let shiftHeld = false
 	for (const key of keys) {
-		const { code, shifted } = resolveChar(key.toLowerCase(), map)
+		const name = key.toLowerCase()
+		const base = SHIFTED_CHARS[name]
+		const code = map[name] ?? map[base]
 		if (code === undefined) {
 			unknown.push(key)
 			continue
 		}
-		if (shifted && !shiftHeld) {
+		if (SHIFT_KEYS.includes(name)) {
+			if (shiftHeld) continue
+			shiftHeld = true
+		} else if (base !== undefined && !shiftHeld) {
 			codes.push(map.shift)
 			shiftHeld = true
 		}

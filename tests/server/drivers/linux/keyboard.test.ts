@@ -77,6 +77,22 @@ describe("LinuxKeyboard injectCombo", () => {
 		])
 	})
 
+	it.each(["shift", "leftshift", "rightshift"])(
+		"presses Shift before the symbol when %s was added after it",
+		(shiftKey) => {
+			const oneKey = LINUX_KEY_MAP["1"]
+
+			expect(runCombo(["control", "!", shiftKey])).toEqual([
+				[KEY_CTRL, 1],
+				[KEY_SHIFT, 1],
+				[oneKey, 1],
+				[oneKey, 0],
+				[KEY_SHIFT, 0],
+				[KEY_CTRL, 0],
+			])
+		},
+	)
+
 	it("does not add Shift for an uppercase letter", () => {
 		expect(runCombo(["control", "C"])).toEqual([
 			[KEY_CTRL, 1],
