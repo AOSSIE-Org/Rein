@@ -53,7 +53,7 @@ export const i18n = {
 			resetAll: "Reset All",
 			screenMirrorPreview: "Screen Mirror Preview",
 			dragInstruction:
-				"Drag any group directly on the preview to reposition it.",
+				"Drag a group to move it. The preview may shift or shrink groups to keep them visible. The sliders show your saved values.",
 			scale: "Scale",
 			reset: "Reset",
 			small: "Small",

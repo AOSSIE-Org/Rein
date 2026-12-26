@@ -261,6 +261,9 @@ function DPad({ size, active, onPress, interactive }: DPadProps) {
 	)
 }
 
+const STICK_TRAVEL_RATIO = 0.32
+const STICK_NUB_SIZE_RATIO = 0.52
+
 interface StickProps {
 	idPrefix: "ls" | "rs"
 	size: number
@@ -280,10 +283,9 @@ function AnalogStick({
 	interactive,
 }: StickProps) {
 	const outer = size
-	const maxTravel = outer * 0.32
-	const innerSize = outer * 0.52
+	const maxTravel = outer * STICK_TRAVEL_RATIO
+	const innerSize = outer * STICK_NUB_SIZE_RATIO
 
-	const containerRef = useRef<HTMLDivElement | null>(null)
 	const nubElRef = useRef<HTMLDivElement | null>(null)
 	const isDragging = useRef(false)
 	const stickPressPointerId = useRef<number | null>(null)
@@ -310,6 +312,16 @@ function AnalogStick({
 		onAxisChange?.(idPrefix, ax, ay)
 	}
 
+	// The rendered bounds include both the saved scale and any auto-fit reduction.
+	const getLocalOffset = (e: React.PointerEvent<HTMLDivElement>) => {
+		const rect = e.currentTarget.getBoundingClientRect()
+		if (rect.width <= 0 || rect.height <= 0) return null
+		return {
+			dx: (e.clientX - rect.left - rect.width / 2) * (outer / rect.width),
+			dy: (e.clientY - rect.top - rect.height / 2) * (outer / rect.height),
+		}
+	}
+
 	const handlePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
 		if (!interactive) return
 
@@ -317,20 +329,15 @@ function AnalogStick({
 		e.currentTarget.setPointerCapture(e.pointerId)
 
 		if (dragPointerId.current !== null) return
+		const offset = getLocalOffset(e)
+		if (!offset) return
 		dragPointerId.current = e.pointerId
 		isDragging.current = true
 
-		const rect = containerRef.current?.getBoundingClientRect()
-		if (!rect) return
-
-		const cx = rect.left + rect.width / 2
-		const cy = rect.top + rect.height / 2
-
-		applyNub(e.clientX - cx, e.clientY - cy)
+		const { dx, dy } = offset
+		applyNub(dx, dy)
 
 		// If pressed near the center, treat it as LS/RS button press
-		const dx = e.clientX - cx
-		const dy = e.clientY - cy
 		const distance = Math.sqrt(dx * dx + dy * dy)
 
 		if (distance <= innerSize / 2) {
@@ -343,18 +350,14 @@ function AnalogStick({
 		if (
 			!interactive ||
 			!isDragging.current ||
-			dragPointerId.current !== e.pointerId ||
-			!containerRef.current
+			dragPointerId.current !== e.pointerId
 		)
 			return
 
 		e.stopPropagation()
 
-		const rect = containerRef.current.getBoundingClientRect()
-		const cx = rect.left + rect.width / 2
-		const cy = rect.top + rect.height / 2
-
-		applyNub(e.clientX - cx, e.clientY - cy)
+		const offset = getLocalOffset(e)
+		if (offset) applyNub(offset.dx, offset.dy)
 	}
 
 	const handlePointerUp = (e: React.PointerEvent<HTMLDivElement>) => {
@@ -377,7 +380,6 @@ function AnalogStick({
 
 	return (
 		<div
-			ref={containerRef}
 			className="
 			relative flex items-center justify-center
 			select-none touch-none
@@ -469,9 +471,38 @@ function AnalogStick({
 
 // ─── Draggable group wrapper ───────────────────────────────────────────────────
 
+interface Size {
+	width: number
+	height: number
+}
+
+// Keep the saved center and scale independent of the current screen size.
+function fitPlacement(
+	placement: Placement,
+	group: Size,
+	bounds: Size,
+): Placement {
+	if (!group.width || !group.height || !bounds.width || !bounds.height) {
+		return placement
+	}
+	const scale = Math.min(
+		placement.scale,
+		bounds.width / group.width,
+		bounds.height / group.height,
+	)
+	const insetX = (50 * group.width * scale) / bounds.width
+	const insetY = (50 * group.height * scale) / bounds.height
+	return {
+		x: Math.max(insetX, Math.min(100 - insetX, placement.x)),
+		y: Math.max(insetY, Math.min(100 - insetY, placement.y)),
+		scale,
+	}
+}
+
 interface GroupProps {
 	id: LayoutGroup
 	placement: Placement
+	bounds: Size
 	editable: boolean
 	selected: boolean
 	containerRef: React.RefObject<HTMLDivElement | null>
@@ -483,6 +514,7 @@ interface GroupProps {
 function Group({
 	id,
 	placement,
+	bounds,
 	editable,
 	selected,
 	containerRef,
@@ -491,6 +523,35 @@ function Group({
 	children,
 }: GroupProps) {
 	const dragging = useRef(false)
+	const groupRef = useRef<HTMLDivElement>(null)
+	const [size, setSize] = useState<Size>({ width: 0, height: 0 })
+	// Reserve the 2px ring and 4px offset even when unselected so selecting
+	// a group near an edge doesn't move it.
+	const outset = editable ? 6 : 0
+	// The live nub can travel beyond the socket measured by ResizeObserver.
+	const extent =
+		!editable && (id === "leftStick" || id === "rightStick")
+			? 2 * STICK_TRAVEL_RATIO + STICK_NUB_SIZE_RATIO
+			: 1
+	const { x, y, scale } = fitPlacement(
+		placement,
+		{
+			width: size.width * extent + 2 * outset,
+			height: size.height * extent + 2 * outset,
+		},
+		bounds,
+	)
+
+	useEffect(() => {
+		const group = groupRef.current
+		if (!group) return
+		// ResizeObserver measures the group before its CSS scale is applied.
+		const observer = new ResizeObserver(([entry]) => {
+			setSize(entry.contentRect)
+		})
+		observer.observe(group)
+		return () => observer.disconnect()
+	}, [])
 
 	const handlePointerDown = (e: React.PointerEvent) => {
 		if (!editable) return
@@ -515,15 +576,17 @@ function Group({
 
 	return (
 		<div
-			className={`absolute pointer-events-auto ${editable ? "cursor-move" : ""} ${
+			ref={groupRef}
+			className={`absolute w-max pointer-events-auto ${editable ? "cursor-move" : ""} ${
 				editable && selected
 					? "ring-2 ring-primary ring-offset-4 ring-offset-transparent rounded-xl"
 					: ""
 			}`}
 			style={{
-				left: `${placement.x}%`,
-				top: `${placement.y}%`,
-				transform: `translate(-50%, -50%) scale(${placement.scale})`,
+				left: `${x}%`,
+				top: `${y}%`,
+				transform: `translate(-50%, -50%) scale(${scale})`,
+				visibility: size.width && size.height ? "visible" : "hidden",
 			}}
 			onPointerDown={handlePointerDown}
 			onPointerMove={handlePointerMove}
@@ -677,6 +740,7 @@ export function GamepadOverlay({
 	const groupProps = (id: LayoutGroup) => ({
 		id,
 		placement: layout[id],
+		bounds: videoRect,
 		editable,
 		selected: selectedGroup === id,
 		containerRef: videoRectRef,
@@ -693,6 +757,8 @@ export function GamepadOverlay({
 				ref={videoRectRef}
 				className="absolute pointer-events-none"
 				style={{
+					// Avoid measuring controls at the fallback size before the bounds are known.
+					display: videoRect.width && videoRect.height ? undefined : "none",
 					left: `${videoRect.left}px`,
 					top: `${videoRect.top}px`,
 					width: `${videoRect.width}px`,
