@@ -1,4 +1,4 @@
-import { getAuthHeaders } from "./net"
+import { getAuthHeaders } from "./authHeaders"
 import { getLocalStorageItem } from "./safeLocalStorage"
 
 export interface ClientInputConfig {

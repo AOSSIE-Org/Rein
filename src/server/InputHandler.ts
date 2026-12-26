@@ -523,7 +523,18 @@ function createStubInjector(): PlatformInjector {
 	}
 }
 
-let lastProbeResult: { ok: boolean; error?: string } | null = null
+export interface GamepadHealth {
+	ok: boolean
+	error?: string
+}
+
+export interface InputProbeResult {
+	ok: boolean
+	error?: string
+	gamepad?: GamepadHealth
+}
+
+let lastProbeResult: InputProbeResult | null = null
 let lastProbeTime = 0
 const PROBE_CACHE_TTL_MS = 10_000
 
@@ -533,13 +544,41 @@ export function clearInputInjectorProbeCache(): void {
 }
 
 /**
+ * Reports whether the injector's virtual gamepad came up. The gamepad is
+ * optional, so this is reported separately and never fails the input probe.
+ * Returns undefined when the injector has no gamepad support to report on.
+ */
+export function describeGamepadHealth(
+	plat: string,
+	injector: PlatformInjector,
+): GamepadHealth | undefined {
+	if (typeof injector.isGamepadAvailable !== "function") return undefined
+	if (injector.isGamepadAvailable()) return { ok: true }
+	if (plat === "win32") {
+		return {
+			ok: false,
+			error:
+				"Virtual gamepad is unavailable. Install the ViGEmBus driver and restart Rein.",
+		}
+	}
+	if (plat === "linux") {
+		return {
+			ok: false,
+			error:
+				"Virtual gamepad is unavailable. Check access to /dev/uinput and see the server log for details.",
+		}
+	}
+	return {
+		ok: false,
+		error: "Virtual gamepad is unavailable. See the server log for details.",
+	}
+}
+
+/**
  * Probes whether the host environment can successfully create virtual input devices.
  * Results are cached for 10 seconds to avoid device churn on Linux (/dev/uinput).
  */
-export function probeInputInjector(forceRefresh = false): {
-	ok: boolean
-	error?: string
-} {
+export function probeInputInjector(forceRefresh = false): InputProbeResult {
 	const now = Date.now()
 	if (
 		!forceRefresh &&
@@ -551,17 +590,21 @@ export function probeInputInjector(forceRefresh = false): {
 
 	const plat = os.platform()
 	try {
-		let result: { ok: boolean; error?: string }
+		let result: InputProbeResult
 		if (plat === "win32") {
 			const { WindowsInputInjector } = require("./drivers/windows")
 			const injector = new WindowsInputInjector()
+			// Read before destroy(): destroying marks the gamepad unavailable.
+			const gamepad = describeGamepadHealth(plat, injector)
 			injector.destroy?.()
-			result = { ok: true }
+			result = { ok: true, gamepad }
 		} else if (plat === "linux") {
 			const { LinuxInputInjector } = require("./drivers/linux")
 			const injector = new LinuxInputInjector()
+			// Read before destroy(): destroying clears the gamepad.
+			const gamepad = describeGamepadHealth(plat, injector)
 			injector.destroy?.()
-			result = { ok: true }
+			result = { ok: true, gamepad }
 		} else if (plat === "darwin") {
 			const { MacInputInjector } = require("./drivers/mac")
 			const injector = new MacInputInjector()
