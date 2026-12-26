@@ -206,7 +206,11 @@ function parseMultipart(
 
 				// Extract filename from Content-Disposition
 				const nameMatch = headerBlock.match(/filename="([^"]+)"/)
-				const name = nameMatch ? nameMatch[1] : "file"
+				// bodyStr holds one character per byte; browsers send the name as
+				// raw UTF-8 bytes, so decode it as UTF-8 (fixes "rÃ©sumÃ©.pdf").
+				const name = nameMatch
+					? Buffer.from(nameMatch[1], "binary").toString("utf8")
+					: "file"
 
 				// Extract Content-Type
 				const ctMatch = headerBlock.match(/Content-Type:\s*([^\r\n]+)/i)
