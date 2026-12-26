@@ -53,7 +53,7 @@ vi.mock("werift", () => {
 		readonly connectionStateChange = new FakeEvent<[string]>()
 		readonly onIceCandidate = new FakeEvent<[unknown]>()
 
-		constructor() {
+		constructor(readonly config: { bundlePolicy?: string }) {
 			peers.push(this)
 		}
 		addTrack() {}
@@ -102,7 +102,11 @@ function addSession(manager: InstanceType<typeof WebRTCManager>, id: string) {
 	return updateConfig
 }
 
-type FakePeer = { connect(): void; close(): void }
+type FakePeer = {
+	config: { bundlePolicy?: string }
+	connect(): void
+	close(): void
+}
 
 const timeoutWarning = (sessionId: string) =>
 	`WebRTC handshake timed out for session: ${sessionId}`
@@ -143,6 +147,17 @@ describe("WebRTCManager.updateConfig", () => {
 
 		expect(a).toHaveBeenCalledWith({ invertScroll: true })
 		expect(b).toHaveBeenCalledWith({ invertScroll: true })
+	})
+})
+
+describe("WebRTCManager.handleOffer", () => {
+	it("bundles all media on one transport so no ICE port leaks (#751)", async () => {
+		const manager = new WebRTCManager()
+		const { peer } = await openSession(manager)
+
+		expect(peer.config.bundlePolicy).toBe("max-bundle")
+
+		await manager.shutdown()
 	})
 })
 
