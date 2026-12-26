@@ -16,7 +16,6 @@ import {
 	parseJsonBody,
 	json,
 	respondIfPayloadTooLarge,
-	PayloadTooLargeError,
 	parseRequestUrl,
 	parseInputConfig,
 } from "./utils.ts"
@@ -337,10 +336,6 @@ export function attachSignalingRoutes(server: any): void {
 			if (pathname === "/api/clipboard/copy" && req.method === "POST") {
 				if (!requireAuth(req, res)) return
 				parseJsonBody<{ sessionId?: string }>(req)
-					.catch((err) => {
-						if (err instanceof PayloadTooLargeError) throw err
-						return {} as { sessionId?: string }
-					})
 					.then(async (body) => {
 						try {
 							const handler = webrtcManager?.getInputHandler(body.sessionId)
