@@ -1,5 +1,5 @@
-import { useEffect, useState } from "react"
-import { TriangleAlert } from "lucide-react"
+import { useEffect, useRef, useState } from "react"
+import { Check, TriangleAlert } from "lucide-react"
 import { APP_CONFIG } from "../../config"
 import { getAuthHeaders } from "../../utils/authHeaders"
 import { t } from "../../utils/i18n"
@@ -22,6 +22,14 @@ export function ServerTab({ ip, setIp, authToken }: ServerTabProps) {
 	const [uploadDir, setUploadDir] = useState("")
 	const [serverConfigSaved, setServerConfigSaved] = useState(false)
 	const [serverConfigSaving, setServerConfigSaving] = useState(false)
+	const [justSaved, setJustSaved] = useState(false)
+	const savedTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+
+	useEffect(() => {
+		return () => {
+			if (savedTimerRef.current) clearTimeout(savedTimerRef.current)
+		}
+	}, [])
 
 	// Track if any server setting changed from the loaded values
 	const [loadedStreamQuality, setLoadedStreamQuality] =
@@ -56,7 +64,7 @@ export function ServerTab({ ip, setIp, authToken }: ServerTabProps) {
 		streamQuality !== loadedStreamQuality ||
 		framerate !== loadedFramerate ||
 		uploadDir !== loadedUploadDir ||
-		(frontendPort !== "" && frontendPort !== loadedPort)
+		frontendPort.trim() !== loadedPort
 
 	useEffect(() => {
 		if (typeof window !== "undefined") {
@@ -105,6 +113,7 @@ export function ServerTab({ ip, setIp, authToken }: ServerTabProps) {
 	}, [authToken])
 
 	const handleSaveServerConfig = () => {
+		if (serverConfigSaving || !serverConfigChanged) return
 		const trimmedPort = frontendPort.trim()
 		let portPayload: { frontendPort?: number } = {}
 		if (trimmedPort !== "") {
@@ -143,7 +152,10 @@ export function ServerTab({ ip, setIp, authToken }: ServerTabProps) {
 					setLoadedFramerate(framerate)
 					setLoadedUploadDir(uploadDir)
 					setFrontendPort(trimmedPort)
-					if (trimmedPort !== "") setLoadedPort(trimmedPort)
+					setLoadedPort(trimmedPort)
+					setJustSaved(true)
+					if (savedTimerRef.current) clearTimeout(savedTimerRef.current)
+					savedTimerRef.current = setTimeout(() => setJustSaved(false), 1800)
 				} else {
 					alert(
 						t("serverTab", "saveConfigFailed", {
@@ -177,30 +189,27 @@ export function ServerTab({ ip, setIp, authToken }: ServerTabProps) {
 						{t("serverTab", "streamQuality")}
 					</span>
 				</div>
-				<div className="flex flex-col gap-2">
+				<div className="rounded-2xl bg-(--os-surface-2) divide-y divide-(--os-divider) overflow-hidden">
 					{qualityOptions.map((opt) => (
 						<label
 							key={opt.value}
 							htmlFor={`quality-${opt.value}`}
-							className={[
-								"flex items-start gap-3 p-3 rounded-lg border-2 cursor-pointer transition-all",
-								streamQuality === opt.value
-									? "border-primary bg-primary/10"
-									: "border-base-300 hover:border-primary/50",
-							].join(" ")}
+							className="flex items-start gap-3.5 px-4 py-3.5 cursor-pointer transition-colors duration-150 hover:bg-(--os-surface)/40"
 						>
 							<input
 								id={`quality-${opt.value}`}
 								type="radio"
 								name="stream-quality"
-								className="radio radio-primary mt-0.5"
+								className="radio radio-primary radio-sm mt-0.5"
 								value={opt.value}
 								checked={streamQuality === opt.value}
 								onChange={() => setStreamQuality(opt.value)}
 							/>
-							<div>
-								<div className="font-semibold text-sm">{opt.label}</div>
-								<div className="text-xs opacity-60">{opt.desc}</div>
+							<div className="min-w-0">
+								<div className="font-semibold text-sm text-(--os-text)">
+									{opt.label}
+								</div>
+								<div className="text-xs text-(--os-muted)">{opt.desc}</div>
 							</div>
 						</label>
 					))}
@@ -208,9 +217,9 @@ export function ServerTab({ ip, setIp, authToken }: ServerTabProps) {
 			</div>
 
 			{/* Frame Rate */}
-			<div className="form-control w-full">
+			<div className="form-control w-full rounded-2xl bg-(--os-surface-2) p-4">
 				<label className="label mb-3" htmlFor="framerate-slider">
-					<span className="label-text font-medium">
+					<span className="label-text font-semibold text-sm text-(--os-text)">
 						{t("serverTab", "limitFramerate")}
 					</span>
 				</label>
@@ -226,15 +235,26 @@ export function ServerTab({ ip, setIp, authToken }: ServerTabProps) {
 							? 4
 							: ({ 24: 0, 30: 1, 60: 2, 120: 3 }[framerate] ?? 0)
 					}
+					style={
+						{
+							"--range-pct": `${
+								((framerate === null
+									? 4
+									: ({ 24: 0, 30: 1, 60: 2, 120: 3 }[framerate] ?? 0)) /
+									4) *
+								100
+							}%`,
+						} as React.CSSProperties
+					}
 					onChange={(e) => {
 						const value = Number.parseInt(e.target.value, 10)
 						const rates: Array<number | null> = [24, 30, 60, 120, null]
 						setFramerate(rates[value] ?? null)
 					}}
-					className="range range-primary range-sm w-full"
+					className="os-range w-full"
 				/>
 
-				<div className="mt-2 flex w-full justify-between px-1 text-xs opacity-60">
+				<div className="mt-2.5 flex w-full justify-between px-1 text-[11px] font-medium text-(--os-muted)">
 					<span>24 FPS</span>
 					<span>30 FPS</span>
 					<span>60 FPS</span>
@@ -256,7 +276,7 @@ export function ServerTab({ ip, setIp, authToken }: ServerTabProps) {
 					type="text"
 					placeholder="192.168.1.X"
 					aria-describedby="server-ip-help"
-					className="input input-bordered w-full rounded-md"
+					className="input w-full rounded-xl border-0 bg-(--os-recessed) text-(--os-text) placeholder:text-(--os-muted)"
 					value={ip}
 					onChange={(e) => setIp(e.target.value)}
 				/>
@@ -265,8 +285,8 @@ export function ServerTab({ ip, setIp, authToken }: ServerTabProps) {
 					{t("serverTab", "lanIpHelp")}
 				</p>
 			</div>
-			<div className="alert alert-warning text-xs shadow-lg">
-				<TriangleAlert className="w-5 h-5 shrink-0" />
+			<div className="flex items-center gap-2.5 rounded-xl bg-(--os-surface-2) px-3.5 py-2.5 text-xs text-(--os-muted)">
+				<TriangleAlert className="w-4 h-4 text-warning shrink-0" />
 				<span>
 					{t("serverTab", "firewallAlert", {
 						port: frontendPort || APP_CONFIG.PORT,
@@ -284,13 +304,13 @@ export function ServerTab({ ip, setIp, authToken }: ServerTabProps) {
 					id="port-input"
 					type="text"
 					placeholder={String(APP_CONFIG.PORT)}
-					className="input input-bordered w-full rounded-md"
+					className="input w-full rounded-xl border-0 bg-(--os-recessed) text-(--os-text) placeholder:text-(--os-muted)"
 					value={frontendPort}
 					onChange={(e) => setFrontendPort(e.target.value)}
 				/>
 			</div>
-			<div className="alert alert-warning text-xs shadow-lg">
-				<TriangleAlert className="w-5 h-5 shrink-0" />
+			<div className="flex items-center gap-2.5 rounded-xl bg-(--os-surface-2) px-3.5 py-2.5 text-xs text-(--os-muted)">
+				<TriangleAlert className="w-4 h-4 text-warning shrink-0" />
 				<span>{t("serverTab", "restartWarningAlert")}</span>
 			</div>
 			{/* Shared Upload Directory */}
@@ -305,19 +325,30 @@ export function ServerTab({ ip, setIp, authToken }: ServerTabProps) {
 					type="text"
 					placeholder={t("serverTab", "sharedDirectoryPlaceholder")}
 					aria-describedby="upload-dir-help"
-					className="input input-bordered w-full rounded-md"
+					className="input w-full rounded-xl border-0 bg-(--os-recessed) text-(--os-text) placeholder:text-(--os-muted)"
 					value={uploadDir}
 					onChange={(e) => setUploadDir(e.target.value)}
 				/>
-				<p id="upload-dir-help" className="mt-1 text-xs opacity-50">
+				<p
+					id="upload-dir-help"
+					className="mt-1.5 text-xs text-(--os-muted) whitespace-normal break-words"
+				>
 					{t("serverTab", "sharedDirectoryHelp")}
 				</p>
 			</div>
-			{/* Save Config — only visible in Server tab */}
+			{/* Save Config â€” only visible in Server tab */}
 			<button
 				type="button"
 				id="save-server-config-btn"
-				className="btn btn-primary w-full rounded-md"
+				className={`inline-flex items-center justify-center gap-2 h-11 px-4 w-full rounded-2xl border-0 font-semibold text-sm transition-all duration-150 ${
+					serverConfigSaving
+						? "bg-(--os-surface-2) text-(--os-text) cursor-wait"
+						: justSaved
+							? "bg-success text-success-content cursor-default"
+							: serverConfigChanged
+								? "bg-(--os-pink) text-(--os-pink-fg) hover:brightness-105 active:scale-98 cursor-pointer"
+								: "bg-(--os-switch-off) text-(--os-muted) cursor-not-allowed"
+				}`}
 				disabled={!serverConfigChanged || serverConfigSaving}
 				onClick={handleSaveServerConfig}
 			>
@@ -325,6 +356,11 @@ export function ServerTab({ ip, setIp, authToken }: ServerTabProps) {
 					<>
 						<span className="loading loading-spinner loading-sm" />
 						{t("serverTab", "saving")}
+					</>
+				) : justSaved ? (
+					<>
+						<Check className="size-4" />
+						Saved
 					</>
 				) : (
 					t("serverTab", "saveConfig")

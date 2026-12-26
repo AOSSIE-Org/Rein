@@ -401,12 +401,12 @@ function TrackpadPage() {
 	}
 
 	return (
-		<div className="flex flex-col h-full min-h-0 bg-base-300 overflow-hidden">
+		<div className="flex flex-col h-full min-h-0 bg-(--os-bg) overflow-hidden">
 			{/* Main content row: on large screens, trackpad/screen sits left and right panel sits right */}
 			<div className="flex flex-1 min-h-0 flex-col lg:flex-row overflow-hidden">
 				{/* Left/top: screen mirror only (no control bar on desktop) */}
-				<div className="flex flex-col flex-1 min-h-0 min-w-0">
-					<div className="flex-1 min-h-0 relative flex flex-col border-b border-base-200">
+				<div className="flex flex-col flex-1 min-h-0 min-w-0 lg:p-2.5 lg:pr-0">
+					<div className="flex-1 min-h-0 relative flex flex-col lg:rounded-3xl overflow-hidden bg-(--os-surface) border-b border-(--os-divider) lg:border-b-0">
 						<TouchArea
 							isTracking={isTracking}
 							scrollMode={scrollMode}
@@ -436,7 +436,7 @@ function TrackpadPage() {
 							/>
 						)}
 						{scrollMode && (
-							<div className="absolute top-4 right-4 z-40 badge badge-info shadow-lg pointer-events-none select-none">
+							<div className="absolute top-4 right-4 z-40 px-3 py-1 rounded-full bg-(--os-pink) text-(--os-pink-fg) text-xs font-semibold tracking-wide pointer-events-none select-none">
 								{t("trackpad", "scrollActive")}
 							</div>
 						)}
@@ -444,7 +444,7 @@ function TrackpadPage() {
 					</div>
 
 					{/* Mobile-only: ControlBar below the screen */}
-					<div className="lg:hidden shrink-0 border-b border-base-200">
+					<div className="lg:hidden shrink-0 bg-(--os-panel) border-t border-(--os-divider)">
 						<ControlBar
 							onCopy={handleCopy}
 							onPaste={handlePaste}
@@ -481,9 +481,9 @@ function TrackpadPage() {
 					</div>
 				</div>
 				{/* Desktop/Tablet mode: right side panel */}
-				<div className="hidden min-w-56 lg:flex lg:flex-col h-full shrink-0 border-l border-base-200 overflow-y-auto">
-					<div className="flex flex-1 flex-col w-full h-full p-3 bg-base-100">
-						<div className="flex flex-col gap-4">
+				<div className="hidden w-60 lg:flex lg:flex-col h-[calc(100%-1.25rem)] my-2.5 mr-2.5 ml-2.5 shrink-0 rounded-3xl bg-(--os-panel) overflow-y-auto rein-scroll-hidden">
+					<div className="flex flex-1 flex-col w-full h-full p-3">
+						<div className="flex flex-col gap-3">
 							<ControlBar
 								orientation="vertical"
 								onCopy={handleCopy}
@@ -509,11 +509,11 @@ function TrackpadPage() {
 								onInputFocus={focusInput}
 							/>
 						</div>
-						<div className="mt-auto flex flex-col items-center gap-1 pt-6 pb-2">
-							<span className="text-sm font-semibold text-base-content/90">
+						<div className="mt-auto flex flex-col items-center gap-0.5 pt-5 pb-1">
+							<span className="text-xs font-semibold text-(--os-text)">
 								Rein
 							</span>
-							<span className="text-xs text-base-content/50">
+							<span className="text-[11px] font-mono text-(--os-muted)">
 								v{APP_CONFIG.VERSION}
 							</span>
 						</div>
@@ -522,8 +522,8 @@ function TrackpadPage() {
 			</div>
 
 			{noKeyboardToast && (
-				<div className="fixed bottom-16 left-1/2 -translate-x-1/2 z-50 flex items-center gap-2 bg-base-100/95 backdrop-blur-md px-4 py-2.5 rounded-full border border-base-300 shadow-2xl text-xs md:text-sm text-base-content pointer-events-none transition-all duration-300 animate-in fade-in slide-in-from-bottom-3">
-					<Keyboard size={16} className="text-warning shrink-0" />
+				<div className="fixed bottom-16 left-1/2 -translate-x-1/2 z-50 flex items-center gap-2 bg-(--os-surface-2) px-4 py-2.5 rounded-full border border-(--os-divider) text-xs md:text-sm text-(--os-text) pointer-events-none transition-all duration-300 animate-in fade-in slide-in-from-bottom-3">
+					<Keyboard size={16} className="text-(--os-orange) shrink-0" />
 					<span className="font-medium">
 						{t("settings", "noOnscreenKeyboard")}
 					</span>

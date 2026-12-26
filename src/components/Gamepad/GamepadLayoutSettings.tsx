@@ -57,7 +57,7 @@ export function useGamepadLayout(): [
 	(l: GamepadButtonLayout) => void,
 ] {
 	// Always initialise with the defaults so server and client produce identical
-	// HTML on first render — prevents hydration mismatch.
+	// HTML on first render â€” prevents hydration mismatch.
 	const [layout, setLayoutState] = useState<GamepadButtonLayout>(() =>
 		structuredClone(DEFAULT_GAMEPAD_LAYOUT),
 	)
@@ -77,8 +77,6 @@ export function useGamepadLayout(): [
 
 	return [layout, setLayout]
 }
-
-// ─── Preview + Controls ───────────────────────────────────────────────────────
 
 export function GamepadLayoutSettings() {
 	const [layout, setLayout] = useGamepadLayout()
@@ -101,16 +99,16 @@ export function GamepadLayoutSettings() {
 	const current = layout[selected]
 
 	return (
-		<div className="space-y-6">
+		<div className="space-y-5">
 			{/* Live, drag-to-position preview */}
 			<div className="form-control w-full">
-				<div className="label mb-1">
-					<span className="label-text font-medium">
+				<div className="label mb-1.5 pt-0">
+					<span className="label-text text-xs font-semibold uppercase tracking-wider text-(--os-muted)">
 						{t("gamepad", "buttonLayoutPreview")}
 					</span>
 					<button
 						type="button"
-						className="btn btn-xs btn-ghost opacity-60"
+						className="btn btn-xs rounded-lg border-0 bg-(--os-surface) text-(--os-muted) hover:text-(--os-text)"
 						onClick={resetAll}
 					>
 						{t("gamepad", "resetAll")}
@@ -119,11 +117,11 @@ export function GamepadLayoutSettings() {
 
 				<div
 					id="gamepad-layout-preview"
-					className="relative w-full rounded-xl overflow-hidden border border-base-300 bg-neutral"
+					className="relative w-full rounded-2xl overflow-hidden bg-(--os-surface) border border-(--os-divider)"
 					style={{ aspectRatio: "16/9" }}
 				>
-					<div className="absolute inset-0 flex items-center justify-center opacity-20">
-						<span className="text-xs text-neutral-content font-mono uppercase tracking-widest">
+					<div className="absolute inset-0 flex items-center justify-center">
+						<span className="text-[11px] text-(--os-muted) font-mono uppercase tracking-widest opacity-40">
 							{t("gamepad", "screenMirrorPreview")}
 						</span>
 					</div>
@@ -137,19 +135,23 @@ export function GamepadLayoutSettings() {
 						onDragGroup={(id, x, y) => updateGroup(id, { x, y })}
 					/>
 				</div>
-				<p className="mt-1 text-xs opacity-50">
+				<p className="mt-2 text-xs text-(--os-muted)">
 					{t("gamepad", "dragInstruction")}
 				</p>
 			</div>
 
 			{/* Group picker */}
 			<div className="form-control w-full">
-				<div className="flex flex-wrap gap-2">
+				<div className="flex flex-wrap gap-1.5">
 					{(Object.keys(groupLabels) as LayoutGroup[]).map((id) => (
 						<button
 							key={id}
 							type="button"
-							className={`btn btn-xs ${selected === id ? "btn-primary" : "btn-ghost border-base-300"}`}
+							className={`btn btn-xs rounded-xl border-0 font-semibold transition-all duration-150 ${
+								selected === id
+									? "bg-(--os-pink) text-(--os-pink-fg)"
+									: "bg-(--os-surface) text-(--os-muted) hover:text-(--os-text)"
+							}`}
 							onClick={() => setSelected(id)}
 						>
 							{groupLabels[id]}
@@ -160,20 +162,22 @@ export function GamepadLayoutSettings() {
 
 			{/* Scale slider for the selected group */}
 			<div className="form-control w-full">
-				<label className="label" htmlFor="gamepad-scale-slider">
-					<span className="label-text">
+				<label className="label mb-2 pt-0" htmlFor="gamepad-scale-slider">
+					<span className="label-text text-xs font-semibold text-(--os-text)">
 						{groupLabels[selected]} {t("gamepad", "scale")}
 					</span>
-					<span className="label-text-alt font-mono">
-						{current.scale.toFixed(2)}×
-					</span>
-					<button
-						type="button"
-						className="btn btn-xs btn-ghost opacity-60"
-						onClick={() => resetGroup(selected)}
-					>
-						{t("gamepad", "reset")}
-					</button>
+					<div className="flex items-center gap-2">
+						<span className="font-mono text-xs font-bold text-(--os-pink)">
+							{current.scale.toFixed(2)}Ã—
+						</span>
+						<button
+							type="button"
+							className="btn btn-xs rounded-lg border-0 bg-(--os-surface) text-(--os-muted) hover:text-(--os-text)"
+							onClick={() => resetGroup(selected)}
+						>
+							{t("gamepad", "reset")}
+						</button>
+					</div>
 				</label>
 				<input
 					id="gamepad-scale-slider"
@@ -182,12 +186,18 @@ export function GamepadLayoutSettings() {
 					max="2.0"
 					step="0.05"
 					value={current.scale}
+					style={
+						{
+							"--range-pct": `${((current.scale - 0.5) / (2.0 - 0.5)) * 100}%`,
+							"--range-color": "var(--os-pink)",
+						} as React.CSSProperties
+					}
 					onChange={(e) =>
 						updateGroup(selected, { scale: Number.parseFloat(e.target.value) })
 					}
-					className="range range-primary range-sm w-full"
+					className="os-range w-full"
 				/>
-				<div className="mt-1 flex w-full justify-between px-2 text-xs opacity-50">
+				<div className="mt-2 flex w-full justify-between px-1 text-[11px] font-medium text-(--os-muted)">
 					<span>{t("gamepad", "small")}</span>
 					<span>{t("gamepad", "defaultSize")}</span>
 					<span>{t("gamepad", "large")}</span>
@@ -197,9 +207,11 @@ export function GamepadLayoutSettings() {
 			{/* Numeric position (fine control, syncs with drag) */}
 			<div className="grid grid-cols-2 gap-4">
 				<div className="form-control w-full">
-					<label className="label" htmlFor="gamepad-offset-x-slider">
-						<span className="label-text">{t("gamepad", "xPosition")}</span>
-						<span className="label-text-alt font-mono">
+					<label className="label mb-2 pt-0" htmlFor="gamepad-offset-x-slider">
+						<span className="label-text text-xs font-semibold text-(--os-text)">
+							{t("gamepad", "xPosition")}
+						</span>
+						<span className="font-mono text-xs font-bold text-(--os-lavender)">
 							{current.x.toFixed(1)}%
 						</span>
 					</label>
@@ -210,16 +222,24 @@ export function GamepadLayoutSettings() {
 						max="100"
 						step="0.5"
 						value={current.x}
+						style={
+							{
+								"--range-pct": `${current.x}%`,
+								"--range-color": "var(--os-lavender)",
+							} as React.CSSProperties
+						}
 						onChange={(e) =>
 							updateGroup(selected, { x: Number.parseFloat(e.target.value) })
 						}
-						className="range range-secondary range-sm w-full"
+						className="os-range w-full"
 					/>
 				</div>
 				<div className="form-control w-full">
-					<label className="label" htmlFor="gamepad-offset-y-slider">
-						<span className="label-text">{t("gamepad", "yPosition")}</span>
-						<span className="label-text-alt font-mono">
+					<label className="label mb-2 pt-0" htmlFor="gamepad-offset-y-slider">
+						<span className="label-text text-xs font-semibold text-(--os-text)">
+							{t("gamepad", "yPosition")}
+						</span>
+						<span className="font-mono text-xs font-bold text-[#F6AD7B]">
 							{current.y.toFixed(1)}%
 						</span>
 					</label>
@@ -230,10 +250,16 @@ export function GamepadLayoutSettings() {
 						max="100"
 						step="0.5"
 						value={current.y}
+						style={
+							{
+								"--range-pct": `${current.y}%`,
+								"--range-color": "#F6AD7B",
+							} as React.CSSProperties
+						}
 						onChange={(e) =>
 							updateGroup(selected, { y: Number.parseFloat(e.target.value) })
 						}
-						className="range range-accent range-sm w-full"
+						className="os-range w-full"
 					/>
 				</div>
 			</div>
