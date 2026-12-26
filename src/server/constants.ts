@@ -37,3 +37,8 @@ export const ZOOM_SCALE = 0.5
 export const MAX_ZOOM_STEP = 5
 /** A pause longer than this starts a new pinch and drops any leftover fraction. */
 export const ZOOM_IDLE_RESET_MS = 300
+
+
+/** Pixels of browser scroll that equal one mouse wheel step. */
+export const SCROLL_PIXELS_PER_STEP = 100
+
