@@ -209,6 +209,10 @@ export function attachSignalingRoutes(server: any): void {
 				lifecyclePromise = lifecyclePromise
 					.then(async () => {
 						hostStatus = "starting"
+						// A failed restart clears both managers
+						if (!webrtcManager) {
+							webrtcManager = new WebRTCManager(getHostDiagnostics)
+						}
 						if (!gstManager) gstManager = createGstManager()
 						await gstManager.start()
 						hostStatus = "running"
@@ -616,29 +620,34 @@ export async function stopServer() {
 	if (gstManager) await gstManager.stop()
 }
 
+/** Stops and clears both managers. A failure in one never skips the other. */
+async function teardownEngine(): Promise<void> {
+	if (gstManager) {
+		try {
+			await gstManager.stop()
+		} catch (err) {
+			logger.warn(`Error stopping GStreamer during restart: ${err}`)
+		}
+		gstManager = null
+	}
+
+	if (webrtcManager) {
+		try {
+			await webrtcManager.shutdown()
+		} catch (err) {
+			logger.warn(`Error shutting down WebRTC during restart: ${err}`)
+		}
+		webrtcManager = null
+	}
+}
+
 export async function restartServer(): Promise<void> {
 	const restart = lifecyclePromise.then(async () => {
 		logger.info("Executing full server engine restart...")
 		hostStatus = "starting"
 		clearInputInjectorProbeCache()
 
-		if (gstManager) {
-			try {
-				await gstManager.stop()
-			} catch (err) {
-				logger.warn(`Error stopping GStreamer during restart: ${err}`)
-			}
-			gstManager = null
-		}
-
-		if (webrtcManager) {
-			try {
-				await webrtcManager.shutdown()
-			} catch (err) {
-				logger.warn(`Error shutting down WebRTC during restart: ${err}`)
-			}
-			webrtcManager = null
-		}
+		await teardownEngine()
 
 		// 200ms pause ensures OS releases bound UDP sockets (5004/5005) completely
 		await new Promise((resolve) => setTimeout(resolve, 200))
@@ -652,6 +661,7 @@ export async function restartServer(): Promise<void> {
 		} catch (err) {
 			hostStatus = "error"
 			logger.error(`Failed to start server engine during restart: ${err}`)
+			await teardownEngine()
 			throw err
 		}
 	})

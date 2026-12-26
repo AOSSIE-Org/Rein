@@ -2,9 +2,22 @@ import type { IncomingMessage, ServerResponse } from "node:http"
 import { PassThrough } from "node:stream"
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest"
 
-const { saveServerConfig, updateConfig } = vi.hoisted(() => ({
+const {
+	saveServerConfig,
+	updateConfig,
+	gstSetOnError,
+	gstStart,
+	gstStop,
+	webrtcCreated,
+	webrtcShutdown,
+} = vi.hoisted(() => ({
 	saveServerConfig: vi.fn(),
 	updateConfig: vi.fn(),
+	gstSetOnError: vi.fn(),
+	gstStart: vi.fn(() => Promise.resolve()),
+	gstStop: vi.fn(() => Promise.resolve()),
+	webrtcCreated: vi.fn(),
+	webrtcShutdown: vi.fn(() => Promise.resolve()),
 }))
 
 vi.mock("@/utils/logger.ts", () => ({
@@ -31,9 +44,9 @@ vi.mock("@/server/tokenStore.ts", () => ({
 // Keep GStreamer, WebRTC, native input and the clipboard out of the test.
 vi.mock("@/server/gstreamer/gstManager.ts", () => ({
 	GstManager: class {
-		setOnError = vi.fn()
-		start = vi.fn(() => Promise.resolve())
-		stop = vi.fn(() => Promise.resolve())
+		setOnError = gstSetOnError
+		start = gstStart
+		stop = gstStop
 		isRunning() {
 			return true
 		}
@@ -46,11 +59,14 @@ vi.mock("@/server/gstreamer/gstManager.ts", () => ({
 
 vi.mock("@/server/signalling/webRTC.ts", () => ({
 	WebRTCManager: class {
+		constructor() {
+			webrtcCreated()
+		}
 		updateConfig = updateConfig
 		hasError() {
 			return false
 		}
-		shutdown = vi.fn()
+		shutdown = webrtcShutdown
 	},
 }))
 
@@ -239,5 +255,111 @@ describe("signaling shutdown handlers", () => {
 		} finally {
 			once.mockRestore()
 		}
+	})
+})
+
+describe("restartServer failure cleanup", () => {
+	type ApiHandler = (req: IncomingMessage, res: ServerResponse) => void
+	type ServerModule = typeof import("@/server/signalling/server.ts")
+	let handleApiRequest: ApiHandler
+	let restartServer: ServerModule["restartServer"]
+
+	beforeEach(async () => {
+		vi.resetModules()
+		const once = vi.spyOn(process, "once").mockReturnValue(process)
+		const server = await import("@/server/signalling/server.ts")
+		restartServer = server.restartServer
+		server.attachSignalingRoutes({
+			middlewares: {
+				use: (fn: ApiHandler) => {
+					handleApiRequest = fn
+				},
+			},
+		})
+		once.mockRestore()
+		// Start every test from a running engine, counting only what comes after
+		await restartServer()
+		vi.clearAllMocks()
+	})
+
+	/** Sends a loopback request without a body and resolves with the parsed JSON. */
+	function request(method: string, url: string): Promise<{ status?: string }> {
+		return new Promise((resolve) => {
+			const req = {
+				url,
+				method,
+				headers: {},
+				socket: { remoteAddress: "127.0.0.1" },
+			}
+			const res = {
+				writeHead: vi.fn(),
+				end: (chunk: string) => resolve(JSON.parse(chunk)),
+			}
+			handleApiRequest(
+				req as unknown as IncomingMessage,
+				res as unknown as ServerResponse,
+			)
+		})
+	}
+
+	it("tears down both new managers when GStreamer fails to start", async () => {
+		const error = new Error("spawn failed")
+		gstStart.mockRejectedValueOnce(error)
+
+		await expect(restartServer()).rejects.toBe(error)
+
+		// Once for the previous engine and once for the failed one
+		expect(gstStop).toHaveBeenCalledTimes(2)
+		expect(webrtcShutdown).toHaveBeenCalledTimes(2)
+		expect((await request("GET", "/api/host/status")).status).toBe("error")
+	})
+
+	it("shuts down WebRTC when the GStreamer manager cannot be created", async () => {
+		const error = new Error("unsupported environment")
+		gstSetOnError.mockImplementationOnce(() => {
+			throw error
+		})
+
+		await expect(restartServer()).rejects.toBe(error)
+
+		expect(gstStop).toHaveBeenCalledTimes(1)
+		expect(webrtcShutdown).toHaveBeenCalledTimes(2)
+	})
+
+	it("still shuts down WebRTC and keeps the original error when stop fails", async () => {
+		const error = new Error("spawn failed")
+		gstStart.mockRejectedValueOnce(error)
+		gstStop
+			.mockResolvedValueOnce(undefined)
+			.mockRejectedValueOnce(new Error("stop failed"))
+
+		await expect(restartServer()).rejects.toBe(error)
+
+		expect(webrtcShutdown).toHaveBeenCalledTimes(2)
+	})
+
+	it("leaves nothing to clean up for the next restart", async () => {
+		gstStart.mockRejectedValueOnce(new Error("spawn failed"))
+		await expect(restartServer()).rejects.toThrow("spawn failed")
+		vi.clearAllMocks()
+
+		await restartServer()
+
+		expect(gstStop).not.toHaveBeenCalled()
+		expect(webrtcShutdown).not.toHaveBeenCalled()
+		expect((await request("GET", "/api/host/status")).status).toBe("running")
+	})
+
+	it("recreates WebRTC when the host is started after a failed restart", async () => {
+		gstStart.mockRejectedValueOnce(new Error("spawn failed"))
+		await expect(restartServer()).rejects.toThrow("spawn failed")
+		vi.clearAllMocks()
+
+		await request("POST", "/api/host/start")
+
+		await vi.waitFor(async () => {
+			expect((await request("GET", "/api/host/status")).status).toBe("running")
+		})
+		expect(webrtcCreated).toHaveBeenCalledTimes(1)
 	})
 })
