@@ -6,6 +6,7 @@ import path from "node:path"
 import { Readable } from "node:stream"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import {
+	BROWSE_STAT_CONCURRENCY,
 	type DirectoryItem,
 	handleFileBrowse,
 	handleFileDelete,
@@ -248,6 +249,7 @@ describe("handleFileBrowse", () => {
 	})
 
 	afterEach(() => {
+		vi.restoreAllMocks()
 		if (tempDir && fs.existsSync(tempDir)) {
 			fs.rmSync(tempDir, { recursive: true, force: true })
 		}
@@ -297,6 +299,127 @@ describe("handleFileBrowse", () => {
 			"b-image.png",
 			"docs",
 		])
+	})
+
+	it("avoids synchronous existsSync and statSync calls while browsing", async () => {
+		const existsSpy = vi.spyOn(fs, "existsSync")
+		const statSyncSpy = vi.spyOn(fs, "statSync")
+
+		const res = new FakeResponse()
+		await handleFileBrowse(
+			loopbackRequest(`/api/files/browse?path=${encodeURIComponent(tempDir)}`),
+			asResponse(res),
+		)
+
+		expect(res.statusCode).toBe(200)
+		expect(existsSpy).not.toHaveBeenCalled()
+		expect(statSyncSpy).not.toHaveBeenCalled()
+		const payload = res.json() as { items: DirectoryItem[] }
+		expect(payload.items).toHaveLength(3)
+	})
+
+	it("falls back to default dir for missing paths and resolves file paths to parent dir", async () => {
+		const missingRes = new FakeResponse()
+		await handleFileBrowse(
+			loopbackRequest(
+				`/api/files/browse?path=${encodeURIComponent(path.join(tempDir, "does-not-exist"))}`,
+			),
+			asResponse(missingRes),
+		)
+		expect(missingRes.statusCode).toBe(200)
+		expect(missingRes.json().currentPath).toBe(tempDir)
+
+		const fileRes = new FakeResponse()
+		await handleFileBrowse(
+			loopbackRequest(
+				`/api/files/browse?path=${encodeURIComponent(path.join(tempDir, "b-image.png"))}`,
+			),
+			asResponse(fileRes),
+		)
+		expect(fileRes.statusCode).toBe(200)
+		expect(fileRes.json().currentPath).toBe(tempDir)
+	})
+
+	it("skips hidden dotfiles and unreadable entries without failing the listing", async () => {
+		fs.writeFileSync(path.join(tempDir, ".secret"), "hidden")
+		const unreadablePath = path.join(tempDir, "unreadable.txt")
+		fs.writeFileSync(unreadablePath, "bad")
+
+		const origStat = fs.promises.stat.bind(fs.promises)
+		vi.spyOn(fs.promises, "stat").mockImplementation(async (target, opts) => {
+			if (String(target) === unreadablePath) {
+				throw new Error("EACCES")
+			}
+			return origStat(target, opts)
+		})
+
+		const res = new FakeResponse()
+		await handleFileBrowse(
+			loopbackRequest("/api/files/browse?sortBy=name&sortOrder=asc"),
+			asResponse(res),
+		)
+
+		expect(res.statusCode).toBe(200)
+		const payload = res.json() as { items: DirectoryItem[] }
+		expect(payload.items.map((i) => i.name)).toEqual([
+			"a-audio.mp3",
+			"b-image.png",
+			"docs",
+		])
+	})
+
+	it("bounds concurrent fs.promises.stat calls when browsing large directories", async () => {
+		const manyDir = path.join(tempDir, "many")
+		fs.mkdirSync(manyDir)
+		const totalFiles = BROWSE_STAT_CONCURRENCY + 10
+		for (let i = 0; i < totalFiles; i++) {
+			fs.writeFileSync(path.join(manyDir, `file-${i}.txt`), "x")
+		}
+
+		const origStat = fs.promises.stat.bind(fs.promises)
+		let active = 0
+		let peakActive = 0
+		vi.spyOn(fs.promises, "stat").mockImplementation(async (target, opts) => {
+			const p = String(target)
+			if (p !== manyDir && p.startsWith(manyDir)) {
+				active++
+				peakActive = Math.max(peakActive, active)
+				try {
+					await new Promise((resolve) => setTimeout(resolve, 5))
+					return await origStat(target, opts)
+				} finally {
+					active--
+				}
+			}
+			return origStat(target, opts)
+		})
+
+		const res = new FakeResponse()
+		await handleFileBrowse(
+			loopbackRequest(`/api/files/browse?path=${encodeURIComponent(manyDir)}`),
+			asResponse(res),
+		)
+
+		expect(res.statusCode).toBe(200)
+		const payload = res.json() as { items: DirectoryItem[] }
+		expect(payload.items).toHaveLength(totalFiles)
+		expect(peakActive).toBeGreaterThan(1)
+		expect(peakActive).toBeLessThanOrEqual(BROWSE_STAT_CONCURRENCY)
+	})
+
+	it("recreates the default directory asynchronously if missing", async () => {
+		fs.rmSync(tempDir, { recursive: true, force: true })
+		const mkdirSpy = vi.spyOn(fs.promises, "mkdir")
+
+		const res = new FakeResponse()
+		await handleFileBrowse(
+			loopbackRequest("/api/files/browse"),
+			asResponse(res),
+		)
+
+		expect(res.statusCode).toBe(200)
+		expect(mkdirSpy).toHaveBeenCalledWith(tempDir, { recursive: true })
+		expect(fs.existsSync(tempDir)).toBe(true)
 	})
 })
 
