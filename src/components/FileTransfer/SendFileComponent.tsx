@@ -15,6 +15,7 @@ import { t } from "../../utils/i18n"
 import {
 	Upload,
 	X,
+	Check,
 	Folder,
 	File,
 	FileText,
@@ -77,21 +78,44 @@ function formatBytes(bytes: number): string {
 	return `${(bytes / (1024 * 1024 * 1024)).toFixed(2)} GB`
 }
 
-function ItemIcon({ item, size = 20 }: { item: DirectoryItem; size?: number }) {
-	if (item.isDir)
-		return <Folder size={size} className="text-primary shrink-0" />
+function ItemIcon({
+	item,
+	size = 18,
+	boxClass = "w-9 h-9 rounded-xl",
+}: {
+	item: DirectoryItem
+	size?: number
+	boxClass?: string
+}) {
 	const mime = item.mimeType
-	if (mime.startsWith("image/"))
-		return <FileImage size={size} className="text-accent shrink-0" />
-	if (mime.startsWith("video/"))
-		return <FileVideo size={size} className="text-secondary shrink-0" />
-	if (mime.startsWith("audio/"))
-		return <FileAudio size={size} className="text-warning shrink-0" />
-	if (mime.startsWith("text/"))
-		return <FileText size={size} className="text-info shrink-0" />
-	if (mime.includes("archive") || mime.includes("zip"))
-		return <Archive size={size} className="text-error shrink-0" />
-	return <File size={size} className="opacity-60 shrink-0" />
+	let colorClass = "bg-(--os-btn) text-(--os-text)"
+	let icon = <File size={size} />
+
+	if (item.isDir) {
+		colorClass = "bg-(--os-lavender) text-(--os-lavender-fg)"
+		icon = <Folder size={size} />
+	} else if (mime.startsWith("image/")) {
+		colorClass = "bg-(--os-pink) text-(--os-pink-fg)"
+		icon = <FileImage size={size} />
+	} else if (mime.startsWith("video/")) {
+		colorClass = "bg-(--os-orange) text-(--os-orange-fg)"
+		icon = <FileVideo size={size} />
+	} else if (mime.startsWith("audio/")) {
+		colorClass = "bg-(--os-orange) text-(--os-orange-fg)"
+		icon = <FileAudio size={size} />
+	} else if (mime.startsWith("text/")) {
+		icon = <FileText size={size} />
+	} else if (mime.includes("archive") || mime.includes("zip")) {
+		icon = <Archive size={size} />
+	}
+
+	return (
+		<span
+			className={`inline-flex items-center justify-center shrink-0 ${boxClass} ${colorClass}`}
+		>
+			{icon}
+		</span>
+	)
 }
 
 export function FileShareOverlay() {
@@ -236,7 +260,6 @@ export function FileShareOverlay() {
 		<div
 			className="fixed inset-0 z-50 flex items-center justify-center p-4"
 			style={{
-				backdropFilter: "blur(8px)",
 				backgroundColor: "rgba(0,0,0,0.6)",
 			}}
 		>
@@ -255,19 +278,20 @@ export function FileShareOverlay() {
 				onDragOver={handleDragOver}
 				onDragLeave={handleDragLeave}
 				onDrop={handleDrop}
-				className="relative flex flex-col bg-secondary-content w-full max-w-2xl rounded-2xl overflow-hidden shadow-2xl transition-all duration-200"
+				className={`relative flex flex-col bg-(--os-surface) w-full max-w-2xl rounded-3xl overflow-hidden shadow-2xl transition-all duration-200 ${
+					dragging
+						? "border-2 border-dashed border-(--os-pink)"
+						: "border border-(--os-divider)"
+				}`}
 				style={{
-					border: dragging
-						? "2px dashed hsl(var(--p))"
-						: "1px solid hsl(var(--b3))",
 					maxHeight: "85dvh",
 					height: "600px",
 				}}
 			>
 				{/* Top Header Bar */}
-				<div className="flex bg-base-100 items-center justify-between px-5 py-3 border-b border-base-300">
+				<div className="flex bg-(--os-panel) items-center justify-between px-5 py-3.5 border-b border-(--os-divider)">
 					<div className="flex items-center gap-2">
-						<span className="font-semibold text-base">
+						<span className="font-bold text-base tracking-tight text-(--os-text)">
 							{t("sendFile", "fileExplorer")}
 						</span>
 					</div>
@@ -275,22 +299,22 @@ export function FileShareOverlay() {
 					<div className="flex items-center gap-2">
 						<button
 							type="button"
-							className="btn btn-sm btn-primary gap-1.5 rounded-lg"
+							className="inline-flex items-center gap-1.5 h-9 px-3.5 rounded-xl bg-(--os-pink) text-(--os-pink-fg) font-semibold text-xs hover:brightness-105 active:scale-95 transition-all duration-150 cursor-pointer disabled:bg-(--os-switch-off) disabled:text-(--os-muted)"
 							disabled={uploading}
 							onClick={() => fileInputRef.current?.click()}
 							title={t("sendFile", "uploadTitle")}
 						>
 							{uploading ? (
-								<Loader2 size={16} className="motion-safe:animate-spin" />
+								<Loader2 size={15} className="motion-safe:animate-spin" />
 							) : (
-								<Upload size={16} />
+								<Upload size={15} />
 							)}
 							<span>{t("sendFile", "upload")}</span>
 						</button>
 						{parentPath && (
 							<button
 								type="button"
-								className="btn btn-ghost btn-xs btn-circle shrink-0"
+								className="inline-flex items-center justify-center size-9 rounded-xl bg-(--os-surface-2) text-(--os-text) hover:bg-(--os-btn) active:scale-95 transition-all duration-150 shrink-0 cursor-pointer"
 								onClick={() => fetchDirectory(parentPath)}
 								title={t("sendFile", "upOneFolder")}
 							>
@@ -299,12 +323,12 @@ export function FileShareOverlay() {
 						)}
 						<button
 							type="button"
-							className="btn btn-ghost btn-sm btn-circle"
+							className="inline-flex items-center justify-center size-9 rounded-xl bg-(--os-surface-2) text-(--os-text) hover:bg-(--os-btn) active:scale-95 transition-all duration-150 cursor-pointer"
 							onClick={() => fetchDirectory(currentPath)}
 							title={t("sendFile", "refreshDirectory")}
 						>
 							<RefreshCw
-								size={16}
+								size={15}
 								className={isLoadingDir ? "motion-safe:animate-spin" : ""}
 							/>
 						</button>
@@ -312,19 +336,19 @@ export function FileShareOverlay() {
 						<button
 							type="button"
 							id="file-share-overlay-close"
-							className="btn btn-ghost btn-sm btn-circle"
+							className="inline-flex items-center justify-center size-9 rounded-xl bg-(--os-surface-2) text-(--os-text) hover:bg-(--os-btn) active:scale-95 transition-all duration-150 cursor-pointer"
 							onClick={() => setOverlayOpen(false)}
 							title={t("sendFile", "close")}
 						>
-							<X size={18} />
+							<X size={16} />
 						</button>
 					</div>
 				</div>
 
-				<div className="flex items-center gap-1.5 px-4 py-2.5 bg-base-200/50 border-b border-base-300 text-xs overflow-x-auto select-none">
+				<div className="flex items-center gap-1.5 px-5 py-2.5 bg-(--os-surface) border-b border-(--os-divider) text-xs overflow-x-auto select-none">
 					<button
 						type="button"
-						className="hover:text-primary flex items-center gap-1 shrink-0 opacity-70 font-medium"
+						className="text-(--os-muted) hover:text-(--os-text) flex items-center gap-1.5 shrink-0 font-medium transition-colors cursor-pointer"
 						onClick={() => fetchDirectory("")}
 					>
 						<Home size={14} />
@@ -344,12 +368,14 @@ export function FileShareOverlay() {
 						}
 						const isLast = idx === pathSegments.length - 1
 						return (
-							<div key={subPath} className="flex items-center gap-1 shrink-0">
-								<ChevronRight size={12} className="opacity-40" />
+							<div key={subPath} className="flex items-center gap-1.5 shrink-0">
+								<ChevronRight size={13} className="text-(--os-muted)" />
 								<button
 									type="button"
-									className={`hover:text-primary transition-colors ${
-										isLast ? "font-bold text-primary" : "opacity-70 font-medium"
+									className={`transition-colors cursor-pointer ${
+										isLast
+											? "px-3 py-1 rounded-lg bg-(--os-lavender) text-(--os-lavender-fg) font-semibold"
+											: "px-1.5 py-1 rounded-lg text-(--os-muted) hover:text-(--os-text) hover:bg-(--os-surface-2) font-medium"
 									}`}
 									onClick={() => fetchDirectory(subPath)}
 								>
@@ -361,11 +387,11 @@ export function FileShareOverlay() {
 				</div>
 
 				{/* Toolbar: Search & Sort Filter */}
-				<div className="flex items-center gap-2 px-4 py-2 bg-base-200/30 border-b border-base-300">
+				<div className="flex items-center gap-2 px-5 py-2.5 bg-(--os-surface) border-b border-(--os-divider)">
 					<div className="relative flex-1">
 						<Search
-							size={14}
-							className="absolute left-3 top-1/2 -translate-y-1/2 opacity-50 pointer-events-none"
+							size={15}
+							className="absolute left-3 top-1/2 -translate-y-1/2 text-(--os-muted) pointer-events-none"
 						/>
 						<input
 							type="text"
@@ -373,17 +399,17 @@ export function FileShareOverlay() {
 							onChange={(e) => setSearchQuery(e.target.value)}
 							placeholder={t("sendFile", "searchPlaceholder")}
 							aria-label={t("sendFile", "searchPlaceholder")}
-							className="input input-sm input-bordered w-full pl-8 pr-8 bg-base-100"
+							className="h-9 w-full rounded-xl pl-9 pr-8 bg-(--os-recessed) text-(--os-text) placeholder:text-(--os-muted) text-xs focus:outline-none focus:ring-2 focus:ring-(--os-pink)"
 						/>
 						{searchQuery && (
 							<button
 								type="button"
-								className="btn btn-ghost btn-xs btn-circle absolute right-1.5 top-1/2 -translate-y-1/2"
+								className="inline-flex items-center justify-center size-6 rounded-full bg-(--os-surface-2) text-(--os-muted) hover:text-(--os-text) absolute right-1.5 top-1/2 -translate-y-1/2 cursor-pointer"
 								onClick={() => setSearchQuery("")}
 								title={t("sendFile", "clearSearch")}
 								aria-label={t("sendFile", "clearSearch")}
 							>
-								<X size={13} />
+								<X size={12} />
 							</button>
 						)}
 					</div>
@@ -392,7 +418,11 @@ export function FileShareOverlay() {
 						<button
 							ref={filterButtonRef}
 							type="button"
-							className={`btn btn-sm gap-1.5 ${filterOpen ? "btn-primary" : "btn-ghost border border-base-300 bg-base-100"}`}
+							className={`inline-flex items-center gap-1.5 h-9 px-3 rounded-xl text-xs font-semibold transition-all duration-150 cursor-pointer ${
+								filterOpen
+									? "bg-(--os-pink) text-(--os-pink-fg)"
+									: "bg-(--os-surface-2) text-(--os-text) hover:bg-(--os-btn)"
+							}`}
 							onClick={() => setFilterOpen((prev) => !prev)}
 							aria-expanded={filterOpen}
 							aria-haspopup="true"
@@ -402,16 +432,16 @@ export function FileShareOverlay() {
 						</button>
 
 						{filterOpen && (
-							<div className="absolute right-0 mt-1.5 w-56 max-h-[calc(85dvh-10rem)] overflow-y-auto rounded-xl bg-base-100 border border-base-300 shadow-xl p-3 z-30 space-y-3">
+							<div className="absolute right-0 mt-1.5 w-56 max-h-[calc(85dvh-10rem)] overflow-y-auto rounded-2xl bg-(--os-panel) border border-(--os-divider) shadow-xl p-3 z-30 space-y-3">
 								<fieldset className="min-w-0">
-									<legend className="text-[11px] font-semibold uppercase tracking-wider opacity-60 mb-1.5">
+									<legend className="text-[11px] font-semibold uppercase tracking-wider text-(--os-muted) mb-1.5">
 										{t("sendFile", "sortBy")}
 									</legend>
 									<div className="flex flex-col gap-1">
 										{SORT_BY_OPTIONS.map((opt) => (
 											<label
 												key={opt.value}
-												className="flex items-center gap-2 px-1.5 py-1 rounded-lg hover:bg-base-200/70 cursor-pointer text-xs"
+												className="flex items-center gap-2 px-2 py-1.5 rounded-xl hover:bg-(--os-surface-2) cursor-pointer text-xs text-(--os-text)"
 											>
 												<input
 													type="radio"
@@ -426,16 +456,16 @@ export function FileShareOverlay() {
 									</div>
 								</fieldset>
 
-								<div className="border-t border-base-300 pt-2.5">
+								<div className="border-t border-(--os-divider) pt-2.5">
 									<fieldset className="min-w-0">
-										<legend className="text-[11px] font-semibold uppercase tracking-wider opacity-60 mb-1.5">
+										<legend className="text-[11px] font-semibold uppercase tracking-wider text-(--os-muted) mb-1.5">
 											{t("sendFile", "sortOrder")}
 										</legend>
 										<div className="flex flex-col gap-1">
 											{SORT_ORDER_OPTIONS.map((opt) => (
 												<label
 													key={opt.value}
-													className="flex items-center gap-2 px-1.5 py-1 rounded-lg hover:bg-base-200/70 cursor-pointer text-xs"
+													className="flex items-center gap-2 px-2 py-1.5 rounded-xl hover:bg-(--os-surface-2) cursor-pointer text-xs text-(--os-text)"
 												>
 													<input
 														type="radio"
@@ -456,24 +486,24 @@ export function FileShareOverlay() {
 				</div>
 
 				{/* Directory Content List */}
-				<div className="flex-1 bg-base-300/40 overflow-y-auto p-3">
+				<div className="flex-1 bg-(--os-surface) overflow-y-auto rein-explorer-scroll my-1 mr-1 px-4 py-2.5">
 					{isLoadingDir ? (
-						<div className="flex flex-col items-center justify-center h-full gap-2 opacity-50">
+						<div className="flex flex-col items-center justify-center h-full gap-2 text-(--os-muted)">
 							<Loader2
 								size={24}
-								className="motion-safe:animate-spin text-primary"
+								className="motion-safe:animate-spin text-(--os-pink)"
 							/>
 							<span className="text-xs font-medium">
 								{t("sendFile", "loadingFolder")}
 							</span>
 						</div>
 					) : directoryItems.length === 0 ? (
-						<div className="flex flex-col items-center justify-center h-full opacity-40 gap-2">
+						<div className="flex flex-col items-center justify-center h-full text-(--os-muted) gap-2">
 							<Folder size={36} />
 							<p className="text-xs">{t("sendFile", "directoryEmpty")}</p>
 						</div>
 					) : filteredItems.length === 0 ? (
-						<div className="flex flex-col items-center justify-center h-full opacity-40 gap-2">
+						<div className="flex flex-col items-center justify-center h-full text-(--os-muted) gap-2">
 							<Search size={32} />
 							<p className="text-xs">{t("sendFile", "noSearchResults")}</p>
 						</div>
@@ -487,7 +517,7 @@ export function FileShareOverlay() {
 											type="button"
 											aria-expanded={isOpen}
 											onClick={() => toggleGroup(group.key)}
-											className="flex items-center gap-1.5 w-full text-left px-1 py-0.5 text-xs font-semibold opacity-75 hover:opacity-100 transition-opacity select-none"
+											className="flex items-center gap-1.5 w-full text-left px-1 py-0.5 text-xs font-semibold text-(--os-muted) hover:text-(--os-text) transition-colors select-none cursor-pointer"
 										>
 											{isOpen ? (
 												<ChevronDown size={14} />
@@ -495,23 +525,23 @@ export function FileShareOverlay() {
 												<ChevronRight size={14} />
 											)}
 											<span>{t("sendFile", GROUP_LABEL_KEYS[group.key])}</span>
-											<span className="badge badge-xs badge-ghost ml-1">
+											<span className="px-2 py-0.5 rounded-full bg-(--os-surface-2) text-(--os-muted) text-[10px] font-mono ml-1">
 												{group.items.length}
 											</span>
 										</button>
 
 										{isOpen && (
-											<div className="flex flex-col gap-1.5">
+											<div className="rounded-2xl bg-(--os-panel) overflow-hidden divide-y divide-(--os-divider)">
 												{group.items.map((item) => {
 													const isSelected = selectedItem?.path === item.path
 													return (
 														<button
 															key={item.path}
 															type="button"
-															className={`w-full flex items-center gap-3 px-3 py-2 rounded-xl border text-left transition-all select-none ${
+															className={`w-full flex items-center gap-3 px-3.5 py-2.5 text-left transition-colors duration-150 select-none cursor-pointer focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-(--os-pink) ${
 																isSelected
-																	? "border-primary bg-primary/15 shadow-sm"
-																	: "border-base-300 bg-base-100/70 hover:border-primary/50 hover:bg-base-100"
+																	? "bg-(--os-btn)"
+																	: "bg-(--os-panel) hover:bg-(--os-surface-2)"
 															}`}
 															onClick={() => {
 																if (item.isDir) {
@@ -521,17 +551,24 @@ export function FileShareOverlay() {
 																}
 															}}
 														>
-															<ItemIcon item={item} size={20} />
-															<span className="flex-1 min-w-0 text-sm font-medium truncate">
+															<ItemIcon item={item} size={18} />
+															<span className="flex-1 min-w-0 text-sm font-medium text-(--os-text) truncate">
 																{item.name}
 															</span>
-															<span className="text-[11px] opacity-50 shrink-0 hidden sm:inline">
+															<span className="text-[11px] text-(--os-muted) shrink-0 hidden sm:inline">
 																{formatModifiedDate(item.modifiedAt)}
 															</span>
-															<span className="text-[11px] opacity-50 shrink-0 w-16 text-right">
+															<span className="text-[11px] text-(--os-muted) font-mono shrink-0 w-16 text-right">
 																{item.isDir
 																	? t("sendFile", "folder")
 																	: formatBytes(item.size)}
+															</span>
+															<span className="w-5 h-5 shrink-0 flex items-center justify-center">
+																{isSelected && (
+																	<span className="w-5 h-5 rounded-full bg-(--os-pink) text-(--os-pink-fg) flex items-center justify-center">
+																		<Check size={12} strokeWidth={3} />
+																	</span>
+																)}
 															</span>
 														</button>
 													)
@@ -547,14 +584,18 @@ export function FileShareOverlay() {
 
 				{/* Bottom Bar */}
 				{selectedItem && !selectedItem.isDir && (
-					<div className="flex items-center justify-between px-5 py-3 bg-base-100 border-t border-base-300 shadow-lg">
+					<div className="flex items-center justify-between px-5 py-3 bg-(--os-panel) border-t border-(--os-divider)">
 						<div className="flex items-center gap-3 min-w-0">
-							<ItemIcon item={selectedItem} size={24} />
+							<ItemIcon
+								item={selectedItem}
+								size={20}
+								boxClass="w-10 h-10 rounded-xl"
+							/>
 							<div className="min-w-0">
-								<p className="text-sm font-semibold truncate">
+								<p className="text-sm font-semibold text-(--os-text) truncate">
 									{selectedItem.name}
 								</p>
-								<p className="text-xs opacity-50">
+								<p className="text-xs text-(--os-muted) font-mono">
 									{formatBytes(selectedItem.size)}
 								</p>
 							</div>
@@ -563,18 +604,18 @@ export function FileShareOverlay() {
 						<div className="flex items-center gap-2 shrink-0">
 							<button
 								type="button"
-								className="btn btn-sm btn-primary gap-1.5 rounded-lg shadow-sm"
+								className="inline-flex items-center gap-1.5 h-9 px-3.5 rounded-xl bg-(--os-pink) text-(--os-pink-fg) font-semibold text-xs hover:brightness-105 active:scale-95 transition-all duration-150 cursor-pointer"
 								onClick={() =>
 									downloadFileByPath(selectedItem.path, selectedItem.name)
 								}
 							>
-								<Download size={16} />
+								<Download size={15} />
 								<span>{t("sendFile", "download")}</span>
 							</button>
 
 							<button
 								type="button"
-								className="btn btn-ghost btn-xs btn-circle"
+								className="inline-flex items-center justify-center size-9 rounded-xl bg-(--os-surface-2) text-(--os-muted) hover:text-(--os-text) hover:bg-(--os-btn) active:scale-95 transition-all duration-150 cursor-pointer"
 								onClick={() => setSelectedItem(null)}
 								title={t("sendFile", "clearSelection")}
 							>

@@ -12,3 +12,341 @@
     lofi,
     lemonade;
 }
+
+/* Solid-Color OS Design System Tokens (Zero transparency / zero gradients) */
+:root,
+[data-theme="dracula"] {
+  --os-bg: #18181c;
+  --os-surface: #242429;
+  --os-panel: #29292f;
+  --os-surface-2: #303037;
+  --os-btn: #414149;
+  --os-mirror-icon-bg: #352e45;
+  --os-recessed: #111114;
+  --os-divider: #2e2e36;
+  --os-text: #f5f5f7;
+  --os-muted: #a5a5ae;
+  --os-pink: #f47ac1;
+  --os-pink-fg: #111114;
+  --os-lavender: #b5a2f5;
+  --os-lavender-fg: #111114;
+  --os-orange: #ffb86c;
+  --os-orange-fg: #111114;
+  --os-switch-off: #484852;
+  --os-switch-thumb-off: #f5f5f7;
+}
+
+[data-theme="night"] {
+  --os-bg: #0b111e;
+  --os-surface: #131c2e;
+  --os-panel: #172237;
+  --os-surface-2: #1c2840;
+  --os-btn: #273756;
+  --os-mirror-icon-bg: #1e2d4a;
+  --os-recessed: #070b14;
+  --os-divider: #23314d;
+  --os-text: #f1f5f9;
+  --os-muted: #94a3b8;
+  --os-pink: #38bdf8;
+  --os-pink-fg: #070b14;
+  --os-lavender: #818cf8;
+  --os-lavender-fg: #070b14;
+  --os-orange: #fb923c;
+  --os-orange-fg: #070b14;
+  --os-switch-off: #334155;
+  --os-switch-thumb-off: #f1f5f9;
+}
+
+[data-theme="sunset"] {
+  --os-bg: #12181c;
+  --os-surface: #1b242a;
+  --os-panel: #202a31;
+  --os-surface-2: #253139;
+  --os-btn: #32414c;
+  --os-mirror-icon-bg: #302838;
+  --os-recessed: #0c1013;
+  --os-divider: #2e3c45;
+  --os-text: #f3f4f6;
+  --os-muted: #9ca3af;
+  --os-pink: #ff865b;
+  --os-pink-fg: #12181c;
+  --os-lavender: #b387fa;
+  --os-lavender-fg: #12181c;
+  --os-orange: #f59e0b;
+  --os-orange-fg: #12181c;
+  --os-switch-off: #3b4a54;
+  --os-switch-thumb-off: #f3f4f6;
+}
+
+[data-theme="forest"] {
+  --os-bg: #111311;
+  --os-surface: #1a1e1a;
+  --os-panel: #1f251f;
+  --os-surface-2: #242b24;
+  --os-btn: #313b31;
+  --os-mirror-icon-bg: #213326;
+  --os-recessed: #0b0d0b;
+  --os-divider: #2c362c;
+  --os-text: #ecfdf5;
+  --os-muted: #9ab5a5;
+  --os-pink: #1eb854;
+  --os-pink-fg: #08120a;
+  --os-lavender: #1db8ab;
+  --os-lavender-fg: #08120a;
+  --os-orange: #f59e0b;
+  --os-orange-fg: #08120a;
+  --os-switch-off: #374237;
+  --os-switch-thumb-off: #ecfdf5;
+}
+
+/* Warm, intentional light themes */
+[data-theme="cupcake"] {
+  --os-bg: #f2efe9;
+  --os-surface: #ffffff;
+  --os-panel: #f6f3ee;
+  --os-surface-2: #e8e3da;
+  --os-btn: #dcd6cb;
+  --os-mirror-icon-bg: #efe2ec;
+  --os-recessed: #ded8cd;
+  --os-divider: #dad3c7;
+  --os-text: #221c29;
+  --os-muted: #665e70;
+  --os-pink: #e56ba8;
+  --os-pink-fg: #ffffff;
+  --os-lavender: #7c6fd6;
+  --os-lavender-fg: #ffffff;
+  --os-orange: #f28c38;
+  --os-orange-fg: #ffffff;
+  --os-switch-off: #c6bfb4;
+  --os-switch-thumb-off: #ffffff;
+}
+
+[data-theme="nord"] {
+  --os-bg: #e5e9f0;
+  --os-surface: #f8fafc;
+  --os-panel: #eef2f7;
+  --os-surface-2: #dbe1eb;
+  --os-btn: #cdd5e2;
+  --os-mirror-icon-bg: #dce4f0;
+  --os-recessed: #cfd7e3;
+  --os-divider: #cbd4e1;
+  --os-text: #2e3440;
+  --os-muted: #5a6578;
+  --os-pink: #5e81ac;
+  --os-pink-fg: #ffffff;
+  --os-lavender: #81a1c1;
+  --os-lavender-fg: #1c2330;
+  --os-orange: #d08770;
+  --os-orange-fg: #ffffff;
+  --os-switch-off: #b8c2d1;
+  --os-switch-thumb-off: #ffffff;
+}
+
+[data-theme="lofi"] {
+  --os-bg: #f4f4f2;
+  --os-surface: #ffffff;
+  --os-panel: #f7f7f5;
+  --os-surface-2: #e6e6e3;
+  --os-btn: #d6d6d2;
+  --os-mirror-icon-bg: #e2e2df;
+  --os-recessed: #d9d9d5;
+  --os-divider: #d4d4d0;
+  --os-text: #141414;
+  --os-muted: #5c5c5c;
+  --os-pink: #141414;
+  --os-pink-fg: #ffffff;
+  --os-lavender: #3a3a3a;
+  --os-lavender-fg: #ffffff;
+  --os-orange: #525252;
+  --os-orange-fg: #ffffff;
+  --os-switch-off: #b5b5b0;
+  --os-switch-thumb-off: #ffffff;
+}
+
+[data-theme="lemonade"] {
+  --os-bg: #f5f6eb;
+  --os-surface: #ffffff;
+  --os-panel: #f8f9f0;
+  --os-surface-2: #eaecd9;
+  --os-btn: #dde0c8;
+  --os-mirror-icon-bg: #e6ead0;
+  --os-recessed: #dfe2ca;
+  --os-divider: #d8dcc0;
+  --os-text: #252b14;
+  --os-muted: #5b6345;
+  --os-pink: #4f8a10;
+  --os-pink-fg: #ffffff;
+  --os-lavender: #c9a700;
+  --os-lavender-fg: #1c210e;
+  --os-orange: #d97706;
+  --os-orange-fg: #ffffff;
+  --os-switch-off: #c2c6ab;
+  --os-switch-thumb-off: #ffffff;
+}
+
+/* Native OS pill toggle switch */
+.os-toggle {
+  -webkit-appearance: none;
+  appearance: none;
+  position: relative;
+  width: 46px;
+  height: 26px;
+  border-radius: 9999px;
+  background-color: var(--os-switch-off);
+  border: none;
+  outline: none;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: background-color 180ms ease;
+}
+
+.os-toggle:focus-visible {
+  outline: 2px solid var(--os-pink);
+  outline-offset: 2px;
+}
+
+.os-toggle::before {
+  content: "";
+  position: absolute;
+  top: 3px;
+  left: 3px;
+  width: 20px;
+  height: 20px;
+  border-radius: 9999px;
+  background-color: var(--os-switch-thumb-off);
+  transition:
+    transform 180ms cubic-bezier(0.22, 1, 0.36, 1),
+    background-color 180ms ease;
+}
+
+.os-toggle:checked {
+  background-color: var(--os-pink);
+}
+
+.os-toggle:checked::before {
+  transform: translateX(20px);
+  background-color: var(--os-pink-fg);
+}
+
+/* Tactile thick OS range slider with dynamic hard-stop filled track */
+.os-range {
+  -webkit-appearance: none;
+  appearance: none;
+  height: 10px;
+  border-radius: 9999px;
+  background: linear-gradient(
+    to right,
+    var(--range-color, var(--os-pink)) var(--range-pct, 0%),
+    var(--os-recessed) var(--range-pct, 0%)
+  );
+  outline: none;
+  cursor: pointer;
+}
+
+.os-range::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 20px;
+  height: 20px;
+  border-radius: 9999px;
+  background: var(--os-recessed);
+  border: 3px solid var(--range-color, var(--os-pink));
+  cursor: pointer;
+  transition: transform 150ms ease;
+}
+
+.os-range::-webkit-slider-thumb:hover {
+  transform: scale(1.1);
+}
+
+.os-range::-moz-range-thumb {
+  width: 20px;
+  height: 20px;
+  border-radius: 9999px;
+  background: var(--os-recessed);
+  border: 3px solid var(--range-color, var(--os-pink));
+  cursor: pointer;
+}
+
+/* Dedicated File Explorer custom scrollbar (Chromium, Safari, Firefox) */
+.rein-explorer-scroll {
+  scrollbar-gutter: stable;
+  scrollbar-width: auto;
+  scrollbar-color: auto;
+}
+
+.rein-explorer-scroll::-webkit-scrollbar {
+  width: 10px;
+  height: 10px;
+}
+
+.rein-explorer-scroll::-webkit-scrollbar-button {
+  display: none;
+  width: 0;
+  height: 0;
+}
+
+.rein-explorer-scroll::-webkit-scrollbar-track {
+  background-color: var(--os-surface);
+  border-radius: 9999px;
+}
+
+.rein-explorer-scroll::-webkit-scrollbar-thumb {
+  background-color: var(--os-switch-off);
+  border-radius: 9999px;
+  border: 2px solid var(--os-surface);
+}
+
+.rein-explorer-scroll::-webkit-scrollbar-thumb:hover {
+  background-color: var(--os-muted);
+}
+
+.rein-explorer-scroll::-webkit-scrollbar-thumb:active {
+  background-color: var(--os-pink);
+}
+
+@supports (-moz-appearance: none) {
+  .rein-explorer-scroll {
+    scrollbar-width: thin;
+    scrollbar-color: var(--os-switch-off) var(--os-surface);
+  }
+}
+
+.rein-scroll-hidden {
+  scrollbar-width: none;
+}
+
+.rein-scroll-hidden::-webkit-scrollbar {
+  display: none;
+}
+
+@keyframes os-dot-pulse {
+  0%,
+  100% {
+    opacity: 0.25;
+    transform: scale(0.78);
+  }
+  35% {
+    opacity: 1;
+    transform: scale(1.08);
+  }
+}
+
+.os-dot-pulse {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: os-dot-pulse 960ms ease-in-out infinite;
+  animation-delay: calc(var(--dot-i, 0) * 120ms);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  * {
+    transition-duration: 0.01ms !important;
+  }
+
+  .os-dot-pulse {
+    animation: none;
+    opacity: 0.85;
+    transform: none;
+  }
+}

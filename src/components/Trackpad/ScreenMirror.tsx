@@ -2,7 +2,8 @@
 
 import type React from "react"
 import { useEffect, useRef, useState } from "react"
-import { Lock, Maximize, Minimize, ScreenShareOff } from "lucide-react"
+import { Lock, Maximize, Minimize } from "lucide-react"
+import { MirrorStatusOverlay } from "./MirrorStatusOverlay"
 
 import { t } from "../../utils/i18n"
 
@@ -238,7 +239,7 @@ export const ScreenMirror = ({
 					handleInteraction()
 				}
 			}}
-			className="absolute inset-0 flex items-center justify-center bg-black overflow-hidden select-none touch-none focus:outline-none focus:ring-2 focus:ring-primary"
+			className="absolute inset-0 flex items-center justify-center bg-(--os-surface) overflow-hidden select-none touch-none focus:outline-none focus:ring-2 focus:ring-(--os-pink)"
 		>
 			{/* biome-ignore lint/a11y/useMediaCaption: screen mirror stream does not contain timed text track */}
 			<video
@@ -253,30 +254,25 @@ export const ScreenMirror = ({
 				id="screenMirror"
 			/>
 
-			{/* Standby Loading UI */}
+			{/* Standby / Disconnected Loading UI */}
 			{!trackActive && (
-				<div className="absolute inset-0 flex flex-col items-center justify-center text-gray-400 gap-4 bg-base-300">
-					<div className="loading loading-spinner loading-lg text-primary" />
-					<div className="text-center px-6">
-						<p className="font-semibold text-lg">{getWaitingText()}</p>
-						<p className="text-sm opacity-60">{getSubText()}</p>
-					</div>
-				</div>
+				<MirrorStatusOverlay
+					variant="loading"
+					heading={getWaitingText()}
+					subtext={getSubText()}
+				/>
 			)}
 			{paused && trackActive && (
-				<div className="absolute inset-0 z-20 flex flex-col items-center justify-center gap-3 bg-base-200 transition-opacity duration-300">
-					<span className="text-base-content">
-						<ScreenShareOff className="size-12" />
-					</span>
-					<p className="text-sm font-medium text-base-content/40 select-none">
-						{t("screenMirror", "disabled")}
-					</p>
-				</div>
+				<MirrorStatusOverlay
+					variant="disabled"
+					heading={t("screenMirror", "disabled")}
+					zIndexClass="z-20"
+				/>
 			)}
 			{/* Mouse Lock Notification Popup */}
 			{isPointerLocked && showLockHint && (
-				<div className="absolute top-4 left-1/2 -translate-x-1/2 z-30 flex items-center gap-2 bg-base-100/90 backdrop-blur-md px-4 py-2 rounded-full border border-base-300 shadow-xl text-xs md:text-sm text-base-content pointer-events-none transition-all duration-300 motion-safe:animate-in motion-safe:fade-in motion-safe:slide-in-from-top-2">
-					<Lock size={14} className="text-primary shrink-0" />
+				<div className="absolute top-4 left-1/2 -translate-x-1/2 z-30 flex items-center gap-2 bg-(--os-surface-2) px-4 py-2 rounded-full border border-(--os-divider) text-xs md:text-sm text-(--os-text) pointer-events-none transition-all duration-300 motion-safe:animate-in motion-safe:fade-in motion-safe:slide-in-from-top-2">
+					<Lock size={14} className="text-(--os-pink) shrink-0" />
 					<span>{t("screenMirror", "mouseLockedHint", { key: "Esc" })}</span>
 				</div>
 			)}
@@ -288,7 +284,7 @@ export const ScreenMirror = ({
 					onClick={handleFullscreenToggle}
 					onPointerDown={(e) => e.stopPropagation()}
 					onTouchStart={(e) => e.stopPropagation()}
-					className="absolute bottom-4 right-4 z-30 flex items-center justify-center w-10 h-10 bg-base-100/80 hover:bg-base-100 active:scale-95 text-base-content backdrop-blur-md border border-base-300 shadow-xl rounded-full transition-all duration-200"
+					className="absolute bottom-4 right-4 z-30 flex items-center justify-center w-10 h-10 bg-(--os-btn) hover:brightness-110 active:scale-95 text-(--os-text) border border-(--os-divider) rounded-full transition-all duration-150"
 					aria-label={
 						isFullscreen
 							? t("screenMirror", "exitFullscreen")
