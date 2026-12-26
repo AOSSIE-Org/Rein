@@ -19,7 +19,7 @@ import {
 } from "lucide-react"
 
 interface ExtraKeysProps {
-	sendKey: (key: string) => void
+	sendKey: (key: string, pos?: "HOLD" | "RELEASE") => void
 	onInputFocus: () => void
 	orientation?: "horizontal" | "vertical"
 }
@@ -230,12 +230,21 @@ export const ExtraKeys: React.FC<ExtraKeysProps> = ({
 			else if (k.key) sendKey(k.key)
 		}
 
+		// Arrow keys hold while pressed so games get a sustained key-down, not a tap.
+		const holdOpts =
+			k.type === "arrow" && k.key
+				? {
+						onHold: () => sendKey(k.key, "HOLD"),
+						onRelease: () => sendKey(k.key, "RELEASE"),
+					}
+				: undefined
+
 		return (
 			<button
 				type="button"
 				key={k.key}
 				className={`btn btn-xs h-10 min-h-0 w-full rounded-md shadow-sm ${getBtnClass(k.type)} flex items-center justify-center p-0`}
-				{...activationHandlers(trigger)}
+				{...activationHandlers(trigger, holdOpts)}
 				aria-label={k.label || k.key}
 			>
 				{k.icon || k.label || k.key}
