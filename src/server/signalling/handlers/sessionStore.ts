@@ -114,6 +114,7 @@ export function attachSessionSse(
 export function cleanupSession(
 	clients: Map<string, ClientSession>,
 	sessionId: string,
+	closePeer = true,
 ): void {
 	const client = clients.get(sessionId)
 	if (!client) return
@@ -122,9 +123,11 @@ export function cleanupSession(
 		clearTimeout(client.disconnectTimer)
 		client.disconnectTimer = null
 	}
-	try {
-		client.pc.close()
-	} catch {}
+	if (closePeer) {
+		try {
+			client.pc.close()
+		} catch {}
+	}
 	try {
 		client.inputHandler.destroy()
 	} catch {}
