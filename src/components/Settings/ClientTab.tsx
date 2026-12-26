@@ -186,23 +186,31 @@ export function ClientTab({ authToken }: ClientTabProps) {
 	}
 
 	const handlePresentationVibrationChange = (val: boolean) => {
-		setPresentationVibration(val)
-		setLocalStorageItem("rein_presentation_vibration", JSON.stringify(val))
+		if (
+			setLocalStorageItem("rein_presentation_vibration", JSON.stringify(val))
+		) {
+			setPresentationVibration(val)
+		}
 	}
 
 	const handlePresentationSoundChange = (val: boolean) => {
-		setPresentationSound(val)
-		setLocalStorageItem("rein_presentation_sound", JSON.stringify(val))
+		if (setLocalStorageItem("rein_presentation_sound", JSON.stringify(val))) {
+			setPresentationSound(val)
+		}
 	}
 
 	const handlePresentationHoldDelayChange = (val: number) => {
-		setPresentationHoldDelayMs(val)
-		setLocalStorageItem("rein_presentation_hold_delay_ms", String(val))
+		if (setLocalStorageItem("rein_presentation_hold_delay_ms", String(val))) {
+			setPresentationHoldDelayMs(val)
+		}
 	}
 
 	const handlePresentationRepeatIntervalChange = (val: number) => {
-		setPresentationRepeatIntervalMs(val)
-		setLocalStorageItem("rein_presentation_repeat_interval_ms", String(val))
+		if (
+			setLocalStorageItem("rein_presentation_repeat_interval_ms", String(val))
+		) {
+			setPresentationRepeatIntervalMs(val)
+		}
 	}
 
 	return (

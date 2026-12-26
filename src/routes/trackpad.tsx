@@ -163,6 +163,7 @@ function TrackpadPage() {
 		activeSessionId,
 	} = useWebRtcStream({
 		token,
+		mediaPaused: presentationMode,
 	})
 
 	// A new session starts with the server's config file values, so apply the
@@ -230,7 +231,7 @@ function TrackpadPage() {
 	const gesture = useTrackpadGesture(broadcastMessage, scrollMode)
 	const { isTracking, handlers } = gesture
 
-	const mouseInput = useMouseInput(broadcastMessage)
+	const mouseInput = useMouseInput(broadcastMessage, !presentationMode)
 	const {
 		isLocked: isPointerLocked,
 		showLockHint,
@@ -577,6 +578,7 @@ function TrackpadPage() {
 
 					{/* Mobile-only: ExtraKeys below the control bar */}
 					<div
+						inert={!extraKeysVisible || keyboardOpen || presentationMode}
 						className={`lg:hidden shrink-0 overflow-hidden transition-all duration-300 ${
 							!extraKeysVisible || keyboardOpen || presentationMode
 								? "max-h-0 opacity-0 pointer-events-none"

@@ -153,6 +153,7 @@ export interface RadialController {
 	handlePointerCancel: (e: RadialPointerInput) => void
 	setConfig: (partial: Partial<RadialControllerConfig>) => void
 	getState: () => ArcViewState
+	cancel: () => void
 	destroy: () => void
 }
 
@@ -252,6 +253,11 @@ export function createRadialController<TIcon = unknown>(
 		handlePointerDown,
 		handlePointerUp: (e: RadialPointerInput) => finishPointer(e.pointerId),
 		handlePointerCancel: (e: RadialPointerInput) => finishPointer(e.pointerId),
+		cancel: () => {
+			clearTimers()
+			activePointerId = null
+			emitState("IDLE", null)
+		},
 		setConfig: (partial: Partial<RadialControllerConfig>) => {
 			cfg = { ...cfg, ...partial }
 		},

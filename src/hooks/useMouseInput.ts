@@ -321,6 +321,7 @@ export const useMouseInput = (send: (msg: unknown) => void, enabled = true) => {
 
 	// Wheel Event Listener for scrolling over container
 	useEffect(() => {
+		if (!enabled) return
 		const container = containerRef.current
 		if (!container) return
 
@@ -339,7 +340,7 @@ export const useMouseInput = (send: (msg: unknown) => void, enabled = true) => {
 		return () => {
 			container.removeEventListener("wheel", handleWheel)
 		}
-	}, [send])
+	}, [send, enabled])
 
 	// Physical Keyboard Listener when Pointer Locked
 	useEffect(() => {

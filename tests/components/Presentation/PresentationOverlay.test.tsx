@@ -28,6 +28,13 @@ describe("PresentationOverlay", () => {
 		expect(root.querySelector('[data-slot="west"]')).toBeTruthy()
 		expect(root.querySelector('[data-slot="east"]')).toBeTruthy()
 
+		const prevButton = screen.getByRole("button", { name: "Prev" })
+		const nextButton = screen.getByRole("button", { name: "Next" })
+		fireEvent.click(prevButton, { detail: 0 })
+		expect(prevTrigger).toHaveBeenCalledTimes(1)
+		fireEvent.click(nextButton, { detail: 1 })
+		expect(nextTrigger).not.toHaveBeenCalled()
+
 		fireEvent.touchStart(screen.getByTestId("presentation-center-pad"))
 		expect(onTouchStart).toHaveBeenCalledTimes(1)
 

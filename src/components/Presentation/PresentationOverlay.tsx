@@ -146,6 +146,12 @@ export function PresentationOverlay({
 		})
 	}, [vibrationFeedback, audioFeedback, holdDelayMs, repeatIntervalMs])
 
+	useEffect(() => {
+		if (disabled) {
+			controllerRef.current?.cancel()
+		}
+	}, [disabled])
+
 	const handlePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
 		if (disabled) return
 		const claimed = controllerRef.current?.handlePointerDown({
@@ -237,7 +243,7 @@ export function PresentationOverlay({
 				})}
 			</svg>
 
-			{/* HTML overlay for crisp icons & labels at each arc's midpoint */}
+			{/* HTML overlay for crisp icons, labels & keyboard-operable buttons at each arc's midpoint */}
 			<div className="pointer-events-none absolute inset-0">
 				{ARC_DEFINITIONS.map((arc) => {
 					const action = slots[arc.id]
@@ -247,13 +253,22 @@ export function PresentationOverlay({
 						viewState.state === "ARC_PRESSED" && viewState.activeSlot === arc.id
 
 					return (
-						<div
+						<button
 							key={arc.id}
+							type="button"
+							disabled={disabled}
+							aria-label={action.label}
+							aria-pressed={isPressed}
+							onClick={(e) => {
+								// Pointer activation is handled via pointerdown/hold-repeat on the container;
+								// only handle keyboard activation (detail === 0) here to avoid duplicate triggers.
+								if (e.detail === 0) action.trigger()
+							}}
 							style={{
 								left: `${(pos.x / VIEWBOX_SIZE) * 100}%`,
 								top: `${(pos.y / VIEWBOX_SIZE) * 100}%`,
 							}}
-							className={`absolute -translate-x-1/2 -translate-y-1/2 flex flex-col items-center justify-center gap-0.5 ${
+							className={`pointer-events-auto absolute -translate-x-1/2 -translate-y-1/2 flex flex-col items-center justify-center gap-0.5 rounded-full p-2 focus-visible:outline-2 focus-visible:outline-primary ${
 								isPressed
 									? "text-primary scale-95 transition-transform duration-75"
 									: "text-base-content transition-transform duration-100"
@@ -263,7 +278,7 @@ export function PresentationOverlay({
 							<span className="text-[10px] font-medium leading-none uppercase tracking-wide opacity-75">
 								{action.label}
 							</span>
-						</div>
+						</button>
 					)
 				})}
 			</div>
