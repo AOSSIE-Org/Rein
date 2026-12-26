@@ -52,8 +52,12 @@ export function resolveComboCodes(
 	let shiftHeld = false
 	for (const key of keys) {
 		const name = key.toLowerCase()
-		const base = SHIFTED_CHARS[name]
-		const code = map[name] ?? map[base]
+		// Own properties only, so a key like "constructor" stays unknown
+		const base = Object.hasOwn(SHIFTED_CHARS, name)
+			? SHIFTED_CHARS[name]
+			: undefined
+		const mapKey = Object.hasOwn(map, name) ? name : base
+		const code = mapKey === undefined ? undefined : map[mapKey]
 		if (code === undefined) {
 			unknown.push(key)
 			continue

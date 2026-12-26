@@ -93,6 +93,10 @@ describe("LinuxKeyboard injectCombo", () => {
 		},
 	)
 
+	it("ignores a key named after an Object.prototype property", () => {
+		expect(runCombo(["constructor"])).toEqual([])
+	})
+
 	it("does not add Shift for an uppercase letter", () => {
 		expect(runCombo(["control", "C"])).toEqual([
 			[KEY_CTRL, 1],
