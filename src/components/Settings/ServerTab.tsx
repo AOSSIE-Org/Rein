@@ -131,7 +131,8 @@ export function ServerTab({ ip, setIp, authToken }: ServerTabProps) {
 				...portPayload,
 				streamQuality,
 				framerate,
-				uploadDir,
+				// An empty uploadDir resets it, so only send it when it was edited
+				...(uploadDir !== loadedUploadDir ? { uploadDir } : {}),
 			}),
 		})
 			.then((r) => r.json())
