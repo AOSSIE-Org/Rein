@@ -8,6 +8,16 @@ import {
 } from "@/components/Gamepad/GamepadOverlay"
 
 let bounds: DOMRect
+type ResizeCallback = (entries: { contentRect: DOMRect }[]) => void
+const observers = new Map<Element, ResizeCallback>()
+
+async function measure(target: Element, width: number, height: number) {
+	// Deliver after observe() returns, as a browser would.
+	await Promise.resolve()
+	const notify = observers.get(target)
+	if (!notify) throw new Error("Expected an active ResizeObserver")
+	act(() => notify([{ contentRect: new DOMRect(0, 0, width, height) }]))
+}
 
 beforeEach(() => {
 	bounds = new DOMRect(0, 0, 400, 200)
@@ -20,24 +30,22 @@ beforeEach(() => {
 	vi.stubGlobal(
 		"ResizeObserver",
 		class {
-			constructor(
-				private callback: (entries: { contentRect: DOMRect }[]) => void,
-			) {}
-			observe(element: HTMLElement) {
-				const contentRect = element.querySelector(
-					"#gamepad-btn-ls, #gamepad-btn-rs",
-				)
-					? new DOMRect(0, 0, 60, 60)
-					: new DOMRect(0, 0, 80, 40)
-				this.callback([{ contentRect }])
+			constructor(private callback: ResizeCallback) {}
+			observe(element: Element) {
+				observers.set(element, this.callback)
 			}
-			disconnect() {}
+			disconnect() {
+				for (const [target, callback] of observers) {
+					if (callback === this.callback) observers.delete(target)
+				}
+			}
 		},
 	)
 })
 
 afterEach(() => {
 	cleanup()
+	observers.clear()
 	localStorage.clear()
 	vi.restoreAllMocks()
 	vi.unstubAllGlobals()
@@ -50,8 +58,32 @@ function faceButtons() {
 	return group
 }
 
-it("keeps the scaled selection ring inside the preview at both slider extremes and after reload", () => {
+it("reveals the measured group and updates its position when its size changes", async () => {
+	const frame = vi.fn<typeof requestAnimationFrame>()
+	vi.stubGlobal("requestAnimationFrame", frame)
+	const layout = {
+		...DEFAULT_GAMEPAD_LAYOUT,
+		faceButtons: { x: 0, y: 0, scale: 1 },
+	}
+	render(<GamepadOverlay layout={layout} preview editable />)
+	const group = faceButtons()
+	expect(group.parentElement?.style.display).toBe("none")
+	act(() => frame.mock.calls[0][0](0))
+	expect(group.parentElement?.style.display).not.toBe("none")
+	expect(group.style.visibility).toBe("hidden")
+	await measure(group, 80, 40)
+	expect(group.style.visibility).toBe("visible")
+	expect(group.style.left).toBe("11.5%")
+	expect(group.style.top).toBe("13%")
+
+	await measure(group, 120, 60)
+	expect(group.style.left).toBe("16.5%")
+	expect(group.style.top).toBe("18%")
+})
+
+it("keeps the scaled selection ring inside the preview at both slider extremes and after reload", async () => {
 	const view = render(<GamepadLayoutSettings />)
+	await measure(faceButtons(), 80, 40)
 	function slide(id: string, value: number) {
 		const slider = document.getElementById(`gamepad-${id}-slider`)
 		if (!slider) throw new Error("Slider missing")
@@ -70,17 +102,19 @@ it("keeps the scaled selection ring inside the preview at both slider extremes a
 	slide("offset-y", 100)
 	view.unmount()
 	render(<GamepadLayoutSettings />)
+	await measure(faceButtons(), 80, 40)
 	expect(faceButtons().style.left).toBe("77%")
 	expect(faceButtons().style.top).toBe("74%")
 })
 
-it("fits oversized groups in the live overlay and restores the requested layout on resize", () => {
+it("fits oversized groups in the live overlay and restores the requested layout on resize", async () => {
 	const layout = {
 		...DEFAULT_GAMEPAD_LAYOUT,
 		faceButtons: { x: 40, y: 60, scale: 2 },
 	}
 	bounds = new DOMRect(0, 0, 100, 100)
 	render(<GamepadOverlay layout={layout} />)
+	await measure(faceButtons(), 80, 40)
 	expect(faceButtons().style.left).toBe("50%")
 	expect(faceButtons().style.top).toBe("60%")
 	expect(faceButtons().style.transform).toContain("scale(1.25)")
@@ -93,8 +127,9 @@ it("fits oversized groups in the live overlay and restores the requested layout 
 	expect(faceButtons().style.transform).toContain("scale(2)")
 })
 
-it("keeps the full group visible when dragged beyond the preview", () => {
+it("keeps the full group visible when dragged beyond the preview", async () => {
 	render(<GamepadLayoutSettings />)
+	await measure(faceButtons(), 80, 40)
 	const group = faceButtons()
 	group.setPointerCapture = vi.fn()
 	fireEvent.pointerDown(group, { pointerId: 1 })
@@ -111,7 +146,7 @@ function stickSocket(id: string) {
 	return stick
 }
 
-it("keeps the full travel of each live stick inside opposite corners", () => {
+it("keeps the full travel of each live stick inside opposite corners", async () => {
 	const layout = {
 		...DEFAULT_GAMEPAD_LAYOUT,
 		leftStick: { x: 0, y: 0, scale: 1 },
@@ -121,6 +156,8 @@ it("keeps the full travel of each live stick inside opposite corners", () => {
 	const left = stickSocket("ls").parentElement
 	const right = stickSocket("rs").parentElement
 	if (!left || !right) throw new Error("Stick groups missing")
+	await measure(left, 60, 60)
+	await measure(right, 60, 60)
 	// Each 60px socket needs 19.2px of travel plus a 15.6px nub radius.
 	expect(Number.parseFloat(left.style.left)).toBeCloseTo(8.7)
 	expect(Number.parseFloat(left.style.top)).toBeCloseTo(17.4)
@@ -133,7 +170,7 @@ it.each([
 	{ id: "rs", scale: 2, offset: 24, pressed: true },
 ])(
 	"uses rendered $id dimensions for movement and presses",
-	({ id, scale, offset, pressed }) => {
+	async ({ id, scale, offset, pressed }) => {
 		// At half scale the full range of the nub spans 34.8px.
 		if (scale === 0.5) bounds = new DOMRect(0, 0, 34.8, 200)
 		const layout = {
@@ -150,8 +187,10 @@ it.each([
 			/>,
 		)
 		const stick = stickSocket(id)
-		const renderedScale =
-			stick.parentElement?.style.transform.match(/scale\(([^)]+)\)/)
+		const group = stick.parentElement
+		if (!group) throw new Error("Stick group missing")
+		await measure(group, 60, 60)
+		const renderedScale = group.style.transform.match(/scale\(([^)]+)\)/)
 		expect(Number(renderedScale?.[1])).toBeCloseTo(scale)
 		const size = 60 * scale
 		stick.getBoundingClientRect = () => new DOMRect(10, 20, size, size)

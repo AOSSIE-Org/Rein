@@ -586,6 +586,7 @@ function Group({
 				left: `${x}%`,
 				top: `${y}%`,
 				transform: `translate(-50%, -50%) scale(${scale})`,
+				visibility: size.width && size.height ? "visible" : "hidden",
 			}}
 			onPointerDown={handlePointerDown}
 			onPointerMove={handlePointerMove}
@@ -756,6 +757,8 @@ export function GamepadOverlay({
 				ref={videoRectRef}
 				className="absolute pointer-events-none"
 				style={{
+					// Avoid measuring controls at the fallback size before the bounds are known.
+					display: videoRect.width && videoRect.height ? undefined : "none",
 					left: `${videoRect.left}px`,
 					top: `${videoRect.top}px`,
 					width: `${videoRect.width}px`,
