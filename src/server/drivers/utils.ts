@@ -35,3 +35,32 @@ export function resolveChar(
 	}
 	return { code: undefined, shifted: false }
 }
+
+/**
+ * Resolve combo keys to codes, holding Shift for symbols that need it
+ * (e.g. "+" becomes Shift and "=") unless the combo already includes Shift.
+ * Keys the map knows directly are used as they are, and letters ignore case.
+ */
+export function resolveComboCodes(
+	keys: string[],
+	map: Record<string, number>,
+): { codes: number[]; unknown: string[] } {
+	const codes: number[] = []
+	const unknown: string[] = []
+	let shiftHeld = keys.some((k) =>
+		["shift", "leftshift", "rightshift"].includes(k.toLowerCase()),
+	)
+	for (const key of keys) {
+		const { code, shifted } = resolveChar(key.toLowerCase(), map)
+		if (code === undefined) {
+			unknown.push(key)
+			continue
+		}
+		if (shifted && !shiftHeld) {
+			codes.push(map.shift)
+			shiftHeld = true
+		}
+		codes.push(code)
+	}
+	return { codes, unknown }
+}

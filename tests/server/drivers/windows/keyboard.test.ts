@@ -113,6 +113,25 @@ describe("WindowsKeyboard Driver Unit Tests", () => {
 		expect(getKeyboardInput(events[0]).dwFlags).toBe(KEYEVENTF_SCANCODE)
 	})
 
+	it("holds Shift for a shifted digit symbol in combos", () => {
+		keyboard.injectCombo(["control", "!"])
+
+		expect(mockSendInput).toHaveBeenCalledTimes(1)
+		const [events] = mockSendInput.mock.calls[0]
+		const keys = events.map((e) => {
+			const { wVk, dwFlags } = getKeyboardInput(e)
+			return [wVk, dwFlags]
+		})
+		expect(keys).toEqual([
+			[0x11, 0], // Ctrl
+			[0x10, 0], // Shift
+			[0x31, 0], // 1
+			[0x31, KEYEVENTF_KEYUP],
+			[0x10, KEYEVENTF_KEYUP],
+			[0x11, KEYEVENTF_KEYUP],
+		])
+	})
+
 	it("injects key combos using virtual keys in order and releases in reverse order", () => {
 		keyboard.injectCombo(["control", "arrowup"])
 
