@@ -153,7 +153,7 @@ export function attachSignalingRoutes(server: any): void {
 				`[HealthCheck] Input device initialization warning: ${inputProbe.error}`,
 			)
 		}
-		const gstProbe = probeGstreamer()
+		const gstProbe = probeGstreamer(true)
 		if (!gstProbe.ok) {
 			logger.warn(`[HealthCheck] GStreamer binary warning: ${gstProbe.error}`)
 		}
