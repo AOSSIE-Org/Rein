@@ -557,14 +557,16 @@ export async function handleFileBrowse(
 			const fullPath = path.join(targetPath, entry.name)
 
 			try {
-				// A link can point at an unfinished upload under another name.
+				const entryStat = fs.statSync(fullPath)
+				// A link can point at an unfinished upload under another name. Only
+				// files are uploads; a folder with that name stays listed.
 				if (
 					entry.isSymbolicLink() &&
+					entryStat.isFile() &&
 					isPendingUpload(fs.realpathSync.native(fullPath))
 				) {
 					continue
 				}
-				const entryStat = fs.statSync(fullPath)
 				const isDir = entry.isDirectory()
 				items.push({
 					name: entry.name,

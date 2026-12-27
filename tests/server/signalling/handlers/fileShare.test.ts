@@ -833,6 +833,29 @@ describe("handleFileUpload streams the file to disk (#681)", () => {
 		},
 	)
 
+	// Windows may require privileges to create symlinks.
+	it.skipIf(process.platform === "win32")(
+		"keeps a link to a folder named like a staging file in browse",
+		async () => {
+			const dir = path.join(
+				tempDir,
+				".rein-55555555-5555-4555-8555-555555555555.partial",
+			)
+			fs.mkdirSync(dir)
+			fs.symlinkSync(dir, path.join(tempDir, "alias-dir"), "dir")
+			const res = new FakeResponse()
+			await handleFileBrowse(
+				loopbackRequest(
+					`/api/files/browse?path=${encodeURIComponent(tempDir)}`,
+				),
+				asResponse(res),
+			)
+			expect(res.statusCode).toBe(200)
+			const payload = res.json() as { items: DirectoryItem[] }
+			expect(payload.items.map((item) => item.name)).toEqual(["alias-dir"])
+		},
+	)
+
 	it("never removes a staging file it did not create", async () => {
 		// Simulate a staging name that already exists, so the exclusive open fails.
 		let other = ""
@@ -1053,8 +1076,7 @@ describe("handleFileUpload streams the file to disk (#681)", () => {
 		}
 	})
 
-	it("answers 400 and cleans up when the file cannot be opened", async () => {
-		// Node refuses paths with a NUL byte synchronously in createWriteStream.
+	it("rejects a file name with a NUL byte before writing anything", async () => {
 		const body = Buffer.concat([
 			partHead("bad\u0000.bin"),
 			Buffer.from("x"),
@@ -1063,6 +1085,24 @@ describe("handleFileUpload streams the file to disk (#681)", () => {
 		const res = await send(uploadRequest(Readable.from([body])))
 
 		expect(res.statusCode).toBe(400)
+		expect(fs.readdirSync(tempDir)).toEqual([])
+	})
+
+	it("answers 400 and cleans up when the file cannot be opened", async () => {
+		const open = vi
+			.spyOn(fs, "createWriteStream")
+			.mockImplementationOnce(() => {
+				throw new Error("open refused")
+			})
+		const res = await send(
+			uploadRequest(
+				Readable.from([partHead("valid.bin"), Buffer.from("x"), partTail]),
+			),
+		)
+
+		expect(open).toHaveBeenCalledOnce()
+		expect(res.statusCode).toBe(400)
+		expect(res.json().error).toContain("open refused")
 		expect(fs.readdirSync(tempDir)).toEqual([])
 	})
 
