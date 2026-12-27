@@ -309,8 +309,8 @@ export class InputHandler {
 		this.zoomRemainder += step
 		const whole = Math.trunc(this.zoomRemainder)
 		this.zoomRemainder -= whole
-		// Positive delta (fingers apart) zooms in, which is a negative wheel amount.
-		return whole === 0 ? 0 : -whole
+		// Positive delta (fingers apart) zooms in, which is a positive wheel amount.
+		return whole
 	}
 
 	private dispatch(msg: InputMessage): void {

@@ -245,7 +245,7 @@ describe("InputHandler pinch zoom", () => {
 
 		expect(wheelCalls).toEqual([
 			"control:HOLD",
-			"wheel:0,-4",
+			"wheel:0,4",
 			"control:RELEASE",
 		])
 	})
@@ -259,7 +259,7 @@ describe("InputHandler pinch zoom", () => {
 		await normal.zoom(-8)
 		await inverted.zoom(-8)
 
-		expect(normal.osWheel).toEqual([-4, 4])
+		expect(normal.osWheel).toEqual([4, -4])
 		expect(inverted.osWheel).toEqual(normal.osWheel)
 	})
 
@@ -269,7 +269,7 @@ describe("InputHandler pinch zoom", () => {
 		handler.updateConfig({ invertScroll: true })
 		await zoom(8)
 
-		expect(osWheel).toEqual([-4])
+		expect(osWheel).toEqual([4])
 	})
 
 	it("accumulates small deltas so a slow pinch still zooms", async () => {
@@ -281,8 +281,8 @@ describe("InputHandler pinch zoom", () => {
 			await zoom(0.8)
 		}
 
-		expect(total()).toBe(-12)
-		expect(osWheel.every((step) => step === -1)).toBe(true)
+		expect(total()).toBe(12)
+		expect(osWheel.every((step) => step === 1)).toBe(true)
 	})
 
 	it("caps a single event at the maximum zoom step", async () => {
@@ -290,7 +290,7 @@ describe("InputHandler pinch zoom", () => {
 
 		await zoom(1000)
 
-		expect(osWheel).toEqual([-5])
+		expect(osWheel).toEqual([5])
 	})
 
 	it("drops the leftover fraction when the pinch changes direction", async () => {
@@ -301,7 +301,7 @@ describe("InputHandler pinch zoom", () => {
 
 		expect(total()).toBe(0)
 		await zoom(-0.8) // -0.8 - 0.4 = -1.2 in the new direction
-		expect(total()).toBe(1)
+		expect(total()).toBe(-1)
 	})
 
 	it("drops the leftover fraction after a pause", async () => {
