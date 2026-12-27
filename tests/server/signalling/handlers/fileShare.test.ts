@@ -622,6 +622,33 @@ describe("handleFileUpload streams the file to disk (#681)", () => {
 		expect(fs.readdirSync(tempDir)).toEqual([])
 	})
 
+	it("rejects part headers over 64 KB even when they end in the same chunk", async () => {
+		const padded = Buffer.concat([
+			partHead("big-headers.bin").subarray(0, -2),
+			Buffer.from(`X-Pad: ${"a".repeat(70 * 1024)}\r\n\r\n`),
+			Buffer.from("x"),
+			partTail,
+		])
+		const res = await send(uploadRequest(Readable.from([padded])))
+
+		expect(res.statusCode).toBe(400)
+		expect(res.json().error).toBe("Error: Malformed multipart headers")
+		expect(fs.readdirSync(tempDir)).toEqual([])
+	})
+
+	it("answers 400 and cleans up when the file cannot be opened", async () => {
+		// Node refuses paths with a NUL byte synchronously in createWriteStream.
+		const body = Buffer.concat([
+			partHead("bad\u0000.bin"),
+			Buffer.from("x"),
+			partTail,
+		])
+		const res = await send(uploadRequest(Readable.from([body])))
+
+		expect(res.statusCode).toBe(400)
+		expect(fs.readdirSync(tempDir)).toEqual([])
+	})
+
 	// Writes ~512 MB to the temp dir, so it only runs when opted in.
 	it.runIf(process.env.REIN_LARGE_UPLOAD_TESTS === "1")(
 		"accepts a body just under MAX_FILE_BYTES, past V8's string limit",

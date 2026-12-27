@@ -295,6 +295,11 @@ function receiveUpload(
 				return
 			}
 			head = null
+			// Checked here too, since the terminator can arrive in a large chunk.
+			if (headerEnd > MAX_PART_HEADER_BYTES) {
+				fail(malformed(buf))
+				return
+			}
 
 			const headerBlock = buf
 				.subarray(headerStart, headerEnd)
@@ -317,17 +322,21 @@ function receiveUpload(
 			feedBody(buf.subarray(headerEnd + 4))
 			// Hold the rest of the body until the file is open.
 			req.pause()
-			opening = fs.promises.mkdir(dir, { recursive: true }).then(() => {
-				if (settled) return
-				const diskPath = path.join(dir, safeName)
-				upload = { id, name: safeName, mimeType, size: 0, diskPath }
-				const stream = fs.createWriteStream(diskPath)
-				out = stream
-				stream.on("error", fail)
-				for (const data of queued.splice(0)) stream.write(data)
-				if (ended) finish()
-				else req.resume()
-			}, fail)
+			opening = fs.promises
+				.mkdir(dir, { recursive: true })
+				.then(() => {
+					if (settled) return
+					const diskPath = path.join(dir, safeName)
+					upload = { id, name: safeName, mimeType, size: 0, diskPath }
+					const stream = fs.createWriteStream(diskPath)
+					out = stream
+					stream.on("error", fail)
+					for (const data of queued.splice(0)) stream.write(data)
+					if (ended) finish()
+					else req.resume()
+				})
+				// createWriteStream throws synchronously for some names (e.g. a NUL byte).
+				.catch(fail)
 		}
 
 		req.on("data", (chunk: Buffer) => {
