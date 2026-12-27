@@ -536,6 +536,8 @@ describe("handleFileUpload streams the file to disk (#681)", () => {
 		Buffer.from(Array.from({ length: 256 }, (_, i) => i)),
 		Buffer.from(`\r\n--${BOUNDARY.slice(0, -1)}`),
 		Buffer.from(`--${BOUNDARY}`),
+		Buffer.from(`\r\n--${BOUNDARY}X\r\n--${BOUNDARY}-X\r\n--${BOUNDARY}\rX`),
+		Buffer.from(`\r\n--${BOUNDARY}--X\r\n--${BOUNDARY} \tX`),
 		Buffer.from("\r\n\r"),
 	])
 
@@ -553,6 +555,177 @@ describe("handleFileUpload streams the file to disk (#681)", () => {
 			expect(fs.readFileSync(saved).equals(tricky)).toBe(true)
 		},
 	)
+
+	it.each(["", " \t"])(
+		"stops at a following part with padding %j and split CRLF",
+		async (padding) => {
+			const body = Readable.from([
+				partHead("first.bin"),
+				Buffer.from(`first\r\n--${BOUNDARY}${padding}`),
+				Buffer.from("\r"),
+				Buffer.from(
+					'\nContent-Disposition: form-data; name="other"\r\n\r\nsecond',
+				),
+				partTail,
+			])
+			const res = await send(uploadRequest(body))
+			expect(res.statusCode).toBe(200)
+			expect(fs.readFileSync(res.json().path as string, "utf8")).toBe("first")
+		},
+	)
+
+	it("accepts a padded closing boundary at EOF", async () => {
+		const body = Readable.from([
+			partHead("eof.bin"),
+			Buffer.from(`x\r\n--${BOUNDARY}-- \t`),
+		])
+		const res = await send(uploadRequest(body))
+		expect(res.statusCode).toBe(200)
+		expect(fs.readFileSync(res.json().path as string, "utf8")).toBe("x")
+	})
+
+	it("allows a completed filename that resembles a staging directory", async () => {
+		const name = ".rein-11111111-1111-4111-8111-111111111111.partial"
+		const res = await send(
+			uploadRequest(
+				Readable.from([partHead(name), Buffer.from("ok"), partTail]),
+			),
+		)
+		expect(res.statusCode).toBe(200)
+		const query = `?path=${encodeURIComponent(res.json().path as string)}`
+		const browse = new FakeResponse()
+		await handleFileBrowse(
+			loopbackRequest(`/api/files/browse${query}`),
+			asResponse(browse),
+		)
+		expect(browse.statusCode).toBe(200)
+		const download = new FakeResponse()
+		const finished = new Promise<void>((resolve) =>
+			download.once("finish", resolve),
+		)
+		handleFileDownload(
+			loopbackRequest(`/api/files/download${query}`),
+			asResponse(download),
+		)
+		expect(download.statusCode).toBe(200)
+		await finished
+		expect(download.body).toBe("ok")
+	})
+
+	it("pauses consumption until the first file write drains", async () => {
+		const create = fs.createWriteStream
+		let writer: fs.WriteStream | undefined
+		vi.spyOn(fs, "createWriteStream").mockImplementationOnce((file) => {
+			writer = create(file, { highWaterMark: 1 })
+			writer.cork()
+			return writer
+		})
+		const input = new Readable({ read() {} })
+		const done = send(uploadRequest(input))
+		const data = Buffer.alloc(1024, 0x61)
+		input.push(Buffer.concat([partHead("slow.bin"), data]))
+		let res: FakeResponse
+		try {
+			expect(
+				await waitFor(() => writer?.writableNeedDrain === true, 3000),
+			).toBe(true)
+			input.push(partTail)
+			await new Promise<void>((resolve) => setImmediate(resolve))
+			expect(input.isPaused()).toBe(true)
+			expect(input.readableLength).toBe(partTail.length)
+		} finally {
+			writer?.uncork()
+			input.push(null)
+			res = await done
+		}
+		expect(res.statusCode).toBe(200)
+		expect(fs.readFileSync(res.json().path as string)).toEqual(data)
+	})
+
+	it("rejects a truncated delimiter and removes the unfinished file", async () => {
+		const body = Readable.from([
+			partHead("unfinished.bin"),
+			Buffer.from(`unfinished\r\n--${BOUNDARY}-`),
+		])
+		expect((await send(uploadRequest(body))).statusCode).toBe(400)
+		expect(fs.readdirSync(tempDir)).toEqual([])
+	})
+
+	it("keeps pending files out of browse and download until the upload closes", async () => {
+		const stream = new Readable({ read() {} })
+		const done = send(uploadRequest(stream))
+		let res: FakeResponse
+		stream.push(partHead("pending.bin"))
+		stream.push(Buffer.alloc(1024, 1))
+		try {
+			expect(await waitFor(hasPartialFile, 3000)).toBe(true)
+			const [folder] = fs.readdirSync(tempDir)
+			const pending = path.join(tempDir, folder)
+			const listing = new FakeResponse()
+			await handleFileBrowse(
+				loopbackRequest("/api/files/browse"),
+				asResponse(listing),
+			)
+			expect(listing.json().items).toEqual([])
+			const direct = new FakeResponse()
+			await handleFileBrowse(
+				loopbackRequest(
+					`/api/files/browse?path=${encodeURIComponent(pending)}`,
+				),
+				asResponse(direct),
+			)
+			expect(direct.statusCode).toBe(404)
+			const download = new FakeResponse()
+			const file = path.join(pending, "pending.bin")
+			handleFileDownload(
+				loopbackRequest(`/api/files/download?path=${encodeURIComponent(file)}`),
+				asResponse(download),
+			)
+			expect(download.statusCode).toBe(404)
+		} finally {
+			stream.push(partTail)
+			stream.push(null)
+			res = await done
+		}
+		expect(res.statusCode).toBe(200)
+		expect(fs.readdirSync(tempDir)).toEqual([res.json().fileId])
+		expect(fs.statSync(res.json().path as string).size).toBe(1024)
+	})
+
+	it("keeps an orphaned partial upload private without relying on in-memory state", async () => {
+		const pending = path.join(
+			tempDir,
+			".rein-22222222-2222-4222-8222-222222222222.partial",
+		)
+		fs.mkdirSync(pending)
+		const file = path.join(pending, "orphan.bin")
+		fs.writeFileSync(file, "partial")
+		const request = loopbackRequest(
+			`/api/files/download?path=${encodeURIComponent(file)}`,
+		)
+		const download = new FakeResponse()
+		handleFileDownload(request, asResponse(download))
+		expect(download.statusCode).toBe(404)
+		const browse = new FakeResponse()
+		await handleFileBrowse(
+			loopbackRequest("/api/files/browse"),
+			asResponse(browse),
+		)
+		expect(browse.json().items).toEqual([])
+	})
+
+	it("cleans up if publishing the completed file fails", async () => {
+		vi.spyOn(fs.promises, "rename").mockRejectedValueOnce(
+			new Error("rename failed"),
+		)
+		const body = Readable.from([
+			partHead("failed.bin"),
+			Buffer.from("x"),
+			partTail,
+		])
+		expect((await send(uploadRequest(body))).statusCode).toBe(400)
+		expect(fs.readdirSync(tempDir)).toEqual([])
+	})
 
 	it("never joins the whole upload into one buffer or string", async () => {
 		const chunkSize = 64 * 1024

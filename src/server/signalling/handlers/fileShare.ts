@@ -157,6 +157,33 @@ function broadcastFileEvent(event: unknown): void {
 // is held while looking for them.
 const MAX_PART_HEADER_BYTES = 64 * 1024
 
+// A stopped process can leave a staging directory behind. Keep it private
+// even after restart and when the client supplies a path through a symlink.
+function isPendingUpload(realPath: string): boolean {
+	return realPath
+		.split(path.sep)
+		.some((part) =>
+			/^\.rein-[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}\.partial$/i.test(part),
+		)
+}
+
+// A boundary-like byte sequence can occur inside a file. Only accept a
+// complete delimiter line, allowing transport padding (RFC 2046, section 5.1.1).
+function delimiterSuffix(buf: Buffer, offset: number, eof: boolean) {
+	const start = offset
+	const closing = buf[offset] === 45 && buf[offset + 1] === 45
+	if (closing) offset += 2
+	while (buf[offset] === 32 || buf[offset] === 9) {
+		// Bound lookahead even if an entire upload consists of padding.
+		if (offset - start >= MAX_PART_HEADER_BYTES) return "data"
+		offset++
+	}
+	if (closing && eof && offset === buf.length) return "end"
+	if (buf[offset] === 13 && buf[offset + 1] === 10) return "end"
+	if (!eof && offset + 1 >= buf.length) return "incomplete"
+	return "data"
+}
+
 interface ReceivedUpload {
 	id: string
 	name: string
@@ -167,7 +194,7 @@ interface ReceivedUpload {
 
 /**
  * Stream the first file part of a multipart/form-data body to
- * `<uploadDir>/<uuid>/<name>`. The body is never joined or decoded as a whole:
+ * a private directory and publish it by rename after the file closes.
  * V8 strings stop just under MAX_FILE_BYTES, and buffering costs RAM (#681).
  */
 function receiveUpload(
@@ -185,7 +212,6 @@ function receiveUpload(
 			return
 		}
 		const boundary = `--${boundaryValue}`
-		// The file data ends where CRLF + boundary begins.
 		const delimiter = Buffer.from(`\r\n${boundary}`)
 
 		const declaredLength = Number(req.headers["content-length"])
@@ -207,7 +233,6 @@ function receiveUpload(
 		let upload: ReceivedUpload | null = null
 		let out: fs.WriteStream | null = null
 		let opening: Promise<void> = Promise.resolve()
-		const queued: Buffer[] = []
 
 		const malformed = (buf: Buffer) =>
 			new Error(
@@ -232,54 +257,65 @@ function receiveUpload(
 			}
 		}
 
-		const fail = (err: unknown) => {
-			if (settled) return
-			settled = true
-			// Keep draining instead of destroying the socket, otherwise the
-			// client gets a connection reset and never sees the error.
-			req.resume()
+		const rejectAfterCleanup = (err: unknown) => {
 			cleanup()
 				.catch((e) => logger.warn(`Upload cleanup failed: ${String(e)}`))
 				.finally(() => reject(err))
 		}
 
-		const write = (data: Buffer) => {
+		const fail = (err: unknown) => {
+			if (settled) return
+			settled = true
+			// Drain the socket so the client can still read the error response.
+			req.resume()
+			rejectAfterCleanup(err)
+		}
+
+		const write = (stream: fs.WriteStream, data: Buffer) => {
 			if (data.length === 0) return
 			size += data.length
-			if (!out) {
-				queued.push(data)
-			} else if (!out.write(data)) {
+			if (!stream.write(data)) {
 				req.pause()
-				out.once("drain", () => {
+				stream.once("drain", () => {
 					if (!settled) req.resume()
 				})
 			}
 		}
 
-		const feedBody = (chunk: Buffer) => {
+		const feedBody = (stream: fs.WriteStream, chunk: Buffer, eof = false) => {
 			if (partDone) return
 			const buf = tail.length > 0 ? Buffer.concat([tail, chunk]) : chunk
-			const end = buf.indexOf(delimiter)
-			if (end !== -1) {
-				partDone = true
-				write(buf.subarray(0, end))
-				return
+			let cut = Math.max(0, buf.length - delimiter.length + 1)
+			let pos = buf.indexOf(delimiter)
+			while (pos !== -1) {
+				const suffix = delimiterSuffix(buf, pos + delimiter.length, eof)
+				if (suffix !== "data") {
+					cut = pos
+					partDone = suffix === "end"
+					break
+				}
+				pos = buf.indexOf(delimiter, pos + 1)
 			}
-			// Hold back a possible delimiter prefix split across chunks.
-			const keep = Math.min(buf.length, delimiter.length - 1)
-			write(buf.subarray(0, buf.length - keep))
-			tail = Buffer.from(buf.subarray(buf.length - keep))
+			write(stream, buf.subarray(0, cut))
+			if (!partDone) tail = Buffer.from(buf.subarray(cut))
 		}
 
 		const finish = () => {
-			if (!out || !upload) return
-			// No closing delimiter: keep everything after the headers, as before.
-			if (!partDone) write(tail)
+			if (!out || !upload || !targetDir) return
+			// The closing delimiter may end at EOF without a final CRLF.
+			if (!partDone) feedBody(out, Buffer.alloc(0), true)
+			if (!partDone) {
+				fail(new Error("Malformed multipart body"))
+				return
+			}
 			const done = upload
+			const pending = targetDir
 			out.once("close", () => {
 				if (settled) return
 				settled = true
-				resolve({ ...done, size })
+				fs.promises
+					.rename(pending, path.dirname(done.diskPath))
+					.then(() => resolve({ ...done, size }), rejectAfterCleanup)
 			})
 			out.end()
 		}
@@ -317,23 +353,22 @@ function receiveUpload(
 			}
 
 			const id = randomUUID()
-			const dir = path.join(uploadDir, id)
-			targetDir = dir
-			feedBody(buf.subarray(headerEnd + 4))
+			const dir = path.join(uploadDir, `.rein-${id}.partial`)
 			// Hold the rest of the body until the file is open.
 			req.pause()
 			opening = fs.promises
-				.mkdir(dir, { recursive: true })
+				.mkdir(dir, { mode: 0o700 })
 				.then(() => {
+					targetDir = dir
 					if (settled) return
-					const diskPath = path.join(dir, safeName)
+					const diskPath = path.join(uploadDir, id, safeName)
 					upload = { id, name: safeName, mimeType, size: 0, diskPath }
-					const stream = fs.createWriteStream(diskPath)
+					const stream = fs.createWriteStream(path.join(dir, safeName))
 					out = stream
 					stream.on("error", fail)
-					for (const data of queued.splice(0)) stream.write(data)
+					feedBody(stream, buf.subarray(headerEnd + 4))
 					if (ended) finish()
-					else req.resume()
+					else if (!stream.writableNeedDrain) req.resume()
 				})
 				// createWriteStream throws synchronously for some names (e.g. a NUL byte).
 				.catch(fail)
@@ -347,7 +382,7 @@ function receiveUpload(
 				return
 			}
 			if (head) feedHead(head, chunk)
-			else feedBody(chunk)
+			else if (out) feedBody(out, chunk)
 		})
 
 		req.on("end", () => {
@@ -445,6 +480,13 @@ export async function handleFileBrowse(
 
 	try {
 		const stat = fs.statSync(targetPath)
+		const realPath = fs.realpathSync.native(targetPath)
+		if (
+			isPendingUpload(stat.isDirectory() ? realPath : path.dirname(realPath))
+		) {
+			json(res, 404, { error: "Directory not found" })
+			return
+		}
 		if (!stat.isDirectory()) {
 			targetPath = path.dirname(targetPath)
 		}
@@ -522,20 +564,20 @@ export function handleFileDownload(
 	const fileId = url.searchParams.get("fileId")
 
 	if (filePathParam) {
-		const targetPath = path.resolve(filePathParam)
-
+		let targetPath: string
 		let stat: fs.Stats
 		try {
+			targetPath = fs.realpathSync.native(path.resolve(filePathParam))
 			stat = fs.statSync(targetPath)
 		} catch {
 			json(res, 404, { error: "File not found" })
 			return
 		}
-		if (!stat.isFile()) {
+		if (!stat.isFile() || isPendingUpload(path.dirname(targetPath))) {
 			json(res, 404, { error: "File not found" })
 			return
 		}
-		const fileName = path.basename(targetPath)
+		const fileName = path.basename(path.resolve(filePathParam))
 		const mimeType = getMimeType(fileName)
 
 		res.writeHead(200, {
