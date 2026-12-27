@@ -295,8 +295,8 @@ function receiveUpload(
 				return
 			}
 			head = null
-			// Checked here too, since the terminator can arrive in a large chunk.
-			if (headerEnd > MAX_PART_HEADER_BYTES) {
+			// Same cap, terminator included, however the body was split.
+			if (headerEnd + 4 > MAX_PART_HEADER_BYTES) {
 				fail(malformed(buf))
 				return
 			}

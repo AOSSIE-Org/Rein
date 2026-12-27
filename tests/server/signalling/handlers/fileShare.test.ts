@@ -636,6 +636,33 @@ describe("handleFileUpload streams the file to disk (#681)", () => {
 		expect(fs.readdirSync(tempDir)).toEqual([])
 	})
 
+	it.each([
+		[0, 200],
+		[1, 400],
+		[4, 400],
+	])(
+		"gives the same answer for headers ending %i byte(s) past 64 KB however they are split",
+		async (extra, status) => {
+			const base = partHead("edge.bin").subarray(0, -2)
+			const padLength =
+				64 * 1024 + extra - base.length - "X-Pad: \r\n\r\n".length
+			const headers = Buffer.concat([
+				base,
+				Buffer.from(`X-Pad: ${"a".repeat(padLength)}\r\n\r\n`),
+			])
+			const body = Buffer.concat([headers, Buffer.from("x"), partTail])
+			// Whole, and split just after the first byte of the header terminator.
+			const cut = headers.length - 3
+			for (const chunks of [
+				[body],
+				[body.subarray(0, cut), body.subarray(cut)],
+			]) {
+				const res = await send(uploadRequest(Readable.from(chunks)))
+				expect(res.statusCode).toBe(status)
+			}
+		},
+	)
+
 	it("answers 400 and cleans up when the file cannot be opened", async () => {
 		// Node refuses paths with a NUL byte synchronously in createWriteStream.
 		const body = Buffer.concat([
