@@ -77,6 +77,7 @@ const sampleItems: DirectoryItem[] = [
 describe("FileShareOverlay", () => {
 	beforeEach(() => {
 		vi.clearAllMocks()
+		mockUploadFile.mockReset()
 		mockContextValue = {
 			overlayOpen: true,
 			setOverlayOpen: mockSetOverlayOpen,
@@ -98,6 +99,77 @@ describe("FileShareOverlay", () => {
 
 	afterEach(() => {
 		cleanup()
+	})
+
+	it("continues after a failed pick and reports each result, including duplicate names", async () => {
+		const { container } = render(<FileShareOverlay />)
+		const input = container.querySelector("input[type=file]")
+		if (!input) throw new Error("Missing file picker")
+		const files = ["one.txt", "two.txt", "one.txt"].map(
+			(name) => new File(["demo"], name),
+		)
+		mockUploadFile
+			.mockResolvedValueOnce("a")
+			.mockRejectedValueOnce(new Error("Disk full"))
+			.mockResolvedValueOnce("b")
+		fireEvent.change(input, { target: { files } })
+		const summary = await screen.findByRole("status")
+		expect(mockUploadFile.mock.calls.map(([file]) => file)).toEqual(files)
+		expect(summary.textContent).toContain("2 uploaded, 1 failed")
+		expect(within(summary).getAllByText("one.txt")).toHaveLength(2)
+		expect(summary.textContent).toContain("two.txt")
+		expect(summary.textContent).toContain("Disk full")
+		expect(
+			screen.getByRole("button", { name: "Upload" }).hasAttribute("disabled"),
+		).toBe(false)
+		fireEvent.click(
+			screen.getByRole("button", { name: "Dismiss upload results" }),
+		)
+		expect(screen.queryByRole("status")).toBeNull()
+	})
+
+	it("reports all failed drops and replaces old results on a successful retry", async () => {
+		render(<FileShareOverlay />)
+		const zone = screen.getByLabelText("File explorer drop zone")
+		const files = [new File([], "a.txt"), new File([], "b.txt")]
+		mockUploadFile
+			.mockRejectedValueOnce(null)
+			.mockRejectedValueOnce(new Error("Offline"))
+		fireEvent.drop(zone, { dataTransfer: { files } })
+		const summary = await screen.findByRole("status")
+		expect(summary.textContent).toContain("0 uploaded, 2 failed")
+		expect(summary.textContent).toContain("Upload failed")
+		expect(summary.textContent).toContain("Offline")
+		mockUploadFile.mockResolvedValue("id")
+		fireEvent.drop(zone, { dataTransfer: { files } })
+		expect((await screen.findByRole("status")).textContent).toContain(
+			"2 uploaded, 0 failed",
+		)
+		expect(screen.queryByText(/Offline/)).toBeNull()
+	})
+
+	it("queues another drop while a file is in flight and continues if the first fails", async () => {
+		render(<FileShareOverlay />)
+		const zone = screen.getByLabelText("File explorer drop zone")
+		let failFirst!: (error: Error) => void
+		mockUploadFile
+			.mockImplementationOnce(
+				() =>
+					new Promise<string>((_, reject) => {
+						failFirst = reject
+					}),
+			)
+			.mockResolvedValueOnce("id")
+		for (const name of ["a.txt", "b.txt"]) {
+			fireEvent.drop(zone, { dataTransfer: { files: [new File([], name)] } })
+		}
+		expect(mockUploadFile).toHaveBeenCalledTimes(1)
+		failFirst(new Error("Network error"))
+		const summary = await screen.findByRole("status")
+		expect(summary.textContent).toContain("1 uploaded, 1 failed")
+		expect(summary.textContent).toContain("a.txt — Network error")
+		expect(summary.textContent).toContain("b.txt — Uploaded")
+		expect(mockUploadFile).toHaveBeenCalledTimes(2)
 	})
 
 	it("filters items by search query and resets search when currentPath changes", () => {

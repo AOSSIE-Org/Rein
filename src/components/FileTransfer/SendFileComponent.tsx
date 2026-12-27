@@ -94,6 +94,8 @@ function ItemIcon({ item, size = 20 }: { item: DirectoryItem; size?: number }) {
 	return <File size={size} className="opacity-60 shrink-0" />
 }
 
+type UploadResult = { id: number; name: string; error: string | null }
+
 export function FileShareOverlay() {
 	const {
 		overlayOpen,
@@ -114,6 +116,14 @@ export function FileShareOverlay() {
 	} = useFileShare()
 
 	const [uploading, setUploading] = useState(false)
+	const [results, setResults] = useState<UploadResult[]>([])
+	const queueRef = useRef<File[] | null>(null)
+	useEffect(
+		() => () => {
+			queueRef.current = null
+		},
+		[],
+	)
 	const [dragging, setDragging] = useState(false)
 	const [searchQuery, setSearchQuery] = useState("")
 	const [prevPath, setPrevPath] = useState(currentPath)
@@ -190,16 +200,32 @@ export function FileShareOverlay() {
 
 	const processFilesUpload = useCallback(
 		async (files: FileList | File[]) => {
-			setUploading(true)
-			try {
-				for (const file of Array.from(files)) {
-					await uploadFile(file)
-				}
-			} catch (err) {
-				console.error("Upload error:", err)
-			} finally {
-				setUploading(false)
+			// A second drop while uploading joins the same sequential batch.
+			if (queueRef.current) {
+				queueRef.current.push(...Array.from(files))
+				return
 			}
+			const queue = Array.from(files)
+			queueRef.current = queue
+			setResults([])
+			setUploading(true)
+			const completed: UploadResult[] = []
+			for (const file of queue) {
+				let error: string | null = null
+				try {
+					await uploadFile(file)
+				} catch (err) {
+					error =
+						err instanceof Error && err.message.trim()
+							? err.message
+							: t("sendFile", "uploadFailed")
+				}
+				if (queueRef.current !== queue) return
+				completed.push({ id: completed.length, name: file.name, error })
+			}
+			queueRef.current = null
+			setResults(completed)
+			setUploading(false)
 		},
 		[uploadFile],
 	)
@@ -227,6 +253,7 @@ export function FileShareOverlay() {
 
 	if (!overlayOpen) return null
 
+	const failed = results.filter((result) => result.error !== null).length
 	const isWindows = /^[a-zA-Z]:/.test(currentPath)
 	const pathSegments = currentPath
 		? currentPath.split(/[/\\]+/).filter(Boolean)
@@ -320,6 +347,38 @@ export function FileShareOverlay() {
 						</button>
 					</div>
 				</div>
+
+				{results.length > 0 && (
+					<div className="bg-base-100 border-b border-base-300 px-5 py-2 flex items-start gap-2 text-xs">
+						<div role="status" className="flex-1 min-w-0">
+							<p className="font-semibold">
+								{t("sendFile", "uploadSummary", {
+									uploaded: results.length - failed,
+									failed,
+								})}
+							</p>
+							<ul className="max-h-24 overflow-y-auto break-all">
+								{results.map((result) => (
+									<li
+										key={result.id}
+										className={result.error ? "text-error" : ""}
+									>
+										<bdi>{result.name}</bdi> —{" "}
+										{result.error ?? t("sendFile", "uploaded")}
+									</li>
+								))}
+							</ul>
+						</div>
+						<button
+							type="button"
+							className="btn btn-ghost btn-xs btn-circle"
+							aria-label={t("sendFile", "dismissResults")}
+							onClick={() => setResults([])}
+						>
+							<X size={14} />
+						</button>
+					</div>
+				)}
 
 				<div className="flex items-center gap-1.5 px-4 py-2.5 bg-base-200/50 border-b border-base-300 text-xs overflow-x-auto select-none">
 					<button
