@@ -312,8 +312,8 @@ describe("file share event stream", () => {
 
 	beforeEach(() => {
 		vi.useFakeTimers()
-		vi.spyOn(fs.promises, "writeFile").mockResolvedValue(undefined)
-		vi.spyOn(fs.promises, "mkdir").mockResolvedValue(undefined)
+		// Uploads stream to disk, so give them a real folder.
+		tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "rein-events-test-"))
 	})
 
 	afterEach(async () => {
@@ -321,6 +321,8 @@ describe("file share event stream", () => {
 		for (const res of streams.splice(0)) res.emit("close")
 		vi.useRealTimers()
 		vi.restoreAllMocks()
+		fs.rmSync(tempDir, { recursive: true, force: true })
+		tempDir = ""
 	})
 
 	it("sends the current files as one snapshot when a client connects", async () => {
@@ -462,4 +464,189 @@ describe("file share event stream", () => {
 			error: "File not found on disk",
 		})
 	})
+})
+
+describe("handleFileUpload streams the file to disk (#681)", () => {
+	const BOUNDARY = "----ReinBoundary681"
+	const MAX_FILE_BYTES = 512 * 1024 * 1024
+	const partTail = Buffer.from(`\r\n--${BOUNDARY}--\r\n`)
+
+	function partHead(name: string): Buffer {
+		return Buffer.from(
+			`--${BOUNDARY}\r\nContent-Disposition: form-data; name="file"; filename="${name}"\r\nContent-Type: application/octet-stream\r\n\r\n`,
+		)
+	}
+
+	function uploadRequest(
+		body: Readable,
+		headers: Record<string, string> = {},
+	): IncomingMessage {
+		Object.assign(body, {
+			url: "/api/files/upload",
+			headers: {
+				host: "localhost",
+				"content-type": `multipart/form-data; boundary=${BOUNDARY}`,
+				...headers,
+			},
+			socket: { remoteAddress: "127.0.0.1" },
+		})
+		return body as unknown as IncomingMessage
+	}
+
+	function splitEvery(buf: Buffer, size: number): Buffer[] {
+		const parts: Buffer[] = []
+		for (let i = 0; i < buf.length; i += size) {
+			parts.push(buf.subarray(i, i + size))
+		}
+		return parts
+	}
+
+	async function send(req: IncomingMessage): Promise<FakeResponse> {
+		const res = new FakeResponse()
+		await handleFileUpload(req, asResponse(res), "phone")
+		return res
+	}
+
+	async function waitFor(check: () => boolean, timeoutMs = 1000) {
+		const deadline = Date.now() + timeoutMs
+		while (!check()) {
+			if (Date.now() > deadline) return false
+			await new Promise((resolve) => setTimeout(resolve, 5))
+		}
+		return true
+	}
+
+	const hasPartialFile = () =>
+		fs
+			.readdirSync(tempDir)
+			.some((dir) => fs.readdirSync(path.join(tempDir, dir)).length > 0)
+
+	beforeEach(() => {
+		tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "rein-upload-test-"))
+	})
+
+	afterEach(() => {
+		vi.restoreAllMocks()
+		fs.rmSync(tempDir, { recursive: true, force: true })
+		tempDir = ""
+	})
+
+	// Every byte value, plus near-misses of the closing delimiter inside the file.
+	const tricky = Buffer.concat([
+		Buffer.from(Array.from({ length: 256 }, (_, i) => i)),
+		Buffer.from(`\r\n--${BOUNDARY.slice(0, -1)}`),
+		Buffer.from(`--${BOUNDARY}`),
+		Buffer.from("\r\n\r"),
+	])
+
+	it.each([1, 7, 65536])(
+		"saves the exact bytes when the body arrives in %i-byte chunks",
+		async (size) => {
+			const body = Buffer.concat([partHead("data.bin"), tricky, partTail])
+			const res = await send(
+				uploadRequest(Readable.from(splitEvery(body, size))),
+			)
+
+			expect(res.statusCode).toBe(200)
+			const saved = res.json().path as string
+			expect(path.basename(saved)).toBe("data.bin")
+			expect(fs.readFileSync(saved).equals(tricky)).toBe(true)
+		},
+	)
+
+	it("never joins the whole upload into one buffer or string", async () => {
+		const chunkSize = 64 * 1024
+		const content = Buffer.alloc(4 * 1024 * 1024, 0x61)
+		const body = Buffer.concat([partHead("big.bin"), content, partTail])
+		const chunks = splitEvery(body, chunkSize)
+		const concatSpy = vi.spyOn(Buffer, "concat")
+		const toStringSpy = vi.spyOn(Buffer.prototype, "toString")
+
+		const res = await send(uploadRequest(Readable.from(chunks)))
+
+		const sizes = [
+			...concatSpy.mock.results.map((r) => (r.value as Buffer).length),
+			...toStringSpy.mock.contexts.map((b) => (b as Buffer).length),
+		]
+		vi.restoreAllMocks()
+		expect(res.statusCode).toBe(200)
+		expect(fs.statSync(res.json().path as string).size).toBe(content.length)
+		expect(Math.max(0, ...sizes)).toBeLessThan(2 * chunkSize)
+	})
+
+	it("answers 413 past the limit, drains the request and removes the partial file", async () => {
+		let sawPartialFile = false
+		let drained = false
+		async function* body() {
+			yield Buffer.concat([partHead("too-big.bin"), Buffer.from("partial")])
+			sawPartialFile = await waitFor(hasPartialFile, 500)
+			// Zero-filled, so its pages are never touched unless something reads it.
+			yield Buffer.alloc(MAX_FILE_BYTES)
+			yield Buffer.from("rest of the body")
+			drained = true
+		}
+
+		const res = await send(uploadRequest(Readable.from(body())))
+
+		expect(res.statusCode).toBe(413)
+		expect(sawPartialFile).toBe(true)
+		expect(await waitFor(() => drained)).toBe(true)
+		expect(fs.readdirSync(tempDir)).toEqual([])
+	})
+
+	it("removes the partial file when the client aborts mid-upload", async () => {
+		const stream = new Readable({ read() {} })
+		const res = new FakeResponse()
+		const done = handleFileUpload(
+			uploadRequest(stream),
+			asResponse(res),
+			"phone",
+		)
+		stream.push(Buffer.concat([partHead("abort.bin"), Buffer.from("partial")]))
+
+		const sawPartialFile = await waitFor(hasPartialFile, 500)
+		stream.destroy(new Error("aborted"))
+		await done
+
+		expect(sawPartialFile).toBe(true)
+		expect(res.statusCode).toBe(400)
+		expect(fs.readdirSync(tempDir)).toEqual([])
+	})
+
+	it("rejects an unsafe file name without writing anything", async () => {
+		const body = Buffer.concat([partHead(".."), Buffer.from("x"), partTail])
+		const res = await send(uploadRequest(Readable.from([body])))
+
+		expect(res.statusCode).toBe(400)
+		expect(res.json()).toEqual({ ok: false, error: "Invalid file name" })
+		expect(fs.readdirSync(tempDir)).toEqual([])
+	})
+
+	// Writes ~512 MB to the temp dir, so it only runs when opted in.
+	it.runIf(process.env.REIN_LARGE_UPLOAD_TESTS === "1")(
+		"accepts a body just under MAX_FILE_BYTES, past V8's string limit",
+		async () => {
+			const total = 536_870_900
+			const head = partHead("near-limit.bin")
+			const dataLength = total - head.length - partTail.length
+			const fill = Buffer.alloc(16 * 1024 * 1024, 0x61)
+			async function* body() {
+				yield head
+				for (let left = dataLength; left > 0; left -= fill.length) {
+					yield fill.subarray(0, Math.min(left, fill.length))
+				}
+				yield partTail
+			}
+
+			const res = await send(
+				uploadRequest(Readable.from(body()), {
+					"content-length": String(total),
+				}),
+			)
+
+			expect(res.statusCode).toBe(200)
+			expect(fs.statSync(res.json().path as string).size).toBe(dataLength)
+		},
+		120_000,
+	)
 })

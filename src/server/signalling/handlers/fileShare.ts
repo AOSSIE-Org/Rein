@@ -94,6 +94,13 @@ class PayloadTooLargeError extends Error {
 	}
 }
 
+class InvalidFileNameError extends Error {
+	constructor() {
+		super("Invalid file name")
+		this.name = "InvalidFileNameError"
+	}
+}
+
 // ---------------------------------------------------------------------------
 // Internal helpers
 // ---------------------------------------------------------------------------
@@ -146,10 +153,27 @@ function broadcastFileEvent(event: unknown): void {
 	}
 }
 
-/** Parse a multipart/form-data body and return the first file field. */
-function parseMultipart(
+// The part headers sit in the first few hundred bytes of the body; cap how much
+// is held while looking for them.
+const MAX_PART_HEADER_BYTES = 64 * 1024
+
+interface ReceivedUpload {
+	id: string
+	name: string
+	mimeType: string
+	size: number
+	diskPath: string
+}
+
+/**
+ * Stream the first file part of a multipart/form-data body to
+ * `<uploadDir>/<uuid>/<name>`. The body is never joined or decoded as a whole:
+ * V8 strings stop just under MAX_FILE_BYTES, and buffering costs RAM (#681).
+ */
+function receiveUpload(
 	req: IncomingMessage,
-): Promise<{ name: string; mimeType: string; data: Buffer }> {
+	uploadDir: string,
+): Promise<ReceivedUpload> {
 	return new Promise((resolve, reject) => {
 		const contentType = req.headers["content-type"] ?? ""
 		const boundaryMatch = contentType.match(
@@ -161,6 +185,8 @@ function parseMultipart(
 			return
 		}
 		const boundary = `--${boundaryValue}`
+		// The file data ends where CRLF + boundary begins.
+		const delimiter = Buffer.from(`\r\n${boundary}`)
 
 		const declaredLength = Number(req.headers["content-length"])
 		if (declaredLength > MAX_FILE_BYTES) {
@@ -170,63 +196,163 @@ function parseMultipart(
 			return
 		}
 
-		const chunks: Buffer[] = []
-		let totalSize = 0
-		let aborted = false
+		let head: Buffer | null = Buffer.alloc(0) // body bytes until the part headers end
+		let tail = Buffer.alloc(0) // file bytes that may be the start of the delimiter
+		let partDone = false
+		let received = 0
+		let size = 0
+		let ended = false
+		let settled = false
+		let targetDir: string | null = null
+		let upload: ReceivedUpload | null = null
+		let out: fs.WriteStream | null = null
+		let opening: Promise<void> = Promise.resolve()
+		const queued: Buffer[] = []
 
-		req.on("data", (chunk: Buffer) => {
-			if (aborted) return
-			totalSize += chunk.length
-			if (totalSize > MAX_FILE_BYTES) {
-				// Keep draining instead of destroying the socket, otherwise the
-				// client gets a connection reset and never sees the 413.
-				aborted = true
-				chunks.length = 0
-				reject(new PayloadTooLargeError())
+		const malformed = (buf: Buffer) =>
+			new Error(
+				buf.indexOf(boundary) === -1
+					? "Malformed multipart body"
+					: "Malformed multipart headers",
+			)
+
+		const cleanup = async () => {
+			await opening.catch(() => {})
+			const stream = out
+			if (stream && !stream.closed) {
+				// Wait for the handle to close, otherwise Windows refuses the delete.
+				const closed = new Promise<void>((done) => {
+					stream.once("close", () => done())
+				})
+				stream.destroy()
+				await closed
+			}
+			if (targetDir) {
+				await fs.promises.rm(targetDir, { recursive: true, force: true })
+			}
+		}
+
+		const fail = (err: unknown) => {
+			if (settled) return
+			settled = true
+			// Keep draining instead of destroying the socket, otherwise the
+			// client gets a connection reset and never sees the error.
+			req.resume()
+			cleanup()
+				.catch((e) => logger.warn(`Upload cleanup failed: ${String(e)}`))
+				.finally(() => reject(err))
+		}
+
+		const write = (data: Buffer) => {
+			if (data.length === 0) return
+			size += data.length
+			if (!out) {
+				queued.push(data)
+			} else if (!out.write(data)) {
+				req.pause()
+				out.once("drain", () => {
+					if (!settled) req.resume()
+				})
+			}
+		}
+
+		const feedBody = (chunk: Buffer) => {
+			if (partDone) return
+			const buf = tail.length > 0 ? Buffer.concat([tail, chunk]) : chunk
+			const end = buf.indexOf(delimiter)
+			if (end !== -1) {
+				partDone = true
+				write(buf.subarray(0, end))
 				return
 			}
-			chunks.push(chunk)
+			// Hold back a possible delimiter prefix split across chunks.
+			const keep = Math.min(buf.length, delimiter.length - 1)
+			write(buf.subarray(0, buf.length - keep))
+			tail = Buffer.from(buf.subarray(buf.length - keep))
+		}
+
+		const finish = () => {
+			if (!out || !upload) return
+			// No closing delimiter: keep everything after the headers, as before.
+			if (!partDone) write(tail)
+			const done = upload
+			out.once("close", () => {
+				if (settled) return
+				settled = true
+				resolve({ ...done, size })
+			})
+			out.end()
+		}
+
+		const feedHead = (prev: Buffer, chunk: Buffer) => {
+			const buf = prev.length > 0 ? Buffer.concat([prev, chunk]) : chunk
+			const start = buf.indexOf(boundary)
+			const headerStart = start + boundary.length + 2 // skip \r\n
+			const headerEnd = start === -1 ? -1 : buf.indexOf("\r\n\r\n", headerStart)
+			if (headerEnd === -1) {
+				head = buf
+				if (buf.length > MAX_PART_HEADER_BYTES) fail(malformed(buf))
+				return
+			}
+			head = null
+
+			const headerBlock = buf
+				.subarray(headerStart, headerEnd)
+				.toString("binary")
+			const nameMatch = headerBlock.match(/filename="([^"]+)"/)
+			const name = nameMatch ? nameMatch[1] : "file"
+			const ctMatch = headerBlock.match(/Content-Type:\s*([^\r\n]+)/i)
+			const mimeType = ctMatch ? ctMatch[1].trim() : "application/octet-stream"
+
+			// Normalize Windows slashes and extract safe basename
+			const safeName = path.basename(name.replace(/\\/g, "/"))
+			if (!safeName || safeName === "." || safeName === "..") {
+				fail(new InvalidFileNameError())
+				return
+			}
+
+			const id = randomUUID()
+			const dir = path.join(uploadDir, id)
+			targetDir = dir
+			feedBody(buf.subarray(headerEnd + 4))
+			// Hold the rest of the body until the file is open.
+			req.pause()
+			opening = fs.promises.mkdir(dir, { recursive: true }).then(() => {
+				if (settled) return
+				const diskPath = path.join(dir, safeName)
+				upload = { id, name: safeName, mimeType, size: 0, diskPath }
+				const stream = fs.createWriteStream(diskPath)
+				out = stream
+				stream.on("error", fail)
+				for (const data of queued.splice(0)) stream.write(data)
+				if (ended) finish()
+				else req.resume()
+			}, fail)
+		}
+
+		req.on("data", (chunk: Buffer) => {
+			if (settled) return
+			received += chunk.length
+			if (received > MAX_FILE_BYTES) {
+				fail(new PayloadTooLargeError())
+				return
+			}
+			if (head) feedHead(head, chunk)
+			else feedBody(chunk)
 		})
 
 		req.on("end", () => {
-			if (aborted) return
-			try {
-				const body = Buffer.concat(chunks)
-				const bodyStr = body.toString("binary")
-
-				// Find the first part header block
-				const firstBoundaryIdx = bodyStr.indexOf(boundary)
-				if (firstBoundaryIdx === -1) throw new Error("Malformed multipart body")
-
-				const headerStart = firstBoundaryIdx + boundary.length + 2 // skip \r\n
-				const headerEnd = bodyStr.indexOf("\r\n\r\n", headerStart)
-				if (headerEnd === -1) throw new Error("Malformed multipart headers")
-
-				const headerBlock = bodyStr.slice(headerStart, headerEnd)
-
-				// Extract filename from Content-Disposition
-				const nameMatch = headerBlock.match(/filename="([^"]+)"/)
-				const name = nameMatch ? nameMatch[1] : "file"
-
-				// Extract Content-Type
-				const ctMatch = headerBlock.match(/Content-Type:\s*([^\r\n]+)/i)
-				const mimeType = ctMatch
-					? ctMatch[1].trim()
-					: "application/octet-stream"
-
-				// Extract binary data (between header end and next boundary)
-				const dataStart = headerEnd + 4 // skip \r\n\r\n
-				const nextBoundary = bodyStr.indexOf(`\r\n${boundary}`, dataStart)
-				const dataEnd = nextBoundary !== -1 ? nextBoundary : bodyStr.length
-
-				const data = body.slice(dataStart, dataEnd)
-				resolve({ name, mimeType, data })
-			} catch (err) {
-				reject(err)
-			}
+			ended = true
+			if (settled) return
+			if (head) fail(malformed(head))
+			else finish()
 		})
 
-		req.on("error", reject)
+		req.on("error", fail)
+		// A client that disconnects mid-upload closes the request without "end".
+		req.on("close", () => {
+			if (!ended) fail(new Error("Upload aborted"))
+		})
 	})
 }
 
@@ -243,51 +369,39 @@ export async function handleFileUpload(
 	if (!requireAuth(req, res)) return
 
 	try {
-		const { name, mimeType, data } = await parseMultipart(req)
-
-		const uploadDir = getUploadDir()
-		// Normalize Windows slashes and extract safe basename
-		const normalizedName = name.replace(/\\/g, "/")
-		const safeName = path.basename(normalizedName)
-		if (!safeName || safeName === "." || safeName === "..") {
-			json(res, 400, { ok: false, error: "Invalid file name" })
-			return
-		}
-
-		const id = randomUUID()
-		const targetDir = path.join(uploadDir, id)
-		await fs.promises.mkdir(targetDir, { recursive: true })
-		const filePath = path.join(targetDir, safeName)
-
-		// Save uploaded file to host disk asynchronously
-		await fs.promises.writeFile(filePath, data)
+		const { id, name, mimeType, size, diskPath } = await receiveUpload(
+			req,
+			getUploadDir(),
+		)
 		const file: SharedFile = {
 			id,
-			name: safeName,
+			name,
 			mimeType,
-			size: data.length,
+			size,
 			uploadedAt: Date.now(),
 			uploadedBy,
-			diskPath: filePath,
+			diskPath,
 		}
 		fileStore.set(id, file)
-		logger.info(
-			`File uploaded to ${filePath} (${data.length} bytes) by ${uploadedBy}`,
-		)
+		logger.info(`File uploaded to ${diskPath} (${size} bytes) by ${uploadedBy}`)
 
 		// Notify all SSE subscribers
 		broadcastFileEvent({
 			type: "incoming-file",
 			fileId: id,
-			name: safeName,
-			size: data.length,
+			name,
+			size,
 			mimeType,
 			uploadedAt: file.uploadedAt,
 			uploadedBy,
 		})
 
-		json(res, 200, { ok: true, fileId: id, path: filePath })
+		json(res, 200, { ok: true, fileId: id, path: diskPath })
 	} catch (err) {
+		if (err instanceof InvalidFileNameError) {
+			json(res, 400, { ok: false, error: err.message })
+			return
+		}
 		logger.error(`File upload error: ${String(err)}`)
 		if (err instanceof PayloadTooLargeError) {
 			json(res, 413, { ok: false, error: err.message })
