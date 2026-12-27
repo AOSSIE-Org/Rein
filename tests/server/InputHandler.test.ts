@@ -243,11 +243,7 @@ describe("InputHandler pinch zoom", () => {
 
 		await zoom(8)
 
-		expect(wheelCalls).toEqual([
-			"control:HOLD",
-			"wheel:0,4",
-			"control:RELEASE",
-		])
+		expect(wheelCalls).toEqual(["control:HOLD", "wheel:0,4", "control:RELEASE"])
 	})
 
 	it("zooms in the same direction whether or not scrolling is inverted", async () => {
