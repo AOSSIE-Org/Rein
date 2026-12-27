@@ -810,6 +810,47 @@ describe("handleFileUpload streams the file to disk (#681)", () => {
 		expect(res.statusCode).toBe(404)
 	})
 
+	// Windows may require privileges to create file symlinks.
+	it.skipIf(process.platform === "win32")(
+		"leaves a link to an unfinished upload out of browse",
+		async () => {
+			const partial = path.join(
+				tempDir,
+				".rein-44444444-4444-4444-8444-444444444444.partial",
+			)
+			fs.writeFileSync(partial, "partial")
+			const link = path.join(tempDir, "alias.bin")
+			fs.symlinkSync(partial, link)
+			const res = new FakeResponse()
+			await handleFileBrowse(
+				loopbackRequest(
+					`/api/files/browse?path=${encodeURIComponent(tempDir)}`,
+				),
+				asResponse(res),
+			)
+			expect(res.statusCode).toBe(200)
+			expect(res.json().items).toEqual([])
+		},
+	)
+
+	it("never removes a staging file it did not create", async () => {
+		// Simulate a staging name that already exists, so the exclusive open fails.
+		let other = ""
+		const create = fs.createWriteStream
+		vi.spyOn(fs, "createWriteStream").mockImplementationOnce((file, opts) => {
+			other = String(file)
+			fs.writeFileSync(other, "another upload")
+			return create(file, opts)
+		})
+		const res = await send(
+			uploadRequest(
+				Readable.from([partHead("clash.bin"), Buffer.from("x"), partTail]),
+			),
+		)
+		expect(res.statusCode).toBe(400)
+		expect(fs.readFileSync(other, "utf8")).toBe("another upload")
+	})
+
 	it("keeps an orphaned partial upload private in any folder after a restart", async () => {
 		// Left in a folder Rein no longer uses, e.g. the fallback after the
 		// configured folder becomes usable again. No in-memory state remains.

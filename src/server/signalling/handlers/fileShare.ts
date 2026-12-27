@@ -337,7 +337,7 @@ function receiveUpload(
 		}
 
 		const finish = () => {
-			if (!out || !upload || !pendingPath) return
+			if (!out || !upload) return
 			// The closing delimiter may end at EOF without a final CRLF.
 			if (!partDone) feedBody(out, Buffer.alloc(0), true)
 			if (!partDone) {
@@ -345,10 +345,14 @@ function receiveUpload(
 				return
 			}
 			const done = upload
-			const pending = pendingPath
 			out.once("close", () => {
 				if (settled) return
+				if (!pendingPath) {
+					fail(new Error("Upload file was not created"))
+					return
+				}
 				settled = true
+				const pending = pendingPath
 				const dir = path.dirname(done.diskPath)
 				fs.promises
 					.mkdir(dir)
@@ -421,9 +425,12 @@ function receiveUpload(
 					if (settled) return
 					const diskPath = path.join(uploadDir, id, safeName)
 					upload = { id, name: safeName, mimeType, size: 0, diskPath }
-					// "wx" never opens an existing file, so it cannot be another upload's.
+					// "wx" never opens an existing file. Own it only once it opens, so a
+					// failed open never removes a file another upload created.
 					const stream = fs.createWriteStream(partial, { flags: "wx" })
-					pendingPath = partial
+					stream.once("open", () => {
+						pendingPath = partial
+					})
 					out = stream
 					stream.on("error", fail)
 					feedBody(stream, body)
@@ -550,6 +557,13 @@ export async function handleFileBrowse(
 			const fullPath = path.join(targetPath, entry.name)
 
 			try {
+				// A link can point at an unfinished upload under another name.
+				if (
+					entry.isSymbolicLink() &&
+					isPendingUpload(fs.realpathSync.native(fullPath))
+				) {
+					continue
+				}
 				const entryStat = fs.statSync(fullPath)
 				const isDir = entry.isDirectory()
 				items.push({
