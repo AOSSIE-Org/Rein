@@ -157,14 +157,22 @@ function broadcastFileEvent(event: unknown): void {
 // is held while looking for them.
 const MAX_PART_HEADER_BYTES = 64 * 1024
 
-// A stopped process can leave a staging directory behind. Keep it private
-// even after restart and when the client supplies a path through a symlink.
-function isPendingUpload(realPath: string): boolean {
-	return realPath
-		.split(path.sep)
-		.some((part) =>
-			/^\.rein-[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}\.partial$/i.test(part),
-		)
+// Only direct children of an upload root are staging directories. Resolve
+// both sides so aliases cannot reveal partial files left after a restart.
+const stagingName =
+	/^\.rein-[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}\.partial$/i
+const activeUploads = new Set<string>()
+
+function isPendingUpload(realDir: string, uploadDir: string): boolean {
+	const root = fs.realpathSync.native(uploadDir)
+	const [child] = path.relative(root, realDir).split(path.sep)
+	if (stagingName.test(child)) return true
+	// The upload folder can change while a request is in flight.
+	return activeUploads.has(realDir)
+}
+
+function isPadding(byte: number): boolean {
+	return byte === 32 || byte === 9
 }
 
 // A boundary-like byte sequence can occur inside a file. Only accept a
@@ -173,7 +181,7 @@ function delimiterSuffix(buf: Buffer, offset: number, eof: boolean) {
 	const start = offset
 	const closing = buf[offset] === 45 && buf[offset + 1] === 45
 	if (closing) offset += 2
-	while (buf[offset] === 32 || buf[offset] === 9) {
+	while (isPadding(buf[offset])) {
 		// Bound lookahead even if an entire upload consists of padding.
 		if (offset - start >= MAX_PART_HEADER_BYTES) return "data"
 		offset++
@@ -222,14 +230,18 @@ function receiveUpload(
 			return
 		}
 
-		let head: Buffer | null = Buffer.alloc(0) // body bytes until the part headers end
-		let tail = Buffer.alloc(0) // file bytes that may be the start of the delimiter
+		let head: Buffer | null = Buffer.allocUnsafe(MAX_PART_HEADER_BYTES)
+		let headLength = 0
+		let headerStart = -1
+		let tail: Buffer = Buffer.alloc(0) // file bytes that may be the start of the delimiter
+		let padded: Buffer | undefined
 		let partDone = false
 		let received = 0
 		let size = 0
 		let ended = false
 		let settled = false
 		let targetDir: string | null = null
+		let realPending: string | undefined
 		let upload: ReceivedUpload | null = null
 		let out: fs.WriteStream | null = null
 		let opening: Promise<void> = Promise.resolve()
@@ -254,6 +266,7 @@ function receiveUpload(
 			}
 			if (targetDir) {
 				await fs.promises.rm(targetDir, { recursive: true, force: true })
+				if (realPending) activeUploads.delete(realPending)
 			}
 		}
 
@@ -284,6 +297,18 @@ function receiveUpload(
 
 		const feedBody = (stream: fs.WriteStream, chunk: Buffer, eof = false) => {
 			if (partDone) return
+			// Only scan newly arrived padding. Recheck the whole candidate once
+			// we can decide whether to discard it or write it as file data.
+			if (
+				padded &&
+				!eof &&
+				tail.length + chunk.length <= padded.length &&
+				chunk.every(isPadding)
+			) {
+				chunk.copy(padded, tail.length)
+				tail = padded.subarray(0, tail.length + chunk.length)
+				return
+			}
 			const buf = tail.length > 0 ? Buffer.concat([tail, chunk]) : chunk
 			let cut = Math.max(0, buf.length - delimiter.length + 1)
 			let pos = buf.indexOf(delimiter)
@@ -297,7 +322,20 @@ function receiveUpload(
 				pos = buf.indexOf(delimiter, pos + 1)
 			}
 			write(stream, buf.subarray(0, cut))
-			if (!partDone) tail = Buffer.from(buf.subarray(cut))
+			if (partDone) return
+			const rest = buf.subarray(cut)
+			if (
+				pos !== -1 &&
+				rest.length > delimiter.length &&
+				isPadding(rest[rest.length - 1])
+			) {
+				padded ??= Buffer.allocUnsafe(delimiter.length + MAX_PART_HEADER_BYTES)
+				rest.copy(padded)
+				tail = padded.subarray(0, rest.length)
+			} else {
+				padded = undefined
+				tail = Buffer.from(rest)
+			}
 		}
 
 		const finish = () => {
@@ -313,29 +351,36 @@ function receiveUpload(
 			out.once("close", () => {
 				if (settled) return
 				settled = true
-				fs.promises
-					.rename(pending, path.dirname(done.diskPath))
-					.then(() => resolve({ ...done, size }), rejectAfterCleanup)
+				fs.promises.rename(pending, path.dirname(done.diskPath)).then(() => {
+					if (realPending) activeUploads.delete(realPending)
+					resolve({ ...done, size })
+				}, rejectAfterCleanup)
 			})
 			out.end()
 		}
 
-		const feedHead = (prev: Buffer, chunk: Buffer) => {
-			const buf = prev.length > 0 ? Buffer.concat([prev, chunk]) : chunk
-			const start = buf.indexOf(boundary)
-			const headerStart = start + boundary.length + 2 // skip \r\n
-			const headerEnd = start === -1 ? -1 : buf.indexOf("\r\n\r\n", headerStart)
+		const feedHead = (storage: Buffer, chunk: Buffer) => {
+			const previous = headLength
+			headLength += chunk.copy(storage, previous)
+			const buf = storage.subarray(0, headLength)
+			// Search only new bytes and the overlap for a split boundary or CRLF.
+			if (headerStart === -1) {
+				const start = buf.indexOf(
+					boundary,
+					Math.max(0, previous - boundary.length + 1),
+				)
+				if (start !== -1) headerStart = start + boundary.length + 2
+			}
+			const headerEnd =
+				headerStart === -1
+					? -1
+					: buf.indexOf("\r\n\r\n", Math.max(headerStart, previous - 3))
 			if (headerEnd === -1) {
-				head = buf
-				if (buf.length > MAX_PART_HEADER_BYTES) fail(malformed(buf))
+				if (headLength === MAX_PART_HEADER_BYTES) fail(malformed(buf))
 				return
 			}
 			head = null
-			// Same cap, terminator included, however the body was split.
-			if (headerEnd + 4 > MAX_PART_HEADER_BYTES) {
-				fail(malformed(buf))
-				return
-			}
+			const body = chunk.subarray(headerEnd + 4 - previous)
 
 			const headerBlock = buf
 				.subarray(headerStart, headerEnd)
@@ -361,12 +406,14 @@ function receiveUpload(
 				.then(() => {
 					targetDir = dir
 					if (settled) return
+					realPending = fs.realpathSync.native(dir)
+					activeUploads.add(realPending)
 					const diskPath = path.join(uploadDir, id, safeName)
 					upload = { id, name: safeName, mimeType, size: 0, diskPath }
 					const stream = fs.createWriteStream(path.join(dir, safeName))
 					out = stream
 					stream.on("error", fail)
-					feedBody(stream, buf.subarray(headerEnd + 4))
+					feedBody(stream, body)
 					if (ended) finish()
 					else if (!stream.writableNeedDrain) req.resume()
 				})
@@ -388,7 +435,7 @@ function receiveUpload(
 		req.on("end", () => {
 			ended = true
 			if (settled) return
-			if (head) fail(malformed(head))
+			if (head) fail(malformed(head.subarray(0, headLength)))
 			else finish()
 		})
 
@@ -480,18 +527,14 @@ export async function handleFileBrowse(
 
 	try {
 		const stat = fs.statSync(targetPath)
-		const realPath = fs.realpathSync.native(targetPath)
-		if (
-			isPendingUpload(stat.isDirectory() ? realPath : path.dirname(realPath))
-		) {
+		if (!stat.isDirectory()) targetPath = path.dirname(targetPath)
+		const listingDir = fs.realpathSync.native(targetPath)
+		if (isPendingUpload(listingDir, defaultDir)) {
 			json(res, 404, { error: "Directory not found" })
 			return
 		}
-		if (!stat.isDirectory()) {
-			targetPath = path.dirname(targetPath)
-		}
 
-		const entries = await fs.promises.readdir(targetPath, {
+		const entries = await fs.promises.readdir(listingDir, {
 			withFileTypes: true,
 		})
 		const items: DirectoryItem[] = []
@@ -569,11 +612,15 @@ export function handleFileDownload(
 		try {
 			targetPath = fs.realpathSync.native(path.resolve(filePathParam))
 			stat = fs.statSync(targetPath)
+			if (isPendingUpload(path.dirname(targetPath), getUploadDir())) {
+				json(res, 404, { error: "File not found" })
+				return
+			}
 		} catch {
 			json(res, 404, { error: "File not found" })
 			return
 		}
-		if (!stat.isFile() || isPendingUpload(path.dirname(targetPath))) {
+		if (!stat.isFile()) {
 			json(res, 404, { error: "File not found" })
 			return
 		}

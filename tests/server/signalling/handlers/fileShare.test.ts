@@ -574,6 +574,32 @@ describe("handleFileUpload streams the file to disk (#681)", () => {
 		},
 	)
 
+	it("keeps fragmented padding linear and writes a false candidate intact", async () => {
+		const pad = " \t".repeat(2048)
+		const data = Buffer.from(`a\r\n--${BOUNDARY}${pad}X`)
+		const end = Buffer.from(`\r\n--${BOUNDARY}--${pad}\r\n`)
+		const chunks = [
+			partHead("pad.bin"),
+			...splitEvery(data, 1),
+			...splitEvery(end, 1),
+		]
+		const concat = Buffer.concat
+		let copied = 0
+		const spy = vi
+			.spyOn(Buffer, "concat")
+			.mockImplementation((list, length) => {
+				const result = concat(list, length)
+				copied += result.length
+				spy.mockClear()
+				return result
+			})
+		const res = await send(uploadRequest(Readable.from(chunks)))
+		spy.mockRestore()
+		expect(res.statusCode).toBe(200)
+		expect(fs.readFileSync(res.json().path as string).equals(data)).toBe(true)
+		expect(copied).toBeLessThan(32 * (data.length + end.length))
+	})
+
 	it("accepts a padded closing boundary at EOF", async () => {
 		const body = Readable.from([
 			partHead("eof.bin"),
@@ -584,32 +610,39 @@ describe("handleFileUpload streams the file to disk (#681)", () => {
 		expect(fs.readFileSync(res.json().path as string, "utf8")).toBe("x")
 	})
 
-	it("allows a completed filename that resembles a staging directory", async () => {
+	it("allows a configured root and completed filename that resemble staging directories", async () => {
 		const name = ".rein-11111111-1111-4111-8111-111111111111.partial"
-		const res = await send(
-			uploadRequest(
-				Readable.from([partHead(name), Buffer.from("ok"), partTail]),
-			),
-		)
-		expect(res.statusCode).toBe(200)
-		const query = `?path=${encodeURIComponent(res.json().path as string)}`
-		const browse = new FakeResponse()
-		await handleFileBrowse(
-			loopbackRequest(`/api/files/browse${query}`),
-			asResponse(browse),
-		)
-		expect(browse.statusCode).toBe(200)
-		const download = new FakeResponse()
-		const finished = new Promise<void>((resolve) =>
-			download.once("finish", resolve),
-		)
-		handleFileDownload(
-			loopbackRequest(`/api/files/download${query}`),
-			asResponse(download),
-		)
-		expect(download.statusCode).toBe(200)
-		await finished
-		expect(download.body).toBe("ok")
+		const parent = tempDir
+		tempDir = path.join(parent, name)
+		fs.mkdirSync(tempDir)
+		try {
+			const res = await send(
+				uploadRequest(
+					Readable.from([partHead(name), Buffer.from("ok"), partTail]),
+				),
+			)
+			expect(res.statusCode).toBe(200)
+			const query = `?path=${encodeURIComponent(res.json().path as string)}`
+			const browse = new FakeResponse()
+			await handleFileBrowse(
+				loopbackRequest(`/api/files/browse${query}`),
+				asResponse(browse),
+			)
+			expect(browse.statusCode).toBe(200)
+			const download = new FakeResponse()
+			const finished = new Promise<void>((resolve) =>
+				download.once("finish", resolve),
+			)
+			handleFileDownload(
+				loopbackRequest(`/api/files/download${query}`),
+				asResponse(download),
+			)
+			expect(download.statusCode).toBe(200)
+			await finished
+			expect(download.body).toBe("ok")
+		} finally {
+			tempDir = parent
+		}
 	})
 
 	it("pauses consumption until the first file write drains", async () => {
@@ -682,6 +715,20 @@ describe("handleFileUpload streams the file to disk (#681)", () => {
 				asResponse(download),
 			)
 			expect(download.statusCode).toBe(404)
+			const root = tempDir
+			try {
+				tempDir = path.dirname(root)
+				const moved = new FakeResponse()
+				handleFileDownload(
+					loopbackRequest(
+						`/api/files/download?path=${encodeURIComponent(file)}`,
+					),
+					asResponse(moved),
+				)
+				expect(moved.statusCode).toBe(404)
+			} finally {
+				tempDir = root
+			}
 		} finally {
 			stream.push(partTail)
 			stream.push(null)
@@ -690,6 +737,33 @@ describe("handleFileUpload streams the file to disk (#681)", () => {
 		expect(res.statusCode).toBe(200)
 		expect(fs.readdirSync(tempDir)).toEqual([res.json().fileId])
 		expect(fs.statSync(res.json().path as string).size).toBe(1024)
+	})
+
+	it("checks the directory actually listed for a file link pointing out of staging", async () => {
+		const pending = path.join(
+			tempDir,
+			".rein-22222222-2222-4222-8222-222222222222.partial",
+		)
+		fs.mkdirSync(pending)
+		const link = path.join(pending, "link")
+		const outside = path.join(tempDir, "public")
+		fs.writeFileSync(outside, "done")
+		// Windows may require privileges to create file symlinks.
+		if (process.platform === "win32") {
+			fs.writeFileSync(link, "")
+			const native = fs.realpathSync.native
+			vi.spyOn(fs.realpathSync, "native").mockImplementation((file) =>
+				native(file === link ? outside : file),
+			)
+		} else {
+			fs.symlinkSync(outside, link)
+		}
+		const res = new FakeResponse()
+		await handleFileBrowse(
+			loopbackRequest(`/api/files/browse?path=${encodeURIComponent(link)}`),
+			asResponse(res),
+		)
+		expect(res.statusCode).toBe(404)
 	})
 
 	it("keeps an orphaned partial upload private without relying on in-memory state", async () => {
@@ -835,6 +909,30 @@ describe("handleFileUpload streams the file to disk (#681)", () => {
 			}
 		},
 	)
+
+	it("removes staged bytes after a write error and never publishes the file", async () => {
+		const create = fs.createWriteStream
+		let writer: fs.WriteStream | undefined
+		vi.spyOn(fs, "createWriteStream").mockImplementationOnce((file) => {
+			writer = create(file)
+			return writer
+		})
+		const input = new Readable({ read() {} })
+		const done = send(uploadRequest(input))
+		input.push(Buffer.concat([partHead("disk-full.bin"), Buffer.alloc(1024)]))
+		try {
+			expect(await waitFor(() => (writer?.bytesWritten ?? 0) > 0, 3000)).toBe(
+				true,
+			)
+			writer?.destroy(new Error("disk full"))
+			const res = await done
+			expect(res.statusCode).toBe(400)
+			expect(res.json().error).toContain("disk full")
+			expect(fs.readdirSync(tempDir)).toEqual([])
+		} finally {
+			input.push(null)
+		}
+	})
 
 	it("answers 400 and cleans up when the file cannot be opened", async () => {
 		// Node refuses paths with a NUL byte synchronously in createWriteStream.

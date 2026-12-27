@@ -82,6 +82,11 @@ clients share the host's existing desktop session.
   upload files with a picker or drag-and-drop (up to 512 MB per file),
   and download files to the client. The file list updates when files
   are added or removed. Uploaded files remain until removed manually.
+  In-progress uploads use disk space in hidden `.rein-<uuid>.partial`
+  folders. Allow space for concurrent uploads. Before changing the shared
+  directory or switching to an older server, stop all writers and remove
+  or isolate any abandoned staging folders. Older servers can serve
+  unfinished files by path.
 
 ### Connecting and personalizing Rein
 
