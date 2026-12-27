@@ -516,10 +516,10 @@ describe("handleFileUpload streams the file to disk (#681)", () => {
 		return true
 	}
 
-	const hasPartialFile = () =>
-		fs
-			.readdirSync(tempDir)
-			.some((dir) => fs.readdirSync(path.join(tempDir, dir)).length > 0)
+	const staging = /^\.rein-[\da-f-]{36}\.partial$/
+	const partialFiles = () =>
+		fs.readdirSync(tempDir).filter((name) => staging.test(name))
+	const hasPartialFile = () => partialFiles().length > 0
 
 	beforeEach(() => {
 		tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "rein-upload-test-"))
@@ -610,7 +610,7 @@ describe("handleFileUpload streams the file to disk (#681)", () => {
 		expect(fs.readFileSync(res.json().path as string, "utf8")).toBe("x")
 	})
 
-	it("allows a configured root and completed filename that resemble staging directories", async () => {
+	it("allows a configured root named like a staging file", async () => {
 		const name = ".rein-11111111-1111-4111-8111-111111111111.partial"
 		const parent = tempDir
 		tempDir = path.join(parent, name)
@@ -618,7 +618,7 @@ describe("handleFileUpload streams the file to disk (#681)", () => {
 		try {
 			const res = await send(
 				uploadRequest(
-					Readable.from([partHead(name), Buffer.from("ok"), partTail]),
+					Readable.from([partHead("done.bin"), Buffer.from("ok"), partTail]),
 				),
 			)
 			expect(res.statusCode).toBe(200)
@@ -640,6 +640,69 @@ describe("handleFileUpload streams the file to disk (#681)", () => {
 			expect(download.statusCode).toBe(200)
 			await finished
 			expect(download.body).toBe("ok")
+		} finally {
+			tempDir = parent
+		}
+	})
+
+	it("rejects a file name reserved for unfinished uploads", async () => {
+		const name = ".rein-11111111-1111-4111-8111-111111111111.partial"
+		const res = await send(
+			uploadRequest(
+				Readable.from([partHead(name), Buffer.from("x"), partTail]),
+			),
+		)
+		expect(res.statusCode).toBe(400)
+		expect(res.json()).toEqual({ ok: false, error: "Invalid file name" })
+		expect(fs.readdirSync(tempDir)).toEqual([])
+	})
+
+	it("creates a missing upload folder when an upload starts", async () => {
+		const parent = tempDir
+		tempDir = path.join(parent, "missing", "uploads")
+		try {
+			const res = await send(
+				uploadRequest(
+					Readable.from([partHead("new.bin"), Buffer.from("ok"), partTail]),
+				),
+			)
+			expect(res.statusCode).toBe(200)
+			expect(fs.readFileSync(res.json().path as string, "utf8")).toBe("ok")
+		} finally {
+			tempDir = parent
+		}
+	})
+
+	it("keeps reading explicit paths when the upload folder is unavailable", async () => {
+		const parent = tempDir
+		const shared = path.join(parent, "elsewhere")
+		fs.mkdirSync(shared)
+		const file = path.join(shared, "readme.txt")
+		fs.writeFileSync(file, "hi")
+		tempDir = path.join(parent, "missing")
+		try {
+			const browse = new FakeResponse()
+			await handleFileBrowse(
+				loopbackRequest(`/api/files/browse?path=${encodeURIComponent(shared)}`),
+				asResponse(browse),
+			)
+			expect(browse.statusCode).toBe(200)
+			expect(
+				(browse.json().items as DirectoryItem[]).map((i) => i.name),
+			).toEqual(["readme.txt"])
+			const download = new FakeResponse()
+			const finished = new Promise<void>((resolve) =>
+				download.once("finish", resolve),
+			)
+			handleFileDownload(
+				loopbackRequest(`/api/files/download?path=${encodeURIComponent(file)}`),
+				asResponse(download),
+			)
+			expect(download.statusCode).toBe(200)
+			await finished
+			expect(download.body).toBe("hi")
+			// Reads never create the upload folder; only an upload does.
+			expect(fs.existsSync(tempDir)).toBe(false)
 		} finally {
 			tempDir = parent
 		}
@@ -692,8 +755,8 @@ describe("handleFileUpload streams the file to disk (#681)", () => {
 		stream.push(Buffer.alloc(1024, 1))
 		try {
 			expect(await waitFor(hasPartialFile, 3000)).toBe(true)
-			const [folder] = fs.readdirSync(tempDir)
-			const pending = path.join(tempDir, folder)
+			expect(fs.readdirSync(tempDir)).toEqual(partialFiles())
+			const file = path.join(tempDir, partialFiles()[0])
 			const listing = new FakeResponse()
 			await handleFileBrowse(
 				loopbackRequest("/api/files/browse"),
@@ -702,33 +765,16 @@ describe("handleFileUpload streams the file to disk (#681)", () => {
 			expect(listing.json().items).toEqual([])
 			const direct = new FakeResponse()
 			await handleFileBrowse(
-				loopbackRequest(
-					`/api/files/browse?path=${encodeURIComponent(pending)}`,
-				),
+				loopbackRequest(`/api/files/browse?path=${encodeURIComponent(file)}`),
 				asResponse(direct),
 			)
-			expect(direct.statusCode).toBe(404)
+			expect(direct.json().items).toEqual([])
 			const download = new FakeResponse()
-			const file = path.join(pending, "pending.bin")
 			handleFileDownload(
 				loopbackRequest(`/api/files/download?path=${encodeURIComponent(file)}`),
 				asResponse(download),
 			)
 			expect(download.statusCode).toBe(404)
-			const root = tempDir
-			try {
-				tempDir = path.dirname(root)
-				const moved = new FakeResponse()
-				handleFileDownload(
-					loopbackRequest(
-						`/api/files/download?path=${encodeURIComponent(file)}`,
-					),
-					asResponse(moved),
-				)
-				expect(moved.statusCode).toBe(404)
-			} finally {
-				tempDir = root
-			}
 		} finally {
 			stream.push(partTail)
 			stream.push(null)
@@ -739,53 +785,85 @@ describe("handleFileUpload streams the file to disk (#681)", () => {
 		expect(fs.statSync(res.json().path as string).size).toBe(1024)
 	})
 
-	it("checks the directory actually listed for a file link pointing out of staging", async () => {
-		const pending = path.join(
+	it("refuses a link that points at an unfinished upload", async () => {
+		const partial = path.join(
 			tempDir,
 			".rein-22222222-2222-4222-8222-222222222222.partial",
 		)
-		fs.mkdirSync(pending)
-		const link = path.join(pending, "link")
-		const outside = path.join(tempDir, "public")
-		fs.writeFileSync(outside, "done")
+		fs.writeFileSync(partial, "partial")
+		const link = path.join(tempDir, "innocent.bin")
 		// Windows may require privileges to create file symlinks.
 		if (process.platform === "win32") {
 			fs.writeFileSync(link, "")
 			const native = fs.realpathSync.native
 			vi.spyOn(fs.realpathSync, "native").mockImplementation((file) =>
-				native(file === link ? outside : file),
+				native(file === link ? partial : file),
 			)
 		} else {
-			fs.symlinkSync(outside, link)
+			fs.symlinkSync(partial, link)
 		}
 		const res = new FakeResponse()
-		await handleFileBrowse(
-			loopbackRequest(`/api/files/browse?path=${encodeURIComponent(link)}`),
+		handleFileDownload(
+			loopbackRequest(`/api/files/download?path=${encodeURIComponent(link)}`),
 			asResponse(res),
 		)
 		expect(res.statusCode).toBe(404)
 	})
 
-	it("keeps an orphaned partial upload private without relying on in-memory state", async () => {
-		const pending = path.join(
+	it("keeps an orphaned partial upload private in any folder after a restart", async () => {
+		// Left in a folder Rein no longer uses, e.g. the fallback after the
+		// configured folder becomes usable again. No in-memory state remains.
+		const oldRoot = fs.mkdtempSync(path.join(os.tmpdir(), "rein-old-root-"))
+		try {
+			const file = path.join(
+				oldRoot,
+				".rein-22222222-2222-4222-8222-222222222222.partial",
+			)
+			fs.writeFileSync(file, "partial")
+			const download = new FakeResponse()
+			handleFileDownload(
+				loopbackRequest(`/api/files/download?path=${encodeURIComponent(file)}`),
+				asResponse(download),
+			)
+			expect(download.statusCode).toBe(404)
+			for (const target of [oldRoot, file]) {
+				const browse = new FakeResponse()
+				await handleFileBrowse(
+					loopbackRequest(
+						`/api/files/browse?path=${encodeURIComponent(target)}`,
+					),
+					asResponse(browse),
+				)
+				expect(browse.statusCode).toBe(200)
+				expect(browse.json().items).toEqual([])
+			}
+		} finally {
+			fs.rmSync(oldRoot, { recursive: true, force: true })
+		}
+	})
+
+	it("leaves another upload's unfinished file alone", async () => {
+		const other = path.join(
 			tempDir,
-			".rein-22222222-2222-4222-8222-222222222222.partial",
+			".rein-33333333-3333-4333-8333-333333333333.partial",
 		)
-		fs.mkdirSync(pending)
-		const file = path.join(pending, "orphan.bin")
-		fs.writeFileSync(file, "partial")
-		const request = loopbackRequest(
-			`/api/files/download?path=${encodeURIComponent(file)}`,
+		fs.writeFileSync(other, "someone else's bytes")
+		const ok = await send(
+			uploadRequest(
+				Readable.from([partHead("mine.bin"), Buffer.from("x"), partTail]),
+			),
 		)
-		const download = new FakeResponse()
-		handleFileDownload(request, asResponse(download))
-		expect(download.statusCode).toBe(404)
-		const browse = new FakeResponse()
-		await handleFileBrowse(
-			loopbackRequest("/api/files/browse"),
-			asResponse(browse),
+		expect(ok.statusCode).toBe(200)
+		const bad = await send(
+			uploadRequest(
+				Readable.from([
+					partHead("bad.bin"),
+					Buffer.from(`x\r\n--${BOUNDARY}-`),
+				]),
+			),
 		)
-		expect(browse.json().items).toEqual([])
+		expect(bad.statusCode).toBe(400)
+		expect(fs.readFileSync(other, "utf8")).toBe("someone else's bytes")
 	})
 
 	it("cleans up if publishing the completed file fails", async () => {

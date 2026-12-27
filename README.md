@@ -83,10 +83,11 @@ clients share the host's existing desktop session.
   and download files to the client. The file list updates when files
   are added or removed. Uploaded files remain until removed manually.
   In-progress uploads use disk space in hidden `.rein-<uuid>.partial`
-  folders. Allow space for concurrent uploads. Before changing the shared
-  directory or switching to an older server, stop all writers and remove
-  or isolate any abandoned staging folders. Older servers can serve
-  unfinished files by path.
+  files in the shared directory. Allow space for concurrent uploads.
+  Rein never lists or serves these files, in any folder. If Rein stops
+  mid-upload, it does not delete them automatically, because another
+  running server may still be writing one; remove leftovers once no
+  upload is running. Older servers can serve unfinished files by path.
 
 ### Connecting and personalizing Rein
 

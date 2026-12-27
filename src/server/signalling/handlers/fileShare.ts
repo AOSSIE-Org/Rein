@@ -157,18 +157,14 @@ function broadcastFileEvent(event: unknown): void {
 // is held while looking for them.
 const MAX_PART_HEADER_BYTES = 64 * 1024
 
-// Only direct children of an upload root are staging directories. Resolve
-// both sides so aliases cannot reveal partial files left after a restart.
+// An unfinished upload is a hidden file whose own name marks it, so it stays
+// private in any folder, without the upload root or in-memory state. That
+// holds after a restart and after Rein switches between upload folders.
 const stagingName =
 	/^\.rein-[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}\.partial$/i
-const activeUploads = new Set<string>()
 
-function isPendingUpload(realDir: string, uploadDir: string): boolean {
-	const root = fs.realpathSync.native(uploadDir)
-	const [child] = path.relative(root, realDir).split(path.sep)
-	if (stagingName.test(child)) return true
-	// The upload folder can change while a request is in flight.
-	return activeUploads.has(realDir)
+function isPendingUpload(realFile: string): boolean {
+	return stagingName.test(path.basename(realFile))
 }
 
 function isPadding(byte: number): boolean {
@@ -240,8 +236,8 @@ function receiveUpload(
 		let size = 0
 		let ended = false
 		let settled = false
-		let targetDir: string | null = null
-		let realPending: string | undefined
+		let pendingPath: string | null = null
+		let publishDir: string | null = null
 		let upload: ReceivedUpload | null = null
 		let out: fs.WriteStream | null = null
 		let opening: Promise<void> = Promise.resolve()
@@ -264,9 +260,11 @@ function receiveUpload(
 				stream.destroy()
 				await closed
 			}
-			if (targetDir) {
-				await fs.promises.rm(targetDir, { recursive: true, force: true })
-				if (realPending) activeUploads.delete(realPending)
+			// Remove only this upload's own files. An unfinished file that fails to
+			// be removed stays hidden and is never served.
+			if (pendingPath) await fs.promises.rm(pendingPath, { force: true })
+			if (publishDir) {
+				await fs.promises.rm(publishDir, { recursive: true, force: true })
 			}
 		}
 
@@ -339,7 +337,7 @@ function receiveUpload(
 		}
 
 		const finish = () => {
-			if (!out || !upload || !targetDir) return
+			if (!out || !upload || !pendingPath) return
 			// The closing delimiter may end at EOF without a final CRLF.
 			if (!partDone) feedBody(out, Buffer.alloc(0), true)
 			if (!partDone) {
@@ -347,14 +345,22 @@ function receiveUpload(
 				return
 			}
 			const done = upload
-			const pending = targetDir
+			const pending = pendingPath
 			out.once("close", () => {
 				if (settled) return
 				settled = true
-				fs.promises.rename(pending, path.dirname(done.diskPath)).then(() => {
-					if (realPending) activeUploads.delete(realPending)
-					resolve({ ...done, size })
-				}, rejectAfterCleanup)
+				const dir = path.dirname(done.diskPath)
+				fs.promises
+					.mkdir(dir)
+					.then(() => {
+						publishDir = dir
+						return fs.promises.rename(pending, done.diskPath)
+					})
+					.then(() => {
+						pendingPath = null
+						publishDir = null
+						resolve({ ...done, size })
+					}, rejectAfterCleanup)
 			})
 			out.end()
 		}
@@ -392,25 +398,32 @@ function receiveUpload(
 
 			// Normalize Windows slashes and extract safe basename
 			const safeName = path.basename(name.replace(/\\/g, "/"))
-			if (!safeName || safeName === "." || safeName === "..") {
+			if (
+				!safeName ||
+				safeName === "." ||
+				safeName === ".." ||
+				safeName.includes("\0") ||
+				// Reserved for unfinished uploads, which are never served by path.
+				stagingName.test(safeName)
+			) {
 				fail(new InvalidFileNameError())
 				return
 			}
 
 			const id = randomUUID()
-			const dir = path.join(uploadDir, `.rein-${id}.partial`)
+			const partial = path.join(uploadDir, `.rein-${id}.partial`)
 			// Hold the rest of the body until the file is open.
 			req.pause()
+			// The upload folder is created here, on the upload path only.
 			opening = fs.promises
-				.mkdir(dir, { mode: 0o700 })
+				.mkdir(uploadDir, { recursive: true })
 				.then(() => {
-					targetDir = dir
 					if (settled) return
-					realPending = fs.realpathSync.native(dir)
-					activeUploads.add(realPending)
 					const diskPath = path.join(uploadDir, id, safeName)
 					upload = { id, name: safeName, mimeType, size: 0, diskPath }
-					const stream = fs.createWriteStream(path.join(dir, safeName))
+					// "wx" never opens an existing file, so it cannot be another upload's.
+					const stream = fs.createWriteStream(partial, { flags: "wx" })
+					pendingPath = partial
 					out = stream
 					stream.on("error", fail)
 					feedBody(stream, body)
@@ -517,24 +530,16 @@ export async function handleFileBrowse(
 	const reqPath = url.searchParams.get("path")
 	const sortBy = parseSortBy(url.searchParams.get("sortBy"))
 	const sortOrder = parseSortOrder(url.searchParams.get("sortOrder"))
-	const defaultDir = getUploadDir()
-
-	let targetPath = reqPath ? path.resolve(reqPath) : defaultDir
-
-	if (!fs.existsSync(targetPath)) {
-		targetPath = defaultDir
-	}
+	const requested = reqPath ? path.resolve(reqPath) : null
+	// Only fall back to the upload folder when no readable target was given.
+	let targetPath =
+		requested && fs.existsSync(requested) ? requested : getUploadDir()
 
 	try {
 		const stat = fs.statSync(targetPath)
 		if (!stat.isDirectory()) targetPath = path.dirname(targetPath)
-		const listingDir = fs.realpathSync.native(targetPath)
-		if (isPendingUpload(listingDir, defaultDir)) {
-			json(res, 404, { error: "Directory not found" })
-			return
-		}
 
-		const entries = await fs.promises.readdir(listingDir, {
+		const entries = await fs.promises.readdir(targetPath, {
 			withFileTypes: true,
 		})
 		const items: DirectoryItem[] = []
@@ -612,7 +617,7 @@ export function handleFileDownload(
 		try {
 			targetPath = fs.realpathSync.native(path.resolve(filePathParam))
 			stat = fs.statSync(targetPath)
-			if (isPendingUpload(path.dirname(targetPath), getUploadDir())) {
+			if (isPendingUpload(targetPath)) {
 				json(res, 404, { error: "File not found" })
 				return
 			}
