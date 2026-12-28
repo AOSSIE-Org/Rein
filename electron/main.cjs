@@ -1,6 +1,7 @@
 const { app, BrowserWindow, utilityProcess, dialog } = require('electron');
 const path = require('path');
 const http = require('http');
+const net = require('net');
 const fs = require('fs');
 
 let mainWindow;
@@ -39,6 +40,36 @@ const gotLock = app.requestSingleInstanceLock();
 if (!gotLock) {
   app.quit();
   process.exit(0);
+}
+
+// Windows lets two servers share a port on different addresses, so one free
+// address is not enough: every address localhost or the LAN can reach must be free.
+const PROBE_HOSTS = ['127.0.0.1', '::1', '0.0.0.0', '::'];
+
+function canListen(port, host) {
+  return new Promise((resolve) => {
+    const probe = net.createServer();
+    probe.once('error', (err) => {
+      // The host has no IPv6, so nothing can be using the port there
+      resolve(err.code === 'EADDRNOTAVAIL' || err.code === 'EAFNOSUPPORT');
+    });
+    probe.listen({ port, host, exclusive: true }, () => probe.close(() => resolve(true)));
+  });
+}
+
+async function isPortFree(port) {
+  for (const host of PROBE_HOSTS) {
+    if (!(await canListen(port, host))) return false;
+  }
+  return true;
+}
+
+async function findAvailablePort(startPort, isFree = isPortFree, maxAttempts = 20) {
+  const lastPort = Math.min(startPort + maxAttempts - 1, 65535);
+  for (let port = startPort; port <= lastPort; port++) {
+    if (await isFree(port)) return port;
+  }
+  throw new Error(`No free port found between ${startPort} and ${lastPort}`);
 }
 
 function waitForServer(url, timeoutMs = 30000, requestTimeoutMs = 3000) {
@@ -190,6 +221,11 @@ function createWindow() {
 app.whenReady().then(async () => {
   if (!getDevServerUrl()) {
     try {
+      const configuredPort = Number(serverPort);
+      serverPort = await findAvailablePort(configuredPort);
+      if (serverPort !== configuredPort) {
+        log(`Port ${configuredPort} is in use, using ${serverPort} instead`);
+      }
       await startServer();
     } catch (err) {
       process.stdout.write(`[FATAL] Server failed to start: ${err.message}\n`);
@@ -206,4 +242,10 @@ app.on('window-all-closed', () => {
   if (process.platform !== 'darwin') app.quit();
 });
 
-module.exports = { getDevServerUrl, resolveServerPath, resolveIconPath };
+module.exports = {
+  getDevServerUrl,
+  resolveServerPath,
+  resolveIconPath,
+  isPortFree,
+  findAvailablePort,
+};

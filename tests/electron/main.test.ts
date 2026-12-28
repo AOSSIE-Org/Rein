@@ -1,4 +1,5 @@
 import { createRequire } from "node:module"
+import net from "node:net"
 import path from "node:path"
 import { describe, expect, it, vi } from "vitest"
 
@@ -28,23 +29,34 @@ Module._load = function (request: string, parent: unknown, isMain: boolean) {
 	return origLoad.call(this, request, parent, isMain)
 }
 
-const { getDevServerUrl, resolveServerPath, resolveIconPath } =
-	require("../../electron/main.cjs") as {
-		getDevServerUrl: (
-			isPackaged?: boolean,
-			env?: Record<string, string | undefined>,
-		) => string | undefined
-		resolveServerPath: (
-			resourcesPath?: string,
-			baseDir?: string,
-			existsSyncFn?: (p: string) => boolean,
-		) => string
-		resolveIconPath: (
-			resourcesPath?: string,
-			baseDir?: string,
-			existsSyncFn?: (p: string) => boolean,
-		) => string | undefined
-	}
+const {
+	getDevServerUrl,
+	resolveServerPath,
+	resolveIconPath,
+	isPortFree,
+	findAvailablePort,
+} = require("../../electron/main.cjs") as {
+	getDevServerUrl: (
+		isPackaged?: boolean,
+		env?: Record<string, string | undefined>,
+	) => string | undefined
+	resolveServerPath: (
+		resourcesPath?: string,
+		baseDir?: string,
+		existsSyncFn?: (p: string) => boolean,
+	) => string
+	resolveIconPath: (
+		resourcesPath?: string,
+		baseDir?: string,
+		existsSyncFn?: (p: string) => boolean,
+	) => string | undefined
+	isPortFree: (port: number) => Promise<boolean>
+	findAvailablePort: (
+		startPort: number,
+		isFree?: (port: number) => Promise<boolean>,
+		maxAttempts?: number,
+	) => Promise<number>
+}
 
 Module._load = origLoad
 
@@ -108,4 +120,43 @@ describe("electron/main.cjs helpers", () => {
 		).toBeUndefined()
 		expect(getDevServerUrl(false, {})).toBeUndefined()
 	})
+
+	it("keeps the configured port when it is free", async () => {
+		await expect(findAvailablePort(3000, async () => true)).resolves.toBe(3000)
+	})
+
+	it("moves to the next free port when the configured one is in use", async () => {
+		await expect(
+			findAvailablePort(3000, async (port) => port > 3001),
+		).resolves.toBe(3002)
+	})
+
+	it("fails with a clear error when no port is free", async () => {
+		await expect(findAvailablePort(3000, async () => false, 3)).rejects.toThrow(
+			"No free port found between 3000 and 3002",
+		)
+	})
+
+	it("never goes past the last valid port", async () => {
+		await expect(findAvailablePort(65534, async () => false)).rejects.toThrow(
+			"No free port found between 65534 and 65535",
+		)
+	})
+
+	it.each([undefined, "0.0.0.0", "127.0.0.1"])(
+		"detects a port used by a server listening on %s",
+		async (host) => {
+			const other = net.createServer()
+			await new Promise<void>((resolve) =>
+				other.listen({ port: 0, host }, resolve),
+			)
+			const { port } = other.address() as net.AddressInfo
+			try {
+				await expect(isPortFree(port)).resolves.toBe(false)
+			} finally {
+				await new Promise((resolve) => other.close(resolve))
+			}
+			await expect(isPortFree(port)).resolves.toBe(true)
+		},
+	)
 })

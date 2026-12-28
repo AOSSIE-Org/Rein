@@ -2,9 +2,15 @@ import { createServer } from "node:http"
 import net from "node:net"
 import { afterEach, describe, expect, it, vi } from "vitest"
 import { attachSignalingRoutes } from "@/server/signalling/server.ts"
+import { loadServerConfig, saveServerConfig } from "@/utils/configHelper.ts"
 
 vi.mock("@/server/signalling/server.ts", () => ({
 	attachSignalingRoutes: vi.fn(),
+}))
+
+vi.mock("@/utils/configHelper.ts", () => ({
+	loadServerConfig: vi.fn(() => ({ frontendPort: 3000 })),
+	saveServerConfig: vi.fn(),
 }))
 
 describe("Nitro signaling initialization", () => {
@@ -46,5 +52,42 @@ describe("Nitro signaling initialization", () => {
 		expect(listen).toHaveBeenCalledExactlyOnceWith(options, ready)
 		expect(listen.mock.contexts[0]).toBe(server)
 		expect(net.Server.prototype.listen).toBe(listen)
+	})
+
+	async function listenOnFreePort() {
+		const { default: initialize } = await import("@/server/nitro-plugin.ts")
+		initialize({})
+		const server = createServer()
+		await new Promise<void>((resolve) =>
+			server.listen({ port: 0, host: "127.0.0.1" }, resolve),
+		)
+		const { port } = server.address() as net.AddressInfo
+		await new Promise((resolve) => server.close(resolve))
+		return port
+	}
+
+	it("saves the real port to config once the server is listening", async () => {
+		const port = await listenOnFreePort()
+		expect(saveServerConfig).toHaveBeenCalledExactlyOnceWith({
+			frontendPort: port,
+		})
+	})
+
+	it("does not rewrite config when the port already matches", async () => {
+		vi.spyOn(net.Server.prototype, "address").mockReturnValue({
+			port: 3000,
+			address: "127.0.0.1",
+			family: "IPv4",
+		})
+		await listenOnFreePort()
+		expect(loadServerConfig).toHaveBeenCalled()
+		expect(saveServerConfig).not.toHaveBeenCalled()
+	})
+
+	it("keeps the server running when config cannot be saved", async () => {
+		vi.mocked(saveServerConfig).mockImplementationOnce(() => {
+			throw new Error("read-only")
+		})
+		await expect(listenOnFreePort()).resolves.toBeGreaterThan(0)
 	})
 })

@@ -332,6 +332,8 @@ networking.firewall = {
 };
 ```
 
+If port `3000` is already in use, the desktop app starts on the next free port and saves it to its config. Allow the port shown under **Settings → Server** instead.
+
 Port `5004/UDP` is an internal loopback relay between GStreamer and Rein and must not be exposed.
 
 ### 2. Connect Through a Browser
