@@ -311,6 +311,8 @@ export const i18n = {
 			holdDelayDesc: "Wait time before holding starts repeating slides",
 			repeatInterval: "Repeat Interval",
 			repeatIntervalDesc: "Time between repeated slide presses while holding",
+			mediaPauseUnsupported:
+				"Presentation Mode is unavailable because the host does not support pausing audio and video.",
 		},
 	},
 } as const

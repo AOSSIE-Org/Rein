@@ -149,7 +149,12 @@ describe("RTC signaling HTTP handlers", () => {
 	it("forwards offer credentials and returns a session description", async () => {
 		const manager = managerStub()
 		const offer = { type: "offer", sdp: "v=0" }
-		manager.handleOffer.mockResolvedValue({ ok: true, sessionId: "s1", offer })
+		manager.handleOffer.mockResolvedValue({
+			ok: true,
+			sessionId: "s1",
+			offer,
+			supportsMediaPause: true,
+		})
 		const response = new FakeResponse()
 
 		handleOffer(
@@ -160,7 +165,7 @@ describe("RTC signaling HTTP handlers", () => {
 
 		expect(await readResponse(response)).toEqual({
 			status: 200,
-			body: { sessionId: "s1", offer },
+			body: { sessionId: "s1", offer, supportsMediaPause: true },
 		})
 		expect(manager.handleOffer).toHaveBeenCalledWith(
 			"192.0.2.10",

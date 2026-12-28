@@ -174,7 +174,10 @@ describe("WebRTCManager handshake watchdog", () => {
 	})
 
 	it("keeps a session that connects before the timeout and clears the timer", async () => {
-		const { peer } = await openSession(manager)
+		const offer = await manager.handleOffer("127.0.0.1", undefined, null)
+		if (!offer.ok) throw new Error("offer was rejected")
+		expect(offer.supportsMediaPause).toBe(true)
+		const peer = peers.at(-1) as FakePeer
 
 		peer.connect()
 		expect(vi.getTimerCount()).toBe(0)

@@ -100,6 +100,9 @@ export function useWebRtcStream({
 	const [connecting, setConnecting] = useState(false)
 	const [reconnectAttempt, setReconnectAttempt] = useState(0)
 	const [activeSessionId, setActiveSessionId] = useState<string | null>(null)
+	const [mediaPauseSupported, setMediaPauseSupported] = useState<
+		boolean | null
+	>(null)
 
 	const {
 		registerDataChannel,
@@ -147,6 +150,7 @@ export function useWebRtcStream({
 
 	const cleanup = useCallback(() => {
 		setActiveSessionId(null)
+		setMediaPauseSupported(null)
 		unregisterDataChannels()
 		if (iceSseRef.current) {
 			iceSseRef.current.close()
@@ -454,9 +458,14 @@ export function useWebRtcStream({
 		;(async () => {
 			try {
 				// Step 1: request an offer from the server
-				const { sessionId: sid, offer } = await signalingPost<{
+				const {
+					sessionId: sid,
+					offer,
+					supportsMediaPause,
+				} = await signalingPost<{
 					sessionId: string
 					offer: RTCSessionDescriptionInit
+					supportsMediaPause?: boolean
 				}>("/api/rtc/offer", token, {})
 
 				if (isDisposed || isRetryingRef.current || terminalErrorRef.current) {
@@ -467,6 +476,7 @@ export function useWebRtcStream({
 				sessionId = sid
 				sessionIdRef.current = sid
 				setActiveSessionId(sid)
+				setMediaPauseSupported(supportsMediaPause === true)
 
 				// Step 2: open the session SSE channel (ICE + errors)
 				openSessionSse(sid)
@@ -631,5 +641,6 @@ export function useWebRtcStream({
 		reconnect,
 		sendInputEvent,
 		activeSessionId,
+		mediaPauseSupported,
 	}
 }

@@ -2,7 +2,12 @@ import { BufferBar } from "@/components/Trackpad/Buffer"
 import type { ModifierState } from "@/types"
 import { createFileRoute } from "@tanstack/react-router"
 import { useRef, useState, useEffect, useCallback, useMemo } from "react"
-import { ChevronLeft, ChevronRight, Keyboard } from "lucide-react"
+import {
+	AlertTriangle,
+	ChevronLeft,
+	ChevronRight,
+	Keyboard,
+} from "lucide-react"
 import {
 	PresentationOverlay,
 	type PresentationSlotMap,
@@ -76,6 +81,9 @@ function TrackpadPage() {
 	const [presentationMode, setPresentationMode] = useState(false)
 	const [noKeyboardToast, setNoKeyboardToast] = useState(false)
 	const toastTimeoutRef = useRef<NodeJS.Timeout | null>(null)
+	const [mediaPauseUnsupportedToast, setMediaPauseUnsupportedToast] =
+		useState(false)
+	const unsupportedToastTimeoutRef = useRef<NodeJS.Timeout | null>(null)
 	const mediaPausedRef = useRef(false)
 
 	const [mirrorPaused, setMirrorPaused] = useState<boolean>(
@@ -161,6 +169,7 @@ function TrackpadPage() {
 		connecting,
 		reconnect,
 		activeSessionId,
+		mediaPauseSupported,
 	} = useWebRtcStream({
 		token,
 		mediaPaused: presentationMode,
@@ -185,19 +194,41 @@ function TrackpadPage() {
 		[send],
 	)
 
-	// Gate per-session RTP forwarding only while Presentation Mode is active.
+	const showMediaPauseUnsupportedToast = useCallback(() => {
+		setMediaPauseUnsupportedToast(true)
+		if (unsupportedToastTimeoutRef.current) {
+			clearTimeout(unsupportedToastTimeoutRef.current)
+		}
+		unsupportedToastTimeoutRef.current = setTimeout(() => {
+			setMediaPauseUnsupportedToast(false)
+		}, 4000)
+	}, [])
+
+	useEffect(() => {
+		return () => {
+			if (unsupportedToastTimeoutRef.current) {
+				clearTimeout(unsupportedToastTimeoutRef.current)
+			}
+		}
+	}, [])
+
+	// Gate per-session RTP forwarding only while Presentation Mode is active
+	// and the connected host advertises media-pause support.
 	useEffect(() => {
 		if (status !== "connected") return
 		if (presentationMode) {
+			if (mediaPauseSupported !== true) return
 			mediaPausedRef.current = true
 			broadcastMessage({ type: "media", paused: true })
 			return
 		}
 		if (mediaPausedRef.current) {
 			mediaPausedRef.current = false
-			broadcastMessage({ type: "media", paused: false })
+			if (mediaPauseSupported === true) {
+				broadcastMessage({ type: "media", paused: false })
+			}
 		}
-	}, [presentationMode, status, broadcastMessage])
+	}, [presentationMode, status, mediaPauseSupported, broadcastMessage])
 
 	useEffect(() => {
 		return () => {
@@ -229,7 +260,53 @@ function TrackpadPage() {
 	)
 
 	const gesture = useTrackpadGesture(broadcastMessage, scrollMode)
-	const { isTracking, handlers } = gesture
+	const { isTracking, cancelGesture, handlers } = gesture
+
+	// Switching surfaces (trackpad <-> presentation overlay) or showing a
+	// blocking error unmounts the active touch target, so release any drag.
+	const touchSurfaceKey =
+		error && errorHandle
+			? "error"
+			: presentationMode
+				? "presentation"
+				: "trackpad"
+	const prevTouchSurfaceRef = useRef(touchSurfaceKey)
+	useEffect(() => {
+		if (prevTouchSurfaceRef.current !== touchSurfaceKey) {
+			prevTouchSurfaceRef.current = touchSurfaceKey
+			cancelGesture()
+		}
+	}, [touchSurfaceKey, cancelGesture])
+
+	// Exit Presentation Mode if a reconnect hits a server without media pause
+	// support so host audio/video cannot keep streaming behind the overlay.
+	useEffect(() => {
+		if (presentationMode && mediaPauseSupported === false) {
+			cancelGesture()
+			mediaPausedRef.current = false
+			setPresentationMode(false)
+			showMediaPauseUnsupportedToast()
+		}
+	}, [
+		presentationMode,
+		mediaPauseSupported,
+		cancelGesture,
+		showMediaPauseUnsupportedToast,
+	])
+
+	const togglePresentationMode = useCallback(() => {
+		if (!presentationMode && mediaPauseSupported === false) {
+			showMediaPauseUnsupportedToast()
+			return
+		}
+		cancelGesture()
+		setPresentationMode((prev) => !prev)
+	}, [
+		presentationMode,
+		mediaPauseSupported,
+		cancelGesture,
+		showMediaPauseUnsupportedToast,
+	])
 
 	const mouseInput = useMouseInput(broadcastMessage, !presentationMode)
 	const {
@@ -566,7 +643,7 @@ function TrackpadPage() {
 							keyboardOpen={keyboardOpen}
 							extraKeysVisible={extraKeysVisible}
 							presentationMode={presentationMode}
-							onTogglePresentation={() => setPresentationMode((prev) => !prev)}
+							onTogglePresentation={togglePresentationMode}
 							onToggleScroll={() => setScrollMode(!scrollMode)}
 							onLeftClick={() => handleClick("left")}
 							onRightClick={() => handleClick("right")}
@@ -609,9 +686,7 @@ function TrackpadPage() {
 								keyboardOpen={keyboardOpen}
 								extraKeysVisible={extraKeysVisible}
 								presentationMode={presentationMode}
-								onTogglePresentation={() =>
-									setPresentationMode((prev) => !prev)
-								}
+								onTogglePresentation={togglePresentationMode}
 								onToggleScroll={() => setScrollMode(!scrollMode)}
 								onLeftClick={() => handleClick("left")}
 								onRightClick={() => handleClick("right")}
@@ -645,6 +720,19 @@ function TrackpadPage() {
 					<Keyboard size={16} className="text-warning shrink-0" />
 					<span className="font-medium">
 						{t("settings", "noOnscreenKeyboard")}
+					</span>
+				</div>
+			)}
+
+			{mediaPauseUnsupportedToast && (
+				<div
+					role="status"
+					aria-live="polite"
+					className="fixed bottom-16 left-1/2 -translate-x-1/2 z-50 flex items-center gap-2 bg-base-100/95 backdrop-blur-md px-4 py-2.5 rounded-full border border-base-300 shadow-2xl text-xs md:text-sm text-base-content pointer-events-none transition-all duration-300 animate-in fade-in slide-in-from-bottom-3 max-w-[90vw]"
+				>
+					<AlertTriangle size={16} className="text-warning shrink-0" />
+					<span className="font-medium">
+						{t("presentation", "mediaPauseUnsupported")}
 					</span>
 				</div>
 			)}

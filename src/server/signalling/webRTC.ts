@@ -84,7 +84,12 @@ export class WebRTCManager {
 		authHeader: string | undefined,
 		queryToken: string | null,
 	): Promise<
-		| { ok: true; sessionId: string; offer: RTCSessionDescriptionInit }
+		| {
+				ok: true
+				sessionId: string
+				offer: RTCSessionDescriptionInit
+				supportsMediaPause?: boolean
+		  }
 		| { ok: false; status: number; error: string }
 	> {
 		if (!isAuthorized(remoteAddress, authHeader, queryToken)) {
@@ -322,7 +327,12 @@ export class WebRTCManager {
 			const offer = await pc.createOffer()
 			await pc.setLocalDescription(offer)
 			logger.info(`Session created, offer sent: ${sessionId}`)
-			return { ok: true, sessionId, offer: offer as RTCSessionDescriptionInit }
+			return {
+				ok: true,
+				sessionId,
+				offer: offer as RTCSessionDescriptionInit,
+				supportsMediaPause: true,
+			}
 		} catch (err) {
 			logger.error(`Failed to create offer [${sessionId}]: ${String(err)}`)
 			if (handshakeTimer) {

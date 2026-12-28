@@ -354,4 +354,46 @@ describe("useWebRtcStream cleanup lifecycle", () => {
 		})
 		expect(lastCreatedPc).not.toBe(pc1)
 	})
+
+	it("reports mediaPauseSupported based on offer response and resets on reconnect", async () => {
+		let offerCalls = 0
+		const fetchMock = vi.fn().mockImplementation(async (path: string) => {
+			if (path === "/api/rtc/offer") {
+				offerCalls += 1
+				return Response.json(
+					offerCalls === 1
+						? {
+								sessionId: "s-new",
+								offer: { type: "offer", sdp: "mock-sdp" },
+								supportsMediaPause: true,
+							}
+						: {
+								sessionId: "s-old",
+								offer: { type: "offer", sdp: "mock-sdp" },
+							},
+				)
+			}
+			return Response.json({ ok: true })
+		})
+		vi.stubGlobal("fetch", fetchMock)
+
+		const { result } = renderHook(() =>
+			useWebRtcStream({ token: "test-token", mediaPaused: true }),
+		)
+
+		expect(result.current.mediaPauseSupported).toBeNull()
+
+		await vi.waitFor(() => {
+			expect(result.current.mediaPauseSupported).toBe(true)
+		})
+
+		act(() => {
+			result.current.reconnect()
+		})
+		expect(result.current.mediaPauseSupported).toBeNull()
+
+		await vi.waitFor(() => {
+			expect(result.current.mediaPauseSupported).toBe(false)
+		})
+	})
 })

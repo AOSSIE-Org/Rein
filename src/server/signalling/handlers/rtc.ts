@@ -39,6 +39,7 @@ export function handleOffer(
 				json(res, 200, {
 					sessionId: result.sessionId,
 					offer: result.offer,
+					...(result.supportsMediaPause ? { supportsMediaPause: true } : {}),
 				})
 			}
 		})
