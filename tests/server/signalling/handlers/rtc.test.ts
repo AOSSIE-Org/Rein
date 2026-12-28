@@ -174,6 +174,41 @@ describe("RTC signaling HTTP handlers", () => {
 		)
 	})
 
+	it("forwards mediaPaused from the offer request body", async () => {
+		const manager = managerStub()
+		const offer = { type: "offer", sdp: "v=0" }
+		manager.handleOffer.mockResolvedValue({
+			ok: true,
+			sessionId: "s2",
+			offer,
+			supportsMediaPause: true,
+		})
+		const body = JSON.stringify({ mediaPaused: true })
+		const req = Object.assign(makeRequest("/api/rtc/offer", body), {
+			headers: {
+				host: "localhost",
+				authorization: "Bearer access-token",
+				"content-length": String(Buffer.byteLength(body)),
+			},
+		})
+		const response = new FakeResponse()
+
+		handleOffer(req, response as unknown as ServerResponse, {
+			webrtcManager: asManager(manager),
+		})
+
+		expect(await readResponse(response)).toEqual({
+			status: 200,
+			body: { sessionId: "s2", offer, supportsMediaPause: true },
+		})
+		expect(manager.handleOffer).toHaveBeenCalledWith(
+			"192.0.2.10",
+			"Bearer access-token",
+			null,
+			true,
+		)
+	})
+
 	it("returns 500 when an offer handler unexpectedly rejects", async () => {
 		const manager = managerStub()
 		manager.handleOffer.mockRejectedValue(new Error("unexpected"))

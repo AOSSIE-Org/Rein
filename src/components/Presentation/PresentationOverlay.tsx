@@ -152,6 +152,31 @@ export function PresentationOverlay({
 		}
 	}, [disabled])
 
+	// End an active hold if setPointerCapture failed and release happens outside the root.
+	useEffect(() => {
+		if (viewState.state !== "ARC_PRESSED") return
+		const onPointerUp = (e: PointerEvent) => {
+			controllerRef.current?.handlePointerUp({
+				pointerId: e.pointerId,
+				clientX: e.clientX,
+				clientY: e.clientY,
+			})
+		}
+		const onPointerCancel = (e: PointerEvent) => {
+			controllerRef.current?.handlePointerCancel({
+				pointerId: e.pointerId,
+				clientX: e.clientX,
+				clientY: e.clientY,
+			})
+		}
+		document.addEventListener("pointerup", onPointerUp)
+		document.addEventListener("pointercancel", onPointerCancel)
+		return () => {
+			document.removeEventListener("pointerup", onPointerUp)
+			document.removeEventListener("pointercancel", onPointerCancel)
+		}
+	}, [viewState.state])
+
 	const handlePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
 		if (disabled) return
 		const claimed = controllerRef.current?.handlePointerDown({

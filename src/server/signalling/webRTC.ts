@@ -83,6 +83,7 @@ export class WebRTCManager {
 		remoteAddress: string | undefined,
 		authHeader: string | undefined,
 		queryToken: string | null,
+		initialMediaPaused = false,
 	): Promise<
 		| {
 				ok: true
@@ -204,7 +205,7 @@ export class WebRTCManager {
 					return
 				}
 				if (parsed.type === "media" && typeof parsed.paused === "boolean") {
-					if (session) {
+					if (session && session.mediaPaused !== parsed.paused) {
 						session.mediaPaused = parsed.paused
 						logger.info(
 							`Media ${parsed.paused ? "paused" : "resumed"} for session: ${sessionId}`,
@@ -238,7 +239,7 @@ export class WebRTCManager {
 			sessionSseRes: null,
 			pendingEvents: [],
 			createdAt: Date.now(),
-			mediaPaused: false,
+			mediaPaused: initialMediaPaused === true,
 		}
 		this.clients.set(sessionId, session)
 

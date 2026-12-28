@@ -323,7 +323,6 @@ export const useTrackpadGesture = (
 	}
 
 	const cancelGesture = useCallback(() => {
-		const hadTouches = ongoingTouches.current.size > 0
 		ongoingTouches.current.clear()
 		moved.current = false
 		releasedCount.current = 0
@@ -341,9 +340,7 @@ export const useTrackpadGesture = (
 		const wasDragging = dragging.current
 		dragging.current = false
 
-		if (hadTouches || wasDragging || hadPendingDragTimeout) {
-			setIsTracking(false)
-		}
+		setIsTracking(false)
 		if (wasDragging || hadPendingDragTimeout) {
 			sendRef.current({ type: "click", button: "left", press: false })
 		}

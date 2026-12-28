@@ -211,4 +211,25 @@ describe("WebRTCManager handshake watchdog", () => {
 			expect(logger.warn).not.toHaveBeenCalled()
 		},
 	)
+
+	it("initializes mediaPaused from handleOffer and only logs on state transitions", async () => {
+		const offer = await manager.handleOffer("127.0.0.1", undefined, null, true)
+		if (!offer.ok) throw new Error("offer was rejected")
+		const clients = (
+			manager as unknown as { clients: Map<string, ClientSession> }
+		).clients
+		const session = clients.get(offer.sessionId)
+		expect(session?.mediaPaused).toBe(true)
+
+		logger.info.mockClear()
+		const dc = session?.dcOrdered as unknown as {
+			onMessage: { execute(msg: string): void }
+		}
+		dc.onMessage.execute(JSON.stringify({ type: "media", paused: true }))
+		expect(logger.info).not.toHaveBeenCalled()
+
+		dc.onMessage.execute(JSON.stringify({ type: "media", paused: false }))
+		expect(session?.mediaPaused).toBe(false)
+		expect(logger.info).toHaveBeenCalledTimes(1)
+	})
 })

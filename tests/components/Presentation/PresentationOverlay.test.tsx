@@ -58,4 +58,51 @@ describe("PresentationOverlay", () => {
 
 		unmount()
 	})
+
+	it("ends an active hold on document pointerup when setPointerCapture fails", () => {
+		vi.useFakeTimers()
+		const nextTrigger = vi.fn()
+		const slots: PresentationSlotMap = {
+			west: null,
+			east: { id: "next", label: "Next", trigger: nextTrigger },
+		}
+
+		render(
+			<PresentationOverlay
+				slots={slots}
+				centerHandlers={{}}
+				holdDelayMs={100}
+				repeatIntervalMs={50}
+			/>,
+		)
+
+		const root = screen.getByTestId("presentation-radial-controller")
+		vi.spyOn(root, "getBoundingClientRect").mockReturnValue({
+			left: 0,
+			top: 0,
+			right: 320,
+			bottom: 320,
+			width: 320,
+			height: 320,
+			x: 0,
+			y: 0,
+			toJSON: () => ({}),
+		})
+		Object.defineProperty(root, "setPointerCapture", {
+			value: () => {
+				throw new Error("capture failed")
+			},
+		})
+
+		fireEvent.pointerDown(root, { pointerId: 7, clientX: 280, clientY: 160 })
+		expect(nextTrigger).toHaveBeenCalledTimes(1)
+		expect(root.getAttribute("data-fsm-state")).toBe("ARC_PRESSED")
+
+		fireEvent.pointerUp(document, { pointerId: 7, clientX: 10, clientY: 10 })
+		expect(root.getAttribute("data-fsm-state")).toBe("IDLE")
+
+		vi.advanceTimersByTime(500)
+		expect(nextTrigger).toHaveBeenCalledTimes(1)
+		vi.useRealTimers()
+	})
 })

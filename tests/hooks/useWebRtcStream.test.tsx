@@ -386,6 +386,12 @@ describe("useWebRtcStream cleanup lifecycle", () => {
 		await vi.waitFor(() => {
 			expect(result.current.mediaPauseSupported).toBe(true)
 		})
+		expect(fetchMock).toHaveBeenCalledWith(
+			"/api/rtc/offer",
+			expect.objectContaining({
+				body: JSON.stringify({ mediaPaused: true }),
+			}),
+		)
 
 		act(() => {
 			result.current.reconnect()

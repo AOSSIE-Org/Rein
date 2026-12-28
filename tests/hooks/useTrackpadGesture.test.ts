@@ -146,6 +146,27 @@ describe("useTrackpadGesture cancelGesture", () => {
 		})
 	})
 
+	it("clears tracking when the active touch is cancelled", () => {
+		const send = vi.fn()
+		const { result } = renderHook(() => useTrackpadGesture(send, false))
+
+		act(() => {
+			result.current.handlers.onTouchStart(
+				makeTouchEvent([{ identifier: 1 }], 100),
+			)
+		})
+		expect(result.current.isTracking).toBe(true)
+
+		act(() => {
+			result.current.handlers.onTouchCancel(
+				makeTouchEvent([{ identifier: 1 }], 120),
+			)
+		})
+
+		expect(result.current.isTracking).toBe(false)
+		expect(send).not.toHaveBeenCalled()
+	})
+
 	it("releases an active drag on unmount", () => {
 		vi.useFakeTimers()
 		const send = vi.fn()
