@@ -225,6 +225,20 @@ export const useTrackpadGesture = (
 			tracked.timeStamp = e.timeStamp
 		}
 
+		if (
+			!moved.current &&
+			!scrollMode &&
+			touchCount === 2 &&
+			pinchStartDist.current !== null &&
+			movedTouchesCount > 0
+		) {
+			const activeTouches = Array.from(ongoingTouches.current.values())
+			const dist = getTouchDistance(activeTouches[0], activeTouches[1])
+			if (Math.abs(dist - pinchStartDist.current) > PINCH_THRESHOLD) {
+				moved.current = true
+			}
+		}
+
 		// Normalize movement by number of touches that actually moved to prevent sensitivity doubling
 		if (moved.current && movedTouchesCount > 0) {
 			processMovement(sumX / movedTouchesCount, sumY / movedTouchesCount)
@@ -241,8 +255,15 @@ export const useTrackpadGesture = (
 			}
 		}
 
-		if (ongoingTouches.current.size < 2) {
+		if (ongoingTouches.current.size === 2) {
+			const activeTouches = Array.from(ongoingTouches.current.values())
+			const dist = getTouchDistance(activeTouches[0], activeTouches[1])
+			lastPinchDist.current = dist
+			pinchStartDist.current = dist
+			pinching.current = false
+		} else if (ongoingTouches.current.size < 2) {
 			lastPinchDist.current = null
+			// Cleared defensively; reassigned when a second touch lands in handleTouchStart
 			pinchStartDist.current = null
 			pinching.current = false
 		}
@@ -352,8 +373,15 @@ export const useTrackpadGesture = (
 				clearTimeout(draggingTimeout.current)
 				draggingTimeout.current = null
 			}
+		} else if (ongoingTouches.current.size === 2) {
+			const activeTouches = Array.from(ongoingTouches.current.values())
+			const dist = getTouchDistance(activeTouches[0], activeTouches[1])
+			lastPinchDist.current = dist
+			pinchStartDist.current = dist
+			pinching.current = false
 		} else if (ongoingTouches.current.size < 2) {
 			lastPinchDist.current = null
+			// Cleared defensively; reassigned when a second touch lands in handleTouchStart
 			pinchStartDist.current = null
 			pinching.current = false
 		}

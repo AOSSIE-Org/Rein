@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
-import { act, renderHook } from "@testing-library/react"
+import { act, cleanup, renderHook } from "@testing-library/react"
 import type React from "react"
-import { describe, expect, it, vi } from "vitest"
+import { afterEach, describe, expect, it, vi } from "vitest"
 import { useTrackpadGesture } from "@/hooks/useTrackpadGesture"
 
 interface SentMessage {
@@ -49,6 +49,8 @@ function makeTouchEvent(
 }
 
 describe("useTrackpadGesture", () => {
+	afterEach(cleanup)
+
 	it("triggers zoom on a slow pinch once cumulative distance exceeds 10px", () => {
 		const send = vi.fn<(msg: unknown) => void>()
 		const { result } = renderHook(() => useTrackpadGesture(send, false))
@@ -97,8 +99,9 @@ describe("useTrackpadGesture", () => {
 		const scrollCalls = messages.filter((msg) => msg.type === "scroll")
 		const zoomCalls = messages.filter((msg) => msg.type === "zoom")
 		expect(scrollCalls).toHaveLength(3)
-		expect(zoomCalls).toHaveLength(8)
-		expect(zoomCalls[0]).toEqual({ type: "zoom", delta: 4 })
+		expect(zoomCalls).toEqual(
+			Array.from({ length: 8 }, () => ({ type: "zoom", delta: 4 })),
+		)
 	})
 
 	it("triggers zoom on a slow pinch inward once cumulative distance exceeds 10px", () => {
@@ -139,8 +142,9 @@ describe("useTrackpadGesture", () => {
 		}
 
 		const zoomCalls = getSentMessages(send).filter((msg) => msg.type === "zoom")
-		expect(zoomCalls).toHaveLength(2)
-		expect(zoomCalls[0]).toEqual({ type: "zoom", delta: -4 })
+		expect(zoomCalls).toEqual(
+			Array.from({ length: 2 }, () => ({ type: "zoom", delta: -4 })),
+		)
 	})
 
 	it("resets pinchStartDist when touches drop below two or are cancelled", () => {
@@ -283,5 +287,105 @@ describe("useTrackpadGesture", () => {
 			{ type: "click", button: "right", press: true },
 			{ type: "click", button: "right", press: false },
 		])
+	})
+
+	it("resets pinch baseline on 3-to-2 transition so moving the remaining pair scrolls", () => {
+		const send = vi.fn<(msg: unknown) => void>()
+		const { result } = renderHook(() => useTrackpadGesture(send, false))
+
+		// 1. Place two fingers 100px apart (baseline = 100)
+		act(() => {
+			result.current.handlers.onTouchStart(
+				makeTouchEvent(
+					[
+						{ identifier: 0, pageX: 100, pageY: 100 },
+						{ identifier: 1, pageX: 200, pageY: 100 },
+					],
+					0,
+				),
+			)
+		})
+
+		// 2. Add a 3rd finger 111px from finger 0
+		act(() => {
+			result.current.handlers.onTouchStart(
+				makeTouchEvent([{ identifier: 2, pageX: 211, pageY: 100 }], 16),
+			)
+		})
+
+		// 3. Lift finger 1 -> remaining pair (0 & 2) is 111px apart (11px from old 100px baseline)
+		act(() => {
+			result.current.handlers.onTouchEnd(
+				makeTouchEvent([{ identifier: 1, pageX: 200, pageY: 100 }], 32),
+			)
+		})
+
+		// 4. Move the remaining pair down together keeping 111px spacing
+		act(() => {
+			result.current.handlers.onTouchMove(
+				makeTouchEvent(
+					[
+						{ identifier: 0, pageX: 100, pageY: 120 },
+						{ identifier: 2, pageX: 211, pageY: 120 },
+					],
+					48,
+				),
+			)
+		})
+
+		const messages = getSentMessages(send)
+		expect(messages.filter((msg) => msg.type === "zoom")).toEqual([])
+		expect(messages.filter((msg) => msg.type === "scroll")).toHaveLength(1)
+	})
+
+	it("triggers zoom and suppresses right-click when two fingers spread past 10px before 15px per finger", () => {
+		const send = vi.fn<(msg: unknown) => void>()
+		const { result } = renderHook(() => useTrackpadGesture(send, false))
+
+		// 1. Place two fingers 100px apart
+		act(() => {
+			result.current.handlers.onTouchStart(
+				makeTouchEvent(
+					[
+						{ identifier: 0, pageX: 100, pageY: 100 },
+						{ identifier: 1, pageX: 200, pageY: 100 },
+					],
+					0,
+				),
+			)
+		})
+
+		// 2. Move each finger 6px outward within 250ms (12px spread > PINCH_THRESHOLD 10px,
+		//    but each finger < TOUCH_MOVE_THRESHOLD[1] 15px)
+		act(() => {
+			result.current.handlers.onTouchMove(
+				makeTouchEvent(
+					[
+						{ identifier: 0, pageX: 94, pageY: 100 },
+						{ identifier: 1, pageX: 206, pageY: 100 },
+					],
+					50,
+				),
+			)
+		})
+
+		// 3. Lift both fingers before 250ms elapses
+		act(() => {
+			result.current.handlers.onTouchEnd(
+				makeTouchEvent(
+					[
+						{ identifier: 0, pageX: 94, pageY: 100 },
+						{ identifier: 1, pageX: 206, pageY: 100 },
+					],
+					100,
+				),
+			)
+		})
+
+		const messages = getSentMessages(send)
+		expect(messages.filter((msg) => msg.type === "zoom")).toEqual([
+			{ type: "zoom", delta: 12 },
+		])
+		expect(messages.filter((msg) => msg.type === "click")).toEqual([])
 	})
 })
