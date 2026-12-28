@@ -2,6 +2,7 @@ import type { IncomingMessage, ServerResponse } from "node:http"
 import type { WebRTCManager } from "../webRTC.ts"
 import logger from "../../../utils/logger.ts"
 import {
+	enforceOriginAndHost,
 	parseJsonBody,
 	parseRequestUrl,
 	json,
@@ -17,6 +18,7 @@ export function handleOffer(
 	res: ServerResponse,
 	deps: RtcHandlerDeps,
 ): void {
+	if (!enforceOriginAndHost(req, res)) return
 	const url = parseRequestUrl(req)
 	if (!url) {
 		json(res, 400, { error: "Invalid request URL" })
@@ -68,6 +70,7 @@ export function handleAnswer(
 	res: ServerResponse,
 	deps: RtcHandlerDeps,
 ): void {
+	if (!enforceOriginAndHost(req, res)) return
 	const url = parseRequestUrl(req)
 	if (!url) {
 		json(res, 400, { error: "Invalid request URL" })
@@ -115,6 +118,7 @@ export function handleIce(
 	res: ServerResponse,
 	deps: RtcHandlerDeps,
 ): void {
+	if (!enforceOriginAndHost(req, res)) return
 	const url = parseRequestUrl(req)
 	if (!url) {
 		json(res, 400, { error: "Invalid request URL" })
@@ -162,6 +166,7 @@ export function handleSessionSSE(
 	res: ServerResponse,
 	deps: RtcHandlerDeps,
 ): void {
+	if (!enforceOriginAndHost(req, res)) return
 	const url = parseAddress(req, res)
 	if (url === undefined) return
 	if (!deps.webrtcManager) {
@@ -186,6 +191,7 @@ export function handleSessionDelete(
 	res: ServerResponse,
 	deps: RtcHandlerDeps,
 ): void {
+	if (!enforceOriginAndHost(req, res)) return
 	const requestMeta = parseRequestMeta(req, res)
 	if (requestMeta === undefined) return
 	if (!deps.webrtcManager) {

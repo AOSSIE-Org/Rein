@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react"
 import { TriangleAlert } from "lucide-react"
 import { APP_CONFIG } from "../../config"
-import { getAuthHeaders } from "../../utils/net"
+import { getAuthHeaders } from "../../utils/authHeaders"
 import { t } from "../../utils/i18n"
 
 export type StreamQuality = "performance" | "intermediate" | "quality"

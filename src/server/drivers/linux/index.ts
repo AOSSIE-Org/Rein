@@ -237,6 +237,10 @@ export class LinuxInputInjector {
 		this.gamepad?.injectGamepadAxis(axis, ax, ay)
 	}
 
+	isGamepadAvailable(): boolean {
+		return this.gamepad !== null
+	}
+
 	// Cleanup
 
 	destroy(): void {
