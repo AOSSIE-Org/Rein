@@ -106,6 +106,9 @@ export class GstManager {
 	private process: ChildProcess | null = null
 	private provider: CaptureProvider | null = null
 	private stopping = false
+	private startPromise: Promise<void> | null = null
+	private stopPromise: Promise<void> | null = null
+	private startGeneration = 0
 	private lastError: string | null = null
 	private onErrorCallback?: (errorMsg: string) => void
 
@@ -261,30 +264,58 @@ export class GstManager {
 		return args
 	}
 
-	public async start(): Promise<void> {
-		if (this.process || this.stopping) return
+	public start(): Promise<void> {
+		if (this.process || this.stopping) return Promise.resolve()
+		if (this.startPromise) return this.startPromise
 
+		const myGen = ++this.startGeneration
+		const runPromise = this.runStart(myGen).finally(() => {
+			if (this.startPromise === runPromise) {
+				this.startPromise = null
+			}
+		})
+		this.startPromise = runPromise
+		return runPromise
+	}
+
+	private async runStart(myGen: number): Promise<void> {
 		logger.info("Spawning GStreamer UDP engine")
 		this.lastError = null
 
+		const provider = createCaptureProvider()
+		this.provider = provider
+
 		try {
-			this.provider = createCaptureProvider()
-			await this.provider.initialize(async (err) => {
+			await provider.initialize(async (err) => {
 				const errMsg = `Capture provider failed after startup: ${err.message}`
 				logger.error(errMsg)
 				this.lastError = errMsg
 				this.onErrorCallback?.(errMsg)
 				await this.stop()
 			})
-			const sourceBlocks = await this.provider.getGStreamerSource()
+			if (this.stopping || this.startGeneration !== myGen) {
+				await this.disposeProvider(provider)
+				return
+			}
+
+			const sourceBlocks = await provider.getGStreamerSource()
+			if (this.stopping || this.startGeneration !== myGen) {
+				await this.disposeProvider(provider)
+				return
+			}
+
 			const pipelineArgs = this.buildPipelineArgs(sourceBlocks)
 			this.executePipeline(pipelineArgs)
 		} catch (error) {
+			if (this.stopping || this.startGeneration !== myGen) {
+				await this.disposeProvider(provider)
+				return
+			}
 			const errMsg = `Capture initialization failed: ${error instanceof Error ? error.message : String(error)}`
 			logger.error(errMsg)
 			this.lastError = errMsg
 			this.onErrorCallback?.(errMsg)
-			await this.cleanup()
+			await this.disposeProvider(provider)
 			throw error
 		}
 	}
@@ -370,11 +401,26 @@ export class GstManager {
 		})
 	}
 
-	public async stop(): Promise<void> {
+	public stop(): Promise<void> {
+		this.stopping = true
+		this.startGeneration++
+		this.startPromise = null
+		if (this.stopPromise) return this.stopPromise
+
+		const runPromise = this.runStop().finally(() => {
+			if (this.stopPromise === runPromise) {
+				this.stopPromise = null
+				this.stopping = false
+			}
+		})
+		this.stopPromise = runPromise
+		return runPromise
+	}
+
+	private async runStop(): Promise<void> {
 		if (this.process) {
 			logger.info("Terminating GStreamer video pipeline")
 			const proc = this.process
-			this.stopping = true
 			// The child may already be gone (it crashed, or exited on its own). In
 			// that case "close" fired before this listener could be attached, so
 			// waiting for it would hang forever.
@@ -402,15 +448,20 @@ export class GstManager {
 				})
 			}
 			this.process = null
-			this.stopping = false
 		}
 		await this.cleanup()
 	}
 
-	private async cleanup(): Promise<void> {
-		if (this.provider) {
-			await this.provider.dispose()
+	private async disposeProvider(provider: CaptureProvider): Promise<void> {
+		await provider.dispose()
+		if (this.provider === provider) {
 			this.provider = null
 		}
+	}
+
+	private async cleanup(): Promise<void> {
+		const provider = this.provider
+		if (!provider) return
+		await this.disposeProvider(provider)
 	}
 }
