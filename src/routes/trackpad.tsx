@@ -79,11 +79,10 @@ function TrackpadPage() {
 	const [keyboardOpen, setKeyboardOpen] = useState(false)
 	const [extraKeysVisible, setExtraKeysVisible] = useState(true)
 	const [presentationMode, setPresentationMode] = useState(false)
-	const [noKeyboardToast, setNoKeyboardToast] = useState(false)
+	const [toast, setToast] = useState<
+		"noKeyboard" | "mediaPauseUnsupported" | null
+	>(null)
 	const toastTimeoutRef = useRef<NodeJS.Timeout | null>(null)
-	const [mediaPauseUnsupportedToast, setMediaPauseUnsupportedToast] =
-		useState(false)
-	const unsupportedToastTimeoutRef = useRef<NodeJS.Timeout | null>(null)
 	const mediaPausedRef = useRef(false)
 
 	const [mirrorPaused, setMirrorPaused] = useState<boolean>(
@@ -194,21 +193,18 @@ function TrackpadPage() {
 		[send],
 	)
 
-	const showMediaPauseUnsupportedToast = useCallback(() => {
-		setMediaPauseUnsupportedToast(true)
-		if (unsupportedToastTimeoutRef.current) {
-			clearTimeout(unsupportedToastTimeoutRef.current)
-		}
-		unsupportedToastTimeoutRef.current = setTimeout(() => {
-			setMediaPauseUnsupportedToast(false)
-		}, 4000)
-	}, [])
+	const showToast = useCallback(
+		(kind: "noKeyboard" | "mediaPauseUnsupported") => {
+			setToast(kind)
+			if (toastTimeoutRef.current) clearTimeout(toastTimeoutRef.current)
+			toastTimeoutRef.current = setTimeout(() => setToast(null), 3000)
+		},
+		[],
+	)
 
 	useEffect(() => {
 		return () => {
-			if (unsupportedToastTimeoutRef.current) {
-				clearTimeout(unsupportedToastTimeoutRef.current)
-			}
+			if (toastTimeoutRef.current) clearTimeout(toastTimeoutRef.current)
 		}
 	}, [])
 
@@ -262,21 +258,11 @@ function TrackpadPage() {
 	const gesture = useTrackpadGesture(broadcastMessage, scrollMode)
 	const { isTracking, cancelGesture, handlers } = gesture
 
-	// Switching surfaces (trackpad <-> presentation overlay) or showing a
-	// blocking error unmounts the active touch target, so release any drag.
-	const touchSurfaceKey =
-		error && errorHandle
-			? "error"
-			: presentationMode
-				? "presentation"
-				: "trackpad"
-	const prevTouchSurfaceRef = useRef(touchSurfaceKey)
+	// Release any active drag if a blocking error unmounts the touch surface.
+	const hasBlockingError = Boolean(error && errorHandle)
 	useEffect(() => {
-		if (prevTouchSurfaceRef.current !== touchSurfaceKey) {
-			prevTouchSurfaceRef.current = touchSurfaceKey
-			cancelGesture()
-		}
-	}, [touchSurfaceKey, cancelGesture])
+		if (hasBlockingError) cancelGesture()
+	}, [hasBlockingError, cancelGesture])
 
 	// Exit Presentation Mode if a reconnect hits a server without media pause
 	// support so host audio/video cannot keep streaming behind the overlay.
@@ -285,28 +271,18 @@ function TrackpadPage() {
 			cancelGesture()
 			mediaPausedRef.current = false
 			setPresentationMode(false)
-			showMediaPauseUnsupportedToast()
+			showToast("mediaPauseUnsupported")
 		}
-	}, [
-		presentationMode,
-		mediaPauseSupported,
-		cancelGesture,
-		showMediaPauseUnsupportedToast,
-	])
+	}, [presentationMode, mediaPauseSupported, cancelGesture, showToast])
 
 	const togglePresentationMode = useCallback(() => {
 		if (!presentationMode && mediaPauseSupported === false) {
-			showMediaPauseUnsupportedToast()
+			showToast("mediaPauseUnsupported")
 			return
 		}
 		cancelGesture()
 		setPresentationMode((prev) => !prev)
-	}, [
-		presentationMode,
-		mediaPauseSupported,
-		cancelGesture,
-		showMediaPauseUnsupportedToast,
-	])
+	}, [presentationMode, mediaPauseSupported, cancelGesture, showToast])
 
 	const mouseInput = useMouseInput(broadcastMessage, !presentationMode)
 	const {
@@ -342,11 +318,7 @@ function TrackpadPage() {
 				return next
 			})
 		} else {
-			setNoKeyboardToast(true)
-			if (toastTimeoutRef.current) clearTimeout(toastTimeoutRef.current)
-			toastTimeoutRef.current = setTimeout(() => {
-				setNoKeyboardToast(false)
-			}, 3000)
+			showToast("noKeyboard")
 		}
 	}
 
@@ -354,11 +326,7 @@ function TrackpadPage() {
 		if (hasOnScreenKeyboard()) {
 			hiddenInputRef.current?.focus()
 		} else {
-			setNoKeyboardToast(true)
-			if (toastTimeoutRef.current) clearTimeout(toastTimeoutRef.current)
-			toastTimeoutRef.current = setTimeout(() => {
-				setNoKeyboardToast(false)
-			}, 3000)
+			showToast("noKeyboard")
 		}
 	}
 
@@ -715,24 +683,21 @@ function TrackpadPage() {
 				</div>
 			</div>
 
-			{noKeyboardToast && (
-				<div className="fixed bottom-16 left-1/2 -translate-x-1/2 z-50 flex items-center gap-2 bg-base-100/95 backdrop-blur-md px-4 py-2.5 rounded-full border border-base-300 shadow-2xl text-xs md:text-sm text-base-content pointer-events-none transition-all duration-300 animate-in fade-in slide-in-from-bottom-3">
-					<Keyboard size={16} className="text-warning shrink-0" />
-					<span className="font-medium">
-						{t("settings", "noOnscreenKeyboard")}
-					</span>
-				</div>
-			)}
-
-			{mediaPauseUnsupportedToast && (
+			{toast && (
 				<div
 					role="status"
 					aria-live="polite"
 					className="fixed bottom-16 left-1/2 -translate-x-1/2 z-50 flex items-center gap-2 bg-base-100/95 backdrop-blur-md px-4 py-2.5 rounded-full border border-base-300 shadow-2xl text-xs md:text-sm text-base-content pointer-events-none transition-all duration-300 animate-in fade-in slide-in-from-bottom-3 max-w-[90vw]"
 				>
-					<AlertTriangle size={16} className="text-warning shrink-0" />
+					{toast === "noKeyboard" ? (
+						<Keyboard size={16} className="text-warning shrink-0" />
+					) : (
+						<AlertTriangle size={16} className="text-warning shrink-0" />
+					)}
 					<span className="font-medium">
-						{t("presentation", "mediaPauseUnsupported")}
+						{toast === "noKeyboard"
+							? t("settings", "noOnscreenKeyboard")
+							: t("presentation", "mediaPauseUnsupported")}
 					</span>
 				</div>
 			)}
