@@ -166,6 +166,9 @@ export function ConnectionProvider({
 
 			unorderedDc.onmessage = handleMessage
 			orderedDc.onmessage = handleMessage
+
+			// Sync immediately in case channels already opened/closed before registration
+			updateStatus()
 		},
 		[],
 	)

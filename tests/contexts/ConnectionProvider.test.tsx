@@ -222,4 +222,40 @@ describe("ConnectionProvider DataChannel lifecycle", () => {
 		expect(ordered.onopen).toBeNull()
 		expect(ordered.onclose).toBeNull()
 	})
+
+	it("transitions immediately to connected if both channels are already open on registration", () => {
+		const wrapper = ({ children }: { children: React.ReactNode }) => (
+			<ConnectionProvider>{children}</ConnectionProvider>
+		)
+		const { result } = renderHook(() => useConnection(), { wrapper })
+
+		const unordered = createMockDataChannel("u")
+		const ordered = createMockDataChannel("o")
+		;(unordered as { readyState: string }).readyState = "open"
+		;(ordered as { readyState: string }).readyState = "open"
+
+		act(() => {
+			result.current.registerDataChannel(unordered, ordered)
+		})
+
+		expect(result.current.status).toBe("connected")
+	})
+
+	it("transitions immediately to disconnected if either channel is already closed on registration", () => {
+		const wrapper = ({ children }: { children: React.ReactNode }) => (
+			<ConnectionProvider>{children}</ConnectionProvider>
+		)
+		const { result } = renderHook(() => useConnection(), { wrapper })
+
+		const unordered = createMockDataChannel("u")
+		const ordered = createMockDataChannel("o")
+		;(unordered as { readyState: string }).readyState = "open"
+		;(ordered as { readyState: string }).readyState = "closed"
+
+		act(() => {
+			result.current.registerDataChannel(unordered, ordered)
+		})
+
+		expect(result.current.status).toBe("disconnected")
+	})
 })
