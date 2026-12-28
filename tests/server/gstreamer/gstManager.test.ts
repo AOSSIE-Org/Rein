@@ -38,6 +38,7 @@ vi.mock("@/server/gstreamer/captureProvider.ts", () => ({
 
 interface GstManagerPrivate {
 	getAudioSourceBlocks: (cfg: Record<string, unknown>) => string[]
+	buildPipelineArgs: (sourceBlocks: string[]) => string[]
 }
 
 function spawnResult(
@@ -247,5 +248,20 @@ describe("GstManager - Audio source detection on Linux", () => {
 			audioSource: "customaudiosrc device=hw:0",
 		})
 		expect(blocks).toEqual(["customaudiosrc", "device=hw:0"])
+	})
+})
+
+describe("GstManager - video encoder input size", () => {
+	it("rounds the picture to an even width and height before x264enc", () => {
+		const manager = new GstManager()
+		const args = (manager as unknown as GstManagerPrivate).buildPipelineArgs([
+			"videotestsrc",
+		])
+
+		// x264enc cannot start on an odd-sized picture, e.g. a shared window.
+		// pixel-aspect-ratio stays open: pinning it breaks PipeWire window shares.
+		expect(args.slice(0, args.indexOf("x264enc")).join(" ")).toContain(
+			"videoconvert ! videoscale ! video/x-raw,width=[2,32766,2],height=[2,32766,2] !",
+		)
 	})
 })
