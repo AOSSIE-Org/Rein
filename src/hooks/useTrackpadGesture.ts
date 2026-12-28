@@ -352,7 +352,9 @@ export const useTrackpadGesture = (
 
 		// Remove all cancelled touches from tracking
 		for (let i = 0; i < touches.length; i++) {
-			ongoingTouches.current.delete(touches[i].identifier)
+			if (ongoingTouches.current.delete(touches[i].identifier)) {
+				moved.current = true
+			}
 		}
 
 		// If no touches remain, fully reset the gesture state

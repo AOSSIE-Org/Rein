@@ -289,11 +289,63 @@ describe("useTrackpadGesture", () => {
 		])
 	})
 
-	it("resets pinch baseline on 3-to-2 transition so moving the remaining pair scrolls", () => {
+	it.each(["onTouchEnd", "onTouchCancel"] as const)(
+		"resets pinch baseline on 3-to-2 transition via %s so moving the remaining pair scrolls",
+		(removeHandler) => {
+			const send = vi.fn<(msg: unknown) => void>()
+			const { result } = renderHook(() => useTrackpadGesture(send, false))
+
+			// 1. Place two fingers 100px apart (baseline = 100)
+			act(() => {
+				result.current.handlers.onTouchStart(
+					makeTouchEvent(
+						[
+							{ identifier: 0, pageX: 100, pageY: 100 },
+							{ identifier: 1, pageX: 200, pageY: 100 },
+						],
+						0,
+					),
+				)
+			})
+
+			// 2. Add a 3rd finger 111px from finger 0
+			act(() => {
+				result.current.handlers.onTouchStart(
+					makeTouchEvent([{ identifier: 2, pageX: 211, pageY: 100 }], 16),
+				)
+			})
+
+			// 3. Remove finger 1 -> remaining pair (0 & 2) is 111px apart (11px from old 100px baseline)
+			act(() => {
+				result.current.handlers[removeHandler](
+					makeTouchEvent([{ identifier: 1, pageX: 200, pageY: 100 }], 32),
+				)
+			})
+
+			// 4. Move the remaining pair down together keeping 111px spacing
+			act(() => {
+				result.current.handlers.onTouchMove(
+					makeTouchEvent(
+						[
+							{ identifier: 0, pageX: 100, pageY: 120 },
+							{ identifier: 2, pageX: 211, pageY: 120 },
+						],
+						48,
+					),
+				)
+			})
+
+			const messages = getSentMessages(send)
+			expect(messages.filter((msg) => msg.type === "zoom")).toEqual([])
+			expect(messages.filter((msg) => msg.type === "scroll")).toHaveLength(1)
+		},
+	)
+
+	it("does not fire a click when a remaining finger lifts after a partial touchcancel", () => {
 		const send = vi.fn<(msg: unknown) => void>()
 		const { result } = renderHook(() => useTrackpadGesture(send, false))
 
-		// 1. Place two fingers 100px apart (baseline = 100)
+		// 1. Place two stationary fingers
 		act(() => {
 			result.current.handlers.onTouchStart(
 				makeTouchEvent(
@@ -306,36 +358,23 @@ describe("useTrackpadGesture", () => {
 			)
 		})
 
-		// 2. Add a 3rd finger 111px from finger 0
+		// 2. Platform cancels one finger
 		act(() => {
-			result.current.handlers.onTouchStart(
-				makeTouchEvent([{ identifier: 2, pageX: 211, pageY: 100 }], 16),
+			result.current.handlers.onTouchCancel(
+				makeTouchEvent([{ identifier: 1, pageX: 200, pageY: 100 }], 50),
 			)
 		})
 
-		// 3. Lift finger 1 -> remaining pair (0 & 2) is 111px apart (11px from old 100px baseline)
+		// 3. Remaining finger lifts within 250ms
 		act(() => {
 			result.current.handlers.onTouchEnd(
-				makeTouchEvent([{ identifier: 1, pageX: 200, pageY: 100 }], 32),
+				makeTouchEvent([{ identifier: 0, pageX: 100, pageY: 100 }], 100),
 			)
 		})
 
-		// 4. Move the remaining pair down together keeping 111px spacing
-		act(() => {
-			result.current.handlers.onTouchMove(
-				makeTouchEvent(
-					[
-						{ identifier: 0, pageX: 100, pageY: 120 },
-						{ identifier: 2, pageX: 211, pageY: 120 },
-					],
-					48,
-				),
-			)
-		})
-
-		const messages = getSentMessages(send)
-		expect(messages.filter((msg) => msg.type === "zoom")).toEqual([])
-		expect(messages.filter((msg) => msg.type === "scroll")).toHaveLength(1)
+		expect(getSentMessages(send).filter((msg) => msg.type === "click")).toEqual(
+			[],
+		)
 	})
 
 	it("triggers zoom and suppresses right-click when two fingers spread past 10px before 15px per finger", () => {
