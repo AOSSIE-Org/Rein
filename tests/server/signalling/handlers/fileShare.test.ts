@@ -463,3 +463,65 @@ describe("file share event stream", () => {
 		})
 	})
 })
+
+describe("uploaded file names in the shared folder", () => {
+	beforeEach(() => {
+		tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "rein-upload-names-"))
+	})
+
+	afterEach(() => {
+		fs.rmSync(tempDir, { recursive: true, force: true })
+		tempDir = ""
+	})
+
+	it("saves files directly in the shared folder with their real names", async () => {
+		const res = new FakeResponse()
+		await handleFileUpload(
+			multipartUpload("photo.jpg"),
+			asResponse(res),
+			"phone",
+		)
+		expect(res.statusCode).toBe(200)
+		expect(res.json().name).toBe("photo.jpg")
+		expect(fs.existsSync(path.join(tempDir, "photo.jpg"))).toBe(true)
+
+		const browseRes = new FakeResponse()
+		await handleFileBrowse(
+			loopbackRequest(`/api/files/browse?path=${encodeURIComponent(tempDir)}`),
+			asResponse(browseRes),
+		)
+		const items = browseRes.json().items as DirectoryItem[]
+		expect(items.some((item) => item.name === "photo.jpg" && !item.isDir)).toBe(
+			true,
+		)
+	})
+
+	it("adds a numeric suffix on duplicate names instead of creating ID folders", async () => {
+		const first = new FakeResponse()
+		await handleFileUpload(
+			multipartUpload("notes.pdf"),
+			asResponse(first),
+			"phone",
+		)
+		const second = new FakeResponse()
+		await handleFileUpload(
+			multipartUpload("notes.pdf"),
+			asResponse(second),
+			"phone",
+		)
+		const third = new FakeResponse()
+		await handleFileUpload(
+			multipartUpload("notes.pdf"),
+			asResponse(third),
+			"phone",
+		)
+
+		expect(first.json().name).toBe("notes.pdf")
+		expect(second.json().name).toBe("notes (1).pdf")
+		expect(third.json().name).toBe("notes (2).pdf")
+		expect(first.json().fileId).not.toBe(second.json().fileId)
+
+		const entries = fs.readdirSync(tempDir).sort()
+		expect(entries).toEqual(["notes (1).pdf", "notes (2).pdf", "notes.pdf"])
+	})
+})

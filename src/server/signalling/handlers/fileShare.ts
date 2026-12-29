@@ -255,15 +255,33 @@ export async function handleFileUpload(
 		}
 
 		const id = randomUUID()
-		const targetDir = path.join(uploadDir, id)
-		await fs.promises.mkdir(targetDir, { recursive: true })
-		const filePath = path.join(targetDir, safeName)
+		const ext = path.extname(safeName)
+		const stem = ext ? safeName.slice(0, -ext.length) : safeName
+		let finalName = safeName
+		let filePath = path.join(uploadDir, safeName)
+		let written = false
 
-		// Save uploaded file to host disk asynchronously
-		await fs.promises.writeFile(filePath, data)
+		// Write directly into the shared folder with a browser-style suffix for
+		// collisions (`photo (1).jpg`). `wx` avoids overwriting a concurrent upload.
+		for (let attempt = 0; attempt < 1000; attempt++) {
+			finalName = attempt === 0 ? safeName : `${stem} (${attempt})${ext}`
+			filePath = path.join(uploadDir, finalName)
+			try {
+				await fs.promises.writeFile(filePath, data, { flag: "wx" })
+				written = true
+				break
+			} catch (err) {
+				if ((err as NodeJS.ErrnoException).code !== "EEXIST") throw err
+			}
+		}
+		if (!written) {
+			json(res, 500, { ok: false, error: "Could not find a free file name" })
+			return
+		}
+
 		const file: SharedFile = {
 			id,
-			name: safeName,
+			name: finalName,
 			mimeType,
 			size: data.length,
 			uploadedAt: Date.now(),
@@ -279,14 +297,14 @@ export async function handleFileUpload(
 		broadcastFileEvent({
 			type: "incoming-file",
 			fileId: id,
-			name: safeName,
+			name: finalName,
 			size: data.length,
 			mimeType,
 			uploadedAt: file.uploadedAt,
 			uploadedBy,
 		})
 
-		json(res, 200, { ok: true, fileId: id, path: filePath })
+		json(res, 200, { ok: true, fileId: id, path: filePath, name: finalName })
 	} catch (err) {
 		logger.error(`File upload error: ${String(err)}`)
 		if (err instanceof PayloadTooLargeError) {
