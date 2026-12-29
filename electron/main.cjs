@@ -78,10 +78,14 @@ async function findAvailablePort(startPort, isFree = isPortFree, maxAttempts = 2
 function waitForServer(url, launchId, timeoutMs = 30000, requestTimeoutMs = 3000) {
   return new Promise((resolve, reject) => {
     let settled = false;
+    let probe;
+    let retryTimer;
     const settle = (fn, val) => {
       if (settled) return;
       settled = true;
       clearTimeout(deadlineTimer);
+      clearTimeout(retryTimer);
+      probe?.destroy();
       fn(val);
     };
 
@@ -90,15 +94,16 @@ function waitForServer(url, launchId, timeoutMs = 30000, requestTimeoutMs = 3000
     }, timeoutMs);
 
     const check = () => {
-      if (settled) return;
       const req = http.get(url, (res) => {
-        res.resume();
         if (res.headers['x-rein-launch-id'] === launchId) settle(resolve);
-        else if (!settled) setTimeout(check, 500);
+        else req.destroy();
       });
+      probe = req;
       req.setTimeout(requestTimeoutMs, () => req.destroy());
-      req.on('error', () => {
-        if (!settled) setTimeout(check, 500);
+      // 'close' always follows, so retrying there keeps one probe open at a time
+      req.on('error', () => {});
+      req.on('close', () => {
+        if (!settled) retryTimer = setTimeout(check, 500);
       });
     };
     check();

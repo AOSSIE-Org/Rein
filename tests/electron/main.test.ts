@@ -164,6 +164,58 @@ describe("electron/main.cjs helpers", () => {
 		},
 	)
 
+	it("keeps retrying until its own server replies", async () => {
+		let requests = 0
+		const server = http.createServer((_req, res) => {
+			requests++
+			const id = requests === 1 ? "other" : "mine"
+			res.writeHead(200, { "X-Rein-Launch-Id": id }).end("page")
+		})
+		await new Promise<void>((resolve) =>
+			server.listen({ port: 0, host: "127.0.0.1" }, resolve),
+		)
+		const { port } = server.address() as net.AddressInfo
+		try {
+			await expect(
+				waitForServer(`http://127.0.0.1:${port}`, "mine", 3000),
+			).resolves.toBeUndefined()
+			expect(requests).toBe(2)
+		} finally {
+			server.closeAllConnections()
+			await new Promise((resolve) => server.close(resolve))
+		}
+	})
+
+	it("closes each reply from a program that never stops sending", async () => {
+		let requests = 0
+		let open = 0
+		let mostOpen = 0
+		const server = http.createServer((_req, res) => {
+			requests++
+			mostOpen = Math.max(mostOpen, ++open)
+			const stream = setInterval(() => res.write("data"), 20)
+			res.on("close", () => {
+				clearInterval(stream)
+				open--
+			})
+		})
+		await new Promise<void>((resolve) =>
+			server.listen({ port: 0, host: "127.0.0.1" }, resolve),
+		)
+		const { port } = server.address() as net.AddressInfo
+		try {
+			await expect(
+				waitForServer(`http://127.0.0.1:${port}`, "mine", 1300),
+			).rejects.toThrow("Server did not respond within 1300ms")
+			expect(requests).toBeGreaterThan(1)
+			expect(mostOpen).toBe(1)
+			await vi.waitFor(() => expect(open).toBe(0))
+		} finally {
+			server.closeAllConnections()
+			await new Promise((resolve) => server.close(resolve))
+		}
+	})
+
 	it("keeps the configured port when it is free", async () => {
 		await expect(findAvailablePort(3000, async () => true)).resolves.toBe(3000)
 	})
