@@ -186,4 +186,38 @@ describe("UdpSocketManager RTP forwarding", () => {
 		expect(healthyClient.bytesSent).toBe(packet.length)
 		expect(throwingClient.bytesSent).toBe(0)
 	})
+
+	it("keeps video forwarding while an audio port conflict retries only the audio socket", async () => {
+		vi.useFakeTimers()
+		try {
+			const client = makeSession("connected", "connected")
+			manager = new UdpSocketManager(
+				new Map<string, RtpClientSession>([["c1", client]]),
+			)
+			await vi.waitFor(() => expect(sockets).toHaveLength(2))
+
+			const [videoSocket, audioSocket] = sockets
+			const videoPacket = Buffer.from([0x80, 0x60, 0x00, 0x01])
+
+			audioSocket.emit("error", new Error("bind EADDRINUSE 127.0.0.1:5006"))
+			await vi.advanceTimersByTimeAsync(0)
+
+			expect(audioSocket.close).toHaveBeenCalledTimes(1)
+			expect(videoSocket.close).not.toHaveBeenCalled()
+
+			// Video keeps flowing while audio waits to rebind.
+			videoSocket.emit("message", videoPacket)
+			expect(client.videoTrack.writeRtp).toHaveBeenCalledWith(videoPacket)
+			expect(client.bytesSent).toBe(videoPacket.length)
+			expect(manager.healthy()).toBe(false)
+
+			await vi.advanceTimersByTimeAsync(500)
+			expect(sockets).toHaveLength(3)
+			expect(sockets[0]).toBe(videoSocket)
+			expect(videoSocket.close).not.toHaveBeenCalled()
+			expect(manager.healthy()).toBe(true)
+		} finally {
+			vi.useRealTimers()
+		}
+	})
 })

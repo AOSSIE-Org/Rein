@@ -17,6 +17,13 @@ export interface RtpClientSession {
 	bytesSent: number
 }
 
+type TrackKind = "video" | "audio"
+
+const TRACK_PORT: Record<TrackKind, number> = {
+	video: RTP_PORT,
+	audio: RTP_PORT_AUDIO,
+}
+
 /**
  * Verifies whether a client session is actively ready to receive and process RTP media packets.
  *
@@ -36,29 +43,38 @@ export function isClientReadyForMedia(client: RtpClientSession): boolean {
 }
 
 export class UdpSocketManager {
-	private videoSocket: dgram.Socket | null = null
-	private audioSocket: dgram.Socket | null = null
-	private isBound = false
+	private readonly sockets: Record<TrackKind, dgram.Socket | null> = {
+		video: null,
+		audio: null,
+	}
+	private readonly bound: Record<TrackKind, boolean> = {
+		video: false,
+		audio: false,
+	}
+	private readonly rebindTimers: Record<TrackKind, NodeJS.Timeout | null> = {
+		video: null,
+		audio: null,
+	}
+	private readonly rebindBackoffMs: Record<TrackKind, number> = {
+		video: 500,
+		audio: 500,
+	}
+	private readonly initialBackoffMs = 500
+	private readonly maxBackoffMs = 10_000
 	private hasError = false
 	private isShutdown = false
-	private rebindTimer: NodeJS.Timeout | null = null
-	private rebindBackoffMs = 500
-	private readonly maxBackoffMs = 10_000
 
 	constructor(private readonly clients: ReadonlyMap<string, RtpClientSession>) {
 		this.setup()
 	}
 
 	public healthy(): boolean {
-		return !this.hasError && this.isBound
+		return !this.hasError && this.bound.video && this.bound.audio
 	}
 
 	public async shutdown(): Promise<void> {
 		this.isShutdown = true
-		if (this.rebindTimer) {
-			clearTimeout(this.rebindTimer)
-			this.rebindTimer = null
-		}
+		this.clearAllRebindTimers()
 		await this.closeSockets()
 	}
 
@@ -74,34 +90,32 @@ export class UdpSocketManager {
 	private async setup(): Promise<void> {
 		if (this.isShutdown) return
 
-		if (this.rebindTimer) {
-			clearTimeout(this.rebindTimer)
-			this.rebindTimer = null
-		}
-
+		this.clearAllRebindTimers()
 		await this.closeSockets()
 		if (this.isShutdown) return
 
-		try {
-			this.videoSocket = this.createRtpSocket(RTP_PORT, "video")
-			this.audioSocket = this.createRtpSocket(RTP_PORT_AUDIO, "audio")
+		this.bindSocket("video")
+		this.bindSocket("audio")
+	}
 
-			this.isBound = true
-			this.hasError = false
-			this.rebindBackoffMs = 500
+	private bindSocket(trackKind: TrackKind): void {
+		if (this.isShutdown) return
+		const port = TRACK_PORT[trackKind]
+		try {
+			const socket = this.createRtpSocket(port, trackKind)
+			this.sockets[trackKind] = socket
 		} catch (err) {
-			logger.error(`Failed to create/bind UDP sockets: ${String(err)}`)
-			this.onFailure()
+			logger.error(
+				`Failed to create/bind ${trackKind} UDP socket: ${String(err)}`,
+			)
+			this.onFailure(trackKind)
 		}
 	}
 
 	private static readonly RCVBUF_VIDEO = 4 * 1024 * 1024
 	private static readonly RCVBUF_AUDIO = 512 * 1024
 
-	private createRtpSocket(
-		port: number,
-		trackKind: "video" | "audio",
-	): dgram.Socket {
+	private createRtpSocket(port: number, trackKind: TrackKind): dgram.Socket {
 		const socket = dgram.createSocket({ type: "udp4", reuseAddr: true })
 		socket.once("listening", () => {
 			const bufSize =
@@ -122,7 +136,9 @@ export class UdpSocketManager {
 			logger.error(
 				`UDP socket error on port ${port} (${trackKind}):\n${err.stack ?? err}`,
 			)
-			this.onFailure()
+			// Only the failed socket is closed and retried, so the other track
+			// keeps forwarding RTP to connected viewers while one port is busy.
+			this.onFailure(trackKind)
 		})
 
 		const isVideo = trackKind === "video"
@@ -149,6 +165,12 @@ export class UdpSocketManager {
 			// unref so the socket does not prevent the process from exiting cleanly,
 			// which ensures the OS port is released promptly on restart.
 			socket.unref()
+			this.bound[trackKind] = true
+			if (this.bound.video && this.bound.audio) {
+				this.hasError = false
+				this.rebindBackoffMs.video = this.initialBackoffMs
+				this.rebindBackoffMs.audio = this.initialBackoffMs
+			}
 			logger.info(
 				`UDP socket listening for ${trackKind} RTP packets on ${RTP_HOST}:${port}`,
 			)
@@ -157,65 +179,73 @@ export class UdpSocketManager {
 		return socket
 	}
 
-	private onFailure(): void {
-		if (this.isShutdown) return
-		this.isBound = false
+	private onFailure(trackKind: TrackKind): void {
+		if (this.isShutdown || this.rebindTimers[trackKind]) return
+		this.bound[trackKind] = false
 		this.hasError = true
-		// Close sockets first; rebind timer fires after the close completes
-		this.closeSockets()
-			.then(() => {
-				if (this.isShutdown || this.rebindTimer) return
 
-				const delay = this.rebindBackoffMs
-				logger.warn(`Scheduling UDP socket rebind in ${delay}ms`)
-				this.rebindTimer = setTimeout(() => {
-					this.rebindTimer = null
-					if (!this.isShutdown) {
-						this.setup()
-					}
-				}, delay)
+		void this.closeSocket(trackKind).then(() => {
+			if (this.isShutdown || this.rebindTimers[trackKind]) return
 
-				this.rebindBackoffMs = Math.min(
-					this.rebindBackoffMs * 2,
-					this.maxBackoffMs,
-				)
-			})
-			.catch((err) => {
-				logger.warn(
-					`Error closing sockets during failure recovery: ${String(err)}`,
-				)
-			})
+			const delay = this.rebindBackoffMs[trackKind]
+			logger.warn(`Scheduling ${trackKind} UDP socket rebind in ${delay}ms`)
+			this.rebindTimers[trackKind] = setTimeout(() => {
+				this.rebindTimers[trackKind] = null
+				this.bindSocket(trackKind)
+			}, delay)
+
+			this.rebindBackoffMs[trackKind] = Math.min(
+				this.rebindBackoffMs[trackKind] * 2,
+				this.maxBackoffMs,
+			)
+		})
+	}
+
+	private clearRebindTimer(trackKind: TrackKind): void {
+		const timer = this.rebindTimers[trackKind]
+		if (timer) {
+			clearTimeout(timer)
+			this.rebindTimers[trackKind] = null
+		}
+	}
+
+	private clearAllRebindTimers(): void {
+		this.clearRebindTimer("video")
+		this.clearRebindTimer("audio")
+	}
+
+	private closeSocket(trackKind: TrackKind): Promise<void> {
+		const socket = this.sockets[trackKind]
+		this.sockets[trackKind] = null
+		this.bound[trackKind] = false
+		if (!socket) return Promise.resolve()
+		return new Promise<void>((resolve) => {
+			let done = false
+			const finish = () => {
+				if (!done) {
+					done = true
+					resolve()
+				}
+			}
+			const timer = setTimeout(finish, 300)
+			try {
+				socket.removeAllListeners()
+				socket.on("error", () => {})
+				socket.close(() => {
+					clearTimeout(timer)
+					finish()
+				})
+			} catch {
+				clearTimeout(timer)
+				finish()
+			}
+		})
 	}
 
 	private closeSockets(): Promise<void> {
-		const sockets = [this.videoSocket, this.audioSocket]
-		this.videoSocket = null
-		this.audioSocket = null
-		const closes = sockets.map(
-			(socket) =>
-				new Promise<void>((resolve) => {
-					if (!socket) return resolve()
-					let done = false
-					const finish = () => {
-						if (!done) {
-							done = true
-							resolve()
-						}
-					}
-					const timer = setTimeout(finish, 300)
-					try {
-						socket.removeAllListeners()
-						socket.on("error", () => {})
-						socket.close(() => {
-							clearTimeout(timer)
-							finish()
-						})
-					} catch {
-						clearTimeout(timer)
-						finish()
-					}
-				}),
-		)
-		return Promise.all(closes).then(() => {})
+		return Promise.all([
+			this.closeSocket("video"),
+			this.closeSocket("audio"),
+		]).then(() => {})
 	}
 }
