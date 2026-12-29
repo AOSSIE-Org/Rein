@@ -3,9 +3,11 @@ import type { ClientSession } from "@/server/signalling/handlers/sessionStore.ts
 
 const HANDSHAKE_TIMEOUT_MS = 30_000
 
-const { logger, peers } = vi.hoisted(() => ({
+const { logger, peers, inputInit } = vi.hoisted(() => ({
 	logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn() },
 	peers: [] as unknown[],
+	// When set, the fake InputHandler fails to build its devices with this message.
+	inputInit: { error: null as string | null },
 }))
 
 vi.mock("@/utils/logger.ts", () => ({ default: logger }))
@@ -22,6 +24,13 @@ vi.mock("@/server/signalling/handlers/udpSocket.ts", () => ({
 }))
 vi.mock("@/server/InputHandler.ts", () => ({
 	InputHandler: class {
+		constructor(
+			_config: unknown,
+			_throttleMs: number,
+			onError?: (errorType: string, message: string) => void,
+		) {
+			if (inputInit.error) onError?.("Input Driver Error", inputInit.error)
+		}
 		async handleMessage() {}
 		updateConfig() {}
 		destroy() {}
@@ -208,4 +217,49 @@ describe("WebRTCManager handshake watchdog", () => {
 			expect(logger.warn).not.toHaveBeenCalled()
 		},
 	)
+})
+
+describe("WebRTCManager input errors for a new session", () => {
+	const healthyHost = () => ({
+		gstRunning: true,
+		gstError: null,
+		hostStatus: "running",
+	})
+	let manager: InstanceType<typeof WebRTCManager>
+
+	function pendingErrorTypes(sessionId: string) {
+		const clients = (
+			manager as unknown as { clients: Map<string, ClientSession> }
+		).clients
+		return (clients.get(sessionId)?.pendingEvents ?? []).map((event) =>
+			event.type === "error" ? event.errorType : event.type,
+		)
+	}
+
+	beforeEach(() => {
+		vi.useFakeTimers()
+		peers.length = 0
+		inputInit.error = null
+		manager = new WebRTCManager(healthyHost)
+	})
+
+	afterEach(async () => {
+		inputInit.error = null
+		await manager.shutdown()
+		vi.useRealTimers()
+	})
+
+	it("sends the session's own input driver error to the phone exactly once", async () => {
+		inputInit.error = "Input injector initialization failed: no driver"
+
+		const { sessionId } = await openSession(manager)
+
+		expect(pendingErrorTypes(sessionId)).toEqual(["Input Driver Error"])
+	})
+
+	it("sends no input error when the session's input devices build", async () => {
+		const { sessionId } = await openSession(manager)
+
+		expect(pendingErrorTypes(sessionId)).toEqual([])
+	})
 })

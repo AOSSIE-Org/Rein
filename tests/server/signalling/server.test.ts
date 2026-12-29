@@ -2,10 +2,14 @@ import type { IncomingMessage, ServerResponse } from "node:http"
 import { PassThrough } from "node:stream"
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest"
 
-const { saveServerConfig, updateConfig } = vi.hoisted(() => ({
-	saveServerConfig: vi.fn(),
-	updateConfig: vi.fn(),
-}))
+const { saveServerConfig, updateConfig, probeInputInjector, hostDiagnostics } =
+	vi.hoisted(() => ({
+		saveServerConfig: vi.fn(),
+		updateConfig: vi.fn(),
+		probeInputInjector: vi.fn(() => ({ ok: true })),
+		// The diagnostics callback the server hands to the latest WebRTCManager.
+		hostDiagnostics: { get: null as (() => unknown) | null },
+	}))
 
 vi.mock("@/utils/logger.ts", () => ({
 	default: {
@@ -46,6 +50,9 @@ vi.mock("@/server/gstreamer/gstManager.ts", () => ({
 
 vi.mock("@/server/signalling/webRTC.ts", () => ({
 	WebRTCManager: class {
+		constructor(getHostDiagnostics?: () => unknown) {
+			hostDiagnostics.get = getHostDiagnostics ?? null
+		}
 		updateConfig = updateConfig
 		hasError() {
 			return false
@@ -55,7 +62,7 @@ vi.mock("@/server/signalling/webRTC.ts", () => ({
 }))
 
 vi.mock("@/server/InputHandler.ts", () => ({
-	probeInputInjector: () => ({ ok: true }),
+	probeInputInjector,
 	clearInputInjectorProbeCache: vi.fn(),
 }))
 
@@ -236,6 +243,33 @@ describe("signaling shutdown handlers", () => {
 			attachSignalingRoutes({ middlewares })
 			expect(middlewares.use).toHaveBeenCalledTimes(2)
 			expect(shutdownSignals()).toEqual(["SIGINT", "SIGTERM"])
+		} finally {
+			once.mockRestore()
+		}
+	})
+})
+
+describe("host diagnostics for new sessions", () => {
+	it("do not run the input check; only startup does", async () => {
+		vi.resetModules()
+		probeInputInjector.mockClear()
+		// Keep the real process free of the server's signal handlers.
+		const once = vi.spyOn(process, "once").mockReturnValue(process)
+		try {
+			const { attachSignalingRoutes, stopServer } = await import(
+				"@/server/signalling/server.ts"
+			)
+			attachSignalingRoutes({ middlewares: { use: vi.fn() } })
+			expect(probeInputInjector).toHaveBeenCalledTimes(1)
+
+			const diagnostics = hostDiagnostics.get?.()
+			expect(diagnostics).toEqual({
+				gstRunning: true,
+				gstError: null,
+				hostStatus: expect.any(String),
+			})
+			expect(probeInputInjector).toHaveBeenCalledTimes(1)
+			await stopServer()
 		} finally {
 			once.mockRestore()
 		}

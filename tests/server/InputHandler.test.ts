@@ -3,10 +3,17 @@ import { InputHandler } from "@/server/InputHandler.ts"
 import { DEFAULT_CONFIG, MAX_COORD } from "@/server/constants.ts"
 import type { InputConfig, PlatformInjector } from "@/server/types.ts"
 
+const { mockedPlatform } = vi.hoisted(() => ({
+	mockedPlatform: { value: "other" },
+}))
+
 // Force the stub injector so these tests never touch real input devices.
 vi.mock("node:os", async (importOriginal) => {
 	const real = await importOriginal<typeof import("node:os")>()
-	return { ...real, default: { ...real, platform: () => "other" } }
+	return {
+		...real,
+		default: { ...real, platform: () => mockedPlatform.value },
+	}
 })
 
 function setup(
@@ -322,5 +329,28 @@ describe("InputHandler pinch zoom", () => {
 		await zoom(Number.POSITIVE_INFINITY)
 
 		expect(wheelCalls).toEqual([])
+	})
+})
+
+describe("InputHandler driver start-up failure", () => {
+	afterEach(() => {
+		mockedPlatform.value = "other"
+		vi.restoreAllMocks()
+	})
+
+	it("reports a failed driver build as an Input Driver Error", () => {
+		// Under Vitest, require("./drivers/windows") cannot resolve the .ts driver,
+		// so the build fails before any driver code runs and no real device is made.
+		mockedPlatform.value = "win32"
+		vi.spyOn(console, "warn").mockImplementation(() => {})
+		const onError = vi.fn()
+
+		new InputHandler({}, 0, onError)
+
+		expect(onError).toHaveBeenCalledTimes(1)
+		expect(onError).toHaveBeenCalledWith(
+			"Input Driver Error",
+			expect.stringContaining("Input injector initialization failed"),
+		)
 	})
 })
