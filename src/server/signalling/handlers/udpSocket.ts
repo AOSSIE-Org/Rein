@@ -166,10 +166,9 @@ export class UdpSocketManager {
 			// which ensures the OS port is released promptly on restart.
 			socket.unref()
 			this.bound[trackKind] = true
+			this.rebindBackoffMs[trackKind] = this.initialBackoffMs
 			if (this.bound.video && this.bound.audio) {
 				this.hasError = false
-				this.rebindBackoffMs.video = this.initialBackoffMs
-				this.rebindBackoffMs.audio = this.initialBackoffMs
 			}
 			logger.info(
 				`UDP socket listening for ${trackKind} RTP packets on ${RTP_HOST}:${port}`,
