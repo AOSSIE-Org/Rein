@@ -147,4 +147,17 @@ describe("TrackpadPage presentation mode guards", () => {
 			t("presentation", "mediaPauseUnsupported"),
 		)
 	})
+
+	it("sends paused: false when a supported session connects outside Presentation Mode", () => {
+		mockStatus = "connecting"
+		const { rerender } = render(<TrackpadPage />)
+		expect(mockSend).not.toHaveBeenCalled()
+
+		mockStatus = "connected"
+		act(() => {
+			rerender(<TrackpadPage />)
+		})
+
+		expect(mockSend).toHaveBeenCalledWith({ type: "media", paused: false })
+	})
 })

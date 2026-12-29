@@ -24,15 +24,23 @@ function createHarness(config?: {
 		west: { id: "prev", label: "Prev", trigger: westTrigger },
 		east: { id: "next", label: "Next", trigger: eastTrigger },
 	}
+	const onStateChange = vi.fn()
 	const controller = createRadialController({
 		getSlots: () => slots,
 		getMetrics: () => METRICS,
-		onStateChange: vi.fn(),
+		onStateChange,
 		config,
 		vibrate,
 		playSound,
 	})
-	return { controller, westTrigger, eastTrigger, vibrate, playSound }
+	return {
+		controller,
+		westTrigger,
+		eastTrigger,
+		vibrate,
+		playSound,
+		onStateChange,
+	}
 }
 
 describe("radialController", () => {
@@ -76,5 +84,63 @@ describe("radialController", () => {
 		expect(h.playSound).toHaveBeenCalledTimes(3)
 
 		h.controller.destroy()
+	})
+
+	it("ignores a second pointer while another pointer owns the hold", () => {
+		const h = createHarness()
+		const eastPress = {
+			pointerId: 1,
+			clientX: METRICS.centerX + ARC_MID,
+			clientY: METRICS.centerY,
+		}
+		const westPress = {
+			pointerId: 2,
+			clientX: METRICS.centerX - ARC_MID,
+			clientY: METRICS.centerY,
+		}
+
+		expect(h.controller.handlePointerDown(eastPress)).toBe(true)
+		expect(h.controller.handlePointerDown(westPress)).toBe(false)
+		h.controller.handlePointerUp(westPress)
+		expect(h.westTrigger).not.toHaveBeenCalled()
+
+		vi.advanceTimersByTime(holdDelayMs)
+		expect(h.eastTrigger).toHaveBeenCalledTimes(2)
+		h.controller.destroy()
+	})
+
+	it("stops repetition on owning pointer cancel, cancel(), and destroy()", () => {
+		const h = createHarness()
+		const eastPress = {
+			pointerId: 1,
+			clientX: METRICS.centerX + ARC_MID,
+			clientY: METRICS.centerY,
+		}
+
+		h.controller.handlePointerDown(eastPress)
+		vi.advanceTimersByTime(holdDelayMs)
+		expect(h.eastTrigger).toHaveBeenCalledTimes(2)
+
+		h.controller.handlePointerCancel(eastPress)
+		expect(h.onStateChange).toHaveBeenLastCalledWith({
+			state: "IDLE",
+			activeSlot: null,
+		})
+		vi.advanceTimersByTime(repeatIntervalMs * 2)
+		expect(h.eastTrigger).toHaveBeenCalledTimes(2)
+
+		h.controller.handlePointerDown(eastPress)
+		vi.advanceTimersByTime(holdDelayMs)
+		expect(h.eastTrigger).toHaveBeenCalledTimes(4)
+		h.controller.cancel()
+		vi.advanceTimersByTime(repeatIntervalMs * 2)
+		expect(h.eastTrigger).toHaveBeenCalledTimes(4)
+
+		h.controller.handlePointerDown(eastPress)
+		vi.advanceTimersByTime(holdDelayMs)
+		expect(h.eastTrigger).toHaveBeenCalledTimes(6)
+		h.controller.destroy()
+		vi.advanceTimersByTime(repeatIntervalMs * 2)
+		expect(h.eastTrigger).toHaveBeenCalledTimes(6)
 	})
 })

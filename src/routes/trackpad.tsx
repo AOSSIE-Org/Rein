@@ -208,22 +208,12 @@ function TrackpadPage() {
 		}
 	}, [])
 
-	// Gate per-session RTP forwarding only while Presentation Mode is active
-	// and the connected host advertises media-pause support.
+	// Always sync presentationMode whenever a supported session connects, because
+	// the offer request may have pre-paused the session before data channels opened.
 	useEffect(() => {
-		if (status !== "connected") return
-		if (presentationMode) {
-			if (mediaPauseSupported !== true) return
-			mediaPausedRef.current = true
-			broadcastMessage({ type: "media", paused: true })
-			return
-		}
-		if (mediaPausedRef.current) {
-			mediaPausedRef.current = false
-			if (mediaPauseSupported === true) {
-				broadcastMessage({ type: "media", paused: false })
-			}
-		}
+		if (status !== "connected" || mediaPauseSupported !== true) return
+		mediaPausedRef.current = presentationMode
+		broadcastMessage({ type: "media", paused: presentationMode })
 	}, [presentationMode, status, mediaPauseSupported, broadcastMessage])
 
 	useEffect(() => {
@@ -284,7 +274,10 @@ function TrackpadPage() {
 		setPresentationMode((prev) => !prev)
 	}, [presentationMode, mediaPauseSupported, cancelGesture, showToast])
 
-	const mouseInput = useMouseInput(broadcastMessage, !presentationMode)
+	const mouseInput = useMouseInput(
+		broadcastMessage,
+		!presentationMode && !hasBlockingError,
+	)
 	const {
 		isLocked: isPointerLocked,
 		showLockHint,
