@@ -6,6 +6,7 @@ export const WHEEL_SCALE = 3
 export const PINCH_PAN_THRESHOLD = 2
 export const DEFAULT_CONFIG: InputConfig = {
 	sensitivity: 1.0,
+	scrollSensitivity: 1.0,
 	invertScroll: false,
 	acceleration: true,
 	screenWidth: DEFAULT_SCREEN_WIDTH,

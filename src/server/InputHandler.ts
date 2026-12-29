@@ -49,6 +49,7 @@ export class InputHandler {
 
 	private config: InputConfig = {
 		sensitivity: 1.0,
+		scrollSensitivity: 1.0,
 		invertScroll: false,
 		acceleration: true,
 		screenWidth: DEFAULT_SCREEN_WIDTH,
@@ -345,7 +346,11 @@ export class InputHandler {
 			}
 
 			case "scroll": {
-				this.injector.injectMouseWheel(msg.dx ?? 0, msg.dy ?? 0)
+				const scale = this.config.scrollSensitivity
+				this.injector.injectMouseWheel(
+					(msg.dx ?? 0) * scale,
+					(msg.dy ?? 0) * scale,
+				)
 				break
 			}
 

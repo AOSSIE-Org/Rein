@@ -9,6 +9,7 @@ export interface ServerConfig {
 	address?: string
 	inputThrottleMs?: number
 	sensitivity?: number
+	scrollSensitivity?: number
 	invertScroll?: boolean
 	verboseLogs?: boolean
 	/** framerate: null = dynamic frame rate. */

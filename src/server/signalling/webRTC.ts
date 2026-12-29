@@ -443,6 +443,10 @@ export class WebRTCManager {
 			return {
 				sensitivity:
 					typeof cfg.sensitivity === "number" ? cfg.sensitivity : 1.0,
+				scrollSensitivity:
+					typeof cfg.scrollSensitivity === "number"
+						? cfg.scrollSensitivity
+						: 1.0,
 				invertScroll:
 					typeof cfg.invertScroll === "boolean" ? cfg.invertScroll : false,
 			}
@@ -451,6 +455,6 @@ export class WebRTCManager {
 				`Failed to read initial config from server-config.json: ${String(e)}`,
 			)
 		}
-		return { sensitivity: 1.0, invertScroll: false }
+		return { sensitivity: 1.0, scrollSensitivity: 1.0, invertScroll: false }
 	}
 }

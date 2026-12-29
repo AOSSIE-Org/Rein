@@ -3,15 +3,19 @@ import { getLocalStorageItem } from "./safeLocalStorage"
 
 export interface ClientInputConfig {
 	sensitivity: number
+	scrollSensitivity: number
 	invertScroll: boolean
 }
 
-/** Reads the sensitivity and invert-scroll settings saved on this device. */
+/** Reads the input settings saved on this device. */
 export function readClientInputConfig(): ClientInputConfig {
 	const saved = getLocalStorageItem("rein_sensitivity")
 	const parsed = saved ? Number.parseFloat(saved) : Number.NaN
+	const savedScroll = getLocalStorageItem("rein_scroll_sensitivity")
+	const parsedScroll = savedScroll ? Number.parseFloat(savedScroll) : Number.NaN
 	return {
 		sensitivity: Number.isFinite(parsed) ? parsed : 1.0,
+		scrollSensitivity: Number.isFinite(parsedScroll) ? parsedScroll : 1.0,
 		invertScroll: getLocalStorageItem("rein_invert") === "true",
 	}
 }

@@ -78,6 +78,10 @@ export function ClientTab({ authToken }: ClientTabProps) {
 		() => readClientInputConfig().sensitivity,
 	)
 
+	const [scrollSensitivity, setScrollSensitivity] = useState<number>(
+		() => readClientInputConfig().scrollSensitivity,
+	)
+
 	const [invertScroll, setInvertScroll] = useState<boolean>(
 		() => readClientInputConfig().invertScroll,
 	)
@@ -108,14 +112,17 @@ export function ClientTab({ authToken }: ClientTabProps) {
 	const setClientConfig = (
 		sensitivityVal: number,
 		invertedScrollVal: boolean,
+		scrollSensitivityVal = scrollSensitivity,
 	) => {
 		setLocalStorageItem("rein_sensitivity", String(sensitivityVal))
+		setLocalStorageItem("rein_scroll_sensitivity", String(scrollSensitivityVal))
 		setLocalStorageItem("rein_invert", JSON.stringify(invertedScrollVal))
 
 		if (timerRef.current) clearTimeout(timerRef.current)
 		timerRef.current = setTimeout(() => {
 			sendClientInputConfig(authToken, {
 				sensitivity: sensitivityVal,
+				scrollSensitivity: scrollSensitivityVal,
 				invertScroll: invertedScrollVal,
 			}).catch((err) => console.error("Error updating config:", err))
 		}, 300)
@@ -177,6 +184,38 @@ export function ClientTab({ authToken }: ClientTabProps) {
 						const val = Number.parseFloat(e.target.value) || 1.0
 						setSensitivity(val)
 						setClientConfig(val, invertScroll)
+					}}
+					className="range range-primary range-sm w-full"
+				/>
+
+				<div className="mt-2 flex w-full justify-between px-2 text-xs opacity-50">
+					<span>{t("clientTab", "slow")}</span>
+					<span>{t("clientTab", "default")}</span>
+					<span>{t("clientTab", "fast")}</span>
+				</div>
+			</div>
+
+			<div className="form-control w-full">
+				<label className="label mb-3" htmlFor="scroll-sensitivity-slider">
+					<span className="label-text">
+						{t("clientTab", "scrollSensitivity")}
+					</span>
+					<span className="label-text-alt font-mono">
+						{scrollSensitivity.toFixed(1)}x
+					</span>
+				</label>
+
+				<input
+					type="range"
+					id="scroll-sensitivity-slider"
+					min="0.1"
+					max="6.0"
+					step="0.1"
+					value={scrollSensitivity}
+					onChange={(e) => {
+						const val = Number.parseFloat(e.target.value) || 1.0
+						setScrollSensitivity(val)
+						setClientConfig(sensitivity, invertScroll, val)
 					}}
 					className="range range-primary range-sm w-full"
 				/>

@@ -620,3 +620,23 @@ describe("parseInputConfig", () => {
 		expect(parseInputConfig({ screenHeight: value }).ok).toBe(false)
 	})
 })
+
+describe("parseInputConfig scrollSensitivity", () => {
+	it("accepts valid scrollSensitivity", () => {
+		expect(parseInputConfig({ scrollSensitivity: 2.5 })).toEqual({
+			ok: true,
+			config: { scrollSensitivity: 2.5 },
+		})
+	})
+
+	it.each([
+		"fast",
+		null,
+		0,
+		MIN_SENSITIVITY - 0.01,
+		MAX_SENSITIVITY + 1,
+		Number.NaN,
+	])("rejects invalid scrollSensitivity: %j", (scrollSensitivity) => {
+		expect(parseInputConfig({ scrollSensitivity }).ok).toBe(false)
+	})
+})

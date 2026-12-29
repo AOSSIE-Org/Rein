@@ -7,6 +7,7 @@ export interface TouchContact {
 
 export interface InputConfig {
 	sensitivity: number
+	scrollSensitivity: number
 	invertScroll: boolean
 	acceleration: boolean
 	screenWidth: number

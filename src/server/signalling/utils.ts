@@ -209,6 +209,25 @@ export function parseInputConfig(
 		config.sensitivity = val
 	}
 
+	if (
+		Object.hasOwn(raw, "scrollSensitivity") &&
+		raw.scrollSensitivity !== undefined
+	) {
+		const val = raw.scrollSensitivity
+		if (
+			typeof val !== "number" ||
+			!Number.isFinite(val) ||
+			val < MIN_SENSITIVITY ||
+			val > MAX_SENSITIVITY
+		) {
+			return {
+				ok: false,
+				error: `Invalid scrollSensitivity: must be a finite number between ${MIN_SENSITIVITY} and ${MAX_SENSITIVITY}`,
+			}
+		}
+		config.scrollSensitivity = val
+	}
+
 	for (const key of BOOLEAN_INPUT_KEYS) {
 		if (Object.hasOwn(raw, key) && raw[key] !== undefined) {
 			const val = raw[key]

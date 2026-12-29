@@ -26,6 +26,7 @@ export const i18n = {
 		},
 		clientTab: {
 			mouseSensitivity: "Mouse Sensitivity",
+			scrollSensitivity: "Scroll Sensitivity",
 			slow: "Slow",
 			default: "Default",
 			fast: "Fast",

@@ -324,3 +324,33 @@ describe("InputHandler pinch zoom", () => {
 		expect(wheelCalls).toEqual([])
 	})
 })
+
+describe("InputHandler scroll sensitivity", () => {
+	it("scales scroll deltas by scrollSensitivity without affecting zoom", async () => {
+		const handler = new InputHandler({ scrollSensitivity: 2 }, 0)
+		const wheelCalls: string[] = []
+		const injector: PlatformInjector = {
+			updateConfig: () => {},
+			injectMouseMove: () => {},
+			injectMouseAbsolute: () => {},
+			injectMouseButton: () => {},
+			injectMouseWheel: (dx, dy) => wheelCalls.push(`wheel:${dx},${dy}`),
+			injectKey: (key, pos = "") => wheelCalls.push(`${key}:${pos}`),
+			injectCombo: () => {},
+			injectText: () => {},
+			injectTouch: () => {},
+			injectGamepadButton: () => {},
+			injectGamepadAxis: () => {},
+			destroy: () => {},
+		}
+		Object.defineProperty(handler, "injector", { value: injector })
+
+		await handler.handleMessage({ type: "scroll", dx: 2, dy: 3 })
+		expect(wheelCalls).toEqual(["wheel:4,6"])
+
+		// Zoom (pinch) uses ctrl+wheel and must stay independent of scrollSensitivity.
+		await handler.handleMessage({ type: "zoom", delta: 2 })
+		expect(wheelCalls).toContain("control:HOLD")
+		expect(wheelCalls).toContain("wheel:0,-1")
+	})
+})
