@@ -220,4 +220,30 @@ describe("UdpSocketManager RTP forwarding", () => {
 			vi.useRealTimers()
 		}
 	})
+
+	it("resets a track's backoff on bind even while the other track stays unbound", async () => {
+		vi.useFakeTimers()
+		try {
+			manager = new UdpSocketManager(new Map<string, RtpClientSession>())
+			await vi.waitFor(() => expect(sockets).toHaveLength(2))
+
+			const [videoSocket, audioSocket] = sockets
+			// Keep video permanently unbound so the both-bound reset never runs.
+			videoSocket.bind = vi.fn()
+
+			audioSocket.emit("error", new Error("bind EADDRINUSE 127.0.0.1:5006"))
+			await vi.advanceTimersByTimeAsync(500)
+			expect(sockets).toHaveLength(3)
+			const reboundAudio = sockets[2]
+
+			// A second audio failure must still retry after the base 500 ms delay.
+			reboundAudio.emit("error", new Error("bind EADDRINUSE 127.0.0.1:5006"))
+			await vi.advanceTimersByTimeAsync(499)
+			expect(sockets).toHaveLength(3)
+			await vi.advanceTimersByTimeAsync(1)
+			expect(sockets).toHaveLength(4)
+		} finally {
+			vi.useRealTimers()
+		}
+	})
 })
