@@ -1,4 +1,5 @@
 import { createRequire } from "node:module"
+import http from "node:http"
 import net from "node:net"
 import path from "node:path"
 import { describe, expect, it, vi } from "vitest"
@@ -35,6 +36,7 @@ const {
 	resolveIconPath,
 	isPortFree,
 	findAvailablePort,
+	waitForServer,
 } = require("../../electron/main.cjs") as {
 	getDevServerUrl: (
 		isPackaged?: boolean,
@@ -56,6 +58,11 @@ const {
 		isFree?: (port: number) => Promise<boolean>,
 		maxAttempts?: number,
 	) => Promise<number>
+	waitForServer: (
+		url: string,
+		launchId: string,
+		timeoutMs?: number,
+	) => Promise<void>
 }
 
 Module._load = origLoad
@@ -120,6 +127,42 @@ describe("electron/main.cjs helpers", () => {
 		).toBeUndefined()
 		expect(getDevServerUrl(false, {})).toBeUndefined()
 	})
+
+	async function withServer(
+		headers: Record<string, string>,
+		run: (url: string) => Promise<void>,
+	) {
+		const server = http.createServer((_req, res) => {
+			res.writeHead(200, headers).end("page")
+		})
+		await new Promise<void>((resolve) =>
+			server.listen({ port: 0, host: "127.0.0.1" }, resolve),
+		)
+		const { port } = server.address() as net.AddressInfo
+		try {
+			await run(`http://127.0.0.1:${port}`)
+		} finally {
+			server.closeAllConnections()
+			await new Promise((resolve) => server.close(resolve))
+		}
+	}
+
+	it("is ready when its own server replies", async () => {
+		await withServer({ "X-Rein-Launch-Id": "mine" }, async (url) => {
+			await expect(waitForServer(url, "mine", 2000)).resolves.toBeUndefined()
+		})
+	})
+
+	it.each<Record<string, string>>([{}, { "X-Rein-Launch-Id": "other" }])(
+		"does not accept a reply from another program (%o)",
+		async (headers) => {
+			await withServer(headers, async (url) => {
+				await expect(waitForServer(url, "mine", 300)).rejects.toThrow(
+					"Server did not respond within 300ms",
+				)
+			})
+		},
+	)
 
 	it("keeps the configured port when it is free", async () => {
 		await expect(findAvailablePort(3000, async () => true)).resolves.toBe(3000)

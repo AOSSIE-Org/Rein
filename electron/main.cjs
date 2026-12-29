@@ -2,6 +2,7 @@ const { app, BrowserWindow, utilityProcess, dialog } = require('electron');
 const path = require('path');
 const http = require('http');
 const net = require('net');
+const { randomUUID } = require('crypto');
 const fs = require('fs');
 
 let mainWindow;
@@ -72,7 +73,9 @@ async function findAvailablePort(startPort, isFree = isPortFree, maxAttempts = 2
   throw new Error(`No free port found between ${startPort} and ${lastPort}`);
 }
 
-function waitForServer(url, timeoutMs = 30000, requestTimeoutMs = 3000) {
+// Another program can take the port between the free-port check and our server
+// starting, so only a reply carrying this launch's ID counts as ready.
+function waitForServer(url, launchId, timeoutMs = 30000, requestTimeoutMs = 3000) {
   return new Promise((resolve, reject) => {
     let settled = false;
     const settle = (fn, val) => {
@@ -88,7 +91,11 @@ function waitForServer(url, timeoutMs = 30000, requestTimeoutMs = 3000) {
 
     const check = () => {
       if (settled) return;
-      const req = http.get(url, () => settle(resolve));
+      const req = http.get(url, (res) => {
+        res.resume();
+        if (res.headers['x-rein-launch-id'] === launchId) settle(resolve);
+        else if (!settled) setTimeout(check, 500);
+      });
       req.setTimeout(requestTimeoutMs, () => req.destroy());
       req.on('error', () => {
         if (!settled) setTimeout(check, 500);
@@ -152,6 +159,7 @@ function startServer() {
     }
 
     log(`Starting server: ${serverPath}`);
+    const launchId = randomUUID();
 
     serverProcess = utilityProcess.fork(serverPath, [], {
       stdio: 'pipe',
@@ -160,6 +168,7 @@ function startServer() {
         HOST: serverHost,
         PORT: serverPort.toString(),
         REIN_DATA_DIR: app.getPath('userData'),
+        REIN_LAUNCH_ID: launchId,
       },
     });
 
@@ -192,7 +201,7 @@ function startServer() {
       }
     });
 
-    waitForServer(`http://localhost:${serverPort}`, 30000)
+    waitForServer(`http://localhost:${serverPort}`, launchId, 30000)
       .then(() => { ready = true; resolve(); })
       .catch(reject);
   });
@@ -248,4 +257,5 @@ module.exports = {
   resolveIconPath,
   isPortFree,
   findAvailablePort,
+  waitForServer,
 };

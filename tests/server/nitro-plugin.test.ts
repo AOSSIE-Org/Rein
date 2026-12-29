@@ -21,6 +21,7 @@ describe("Nitro signaling initialization", () => {
 		net.Server.prototype.listen = originalListen
 		vi.clearAllMocks()
 		vi.unstubAllGlobals()
+		vi.unstubAllEnvs()
 	})
 
 	it("leaves listen untouched for Vite's preview TCP probe", async () => {
@@ -83,6 +84,27 @@ describe("Nitro signaling initialization", () => {
 		expect(loadServerConfig).toHaveBeenCalled()
 		expect(saveServerConfig).not.toHaveBeenCalled()
 	})
+
+	it.each(["launch-1", undefined])(
+		"answers with the launch ID only when it is set (%s)",
+		async (launchId) => {
+			vi.stubEnv("REIN_LAUNCH_ID", launchId)
+			const { default: initialize } = await import("@/server/nitro-plugin.ts")
+			initialize({})
+			const server = createServer((_req, res) => res.writeHead(200).end())
+			await new Promise<void>((resolve) =>
+				server.listen({ port: 0, host: "127.0.0.1" }, resolve),
+			)
+			const { port } = server.address() as net.AddressInfo
+			try {
+				const res = await fetch(`http://127.0.0.1:${port}/`)
+				expect(res.headers.get("x-rein-launch-id")).toBe(launchId ?? null)
+			} finally {
+				server.closeAllConnections()
+				await new Promise((resolve) => server.close(resolve))
+			}
+		},
+	)
 
 	it("keeps the server running when config cannot be saved", async () => {
 		vi.mocked(saveServerConfig).mockImplementationOnce(() => {

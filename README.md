@@ -338,7 +338,7 @@ Port `5004/UDP` is an internal loopback relay between GStreamer and Rein and mus
 
 ### 2. Connect Through a Browser
 
-Connecting is as simple as scanning a QR code. On the PC running Rein, open the Settings page:
+Connecting is as simple as scanning a QR code. On the PC running Rein, open **Settings** in the desktop window, or open this page in a browser (replace `3000` if Rein is using another port):
 
 ```text
 http://localhost:3000/settings
