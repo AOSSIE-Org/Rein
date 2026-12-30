@@ -6,6 +6,10 @@
  */
 
 import logger from "../../utils/logger.ts"
+import {
+	PORTAL_REPLY_TIMEOUT_MS,
+	PORTAL_REQUEST_TIMEOUT_MS,
+} from "../constants.ts"
 import { generateToken } from "../tokenStore.ts"
 import type * as DBus from "dbus-next"
 import type { Message } from "dbus-next"
@@ -18,6 +22,28 @@ declare module "dbus-next" {
 }
 
 type SessionBus = ReturnType<typeof DBus.sessionBus>
+
+const PORTAL_DEST = "org.freedesktop.portal.Desktop"
+const PORTAL_PATH = "/org/freedesktop/portal/desktop"
+
+/** dbus-next calls never settle once the connection is lost, so limit the wait. */
+async function withReplyTimeout<T>(
+	reply: Promise<T>,
+	timeoutMs = PORTAL_REPLY_TIMEOUT_MS,
+): Promise<T> {
+	let timer: ReturnType<typeof setTimeout> | undefined
+	const timeout = new Promise<never>((_, reject) => {
+		timer = setTimeout(
+			() => reject(new Error("Wayland portal did not reply")),
+			timeoutMs,
+		)
+	})
+	try {
+		return await Promise.race([reply, timeout])
+	} finally {
+		clearTimeout(timer)
+	}
+}
 
 export class ImplementDbus {
 	private sessionPath: string | null = null
@@ -44,21 +70,41 @@ export class ImplementDbus {
 		this.unwatchSession = null
 		if (this.sessionPath && this.dbusConnection) {
 			try {
-				const portalDest = "org.freedesktop.portal.Desktop"
-				const sessionObj = await this.dbusConnection.getProxyObject(
-					portalDest,
-					this.sessionPath,
+				await withReplyTimeout(
+					this.closePortalSession(this.dbusConnection, this.sessionPath),
 				)
-				const sessionInterface = sessionObj.getInterface(
-					"org.freedesktop.portal.Session",
-				)
-				await sessionInterface.Close()
-			} catch {}
+			} catch (err) {
+				logger.warn(`Failed to close Wayland session: ${String(err)}`)
+				// Without a token the connection closes too, which ends the session
+				this.restoreToken = null
+			}
 		}
 		this.sessionPath = null
 		this.pipewireNodeId = null
 		// The portal forgets the token when its connection closes
 		if (!this.restoreToken) this.disconnect()
+	}
+
+	private async closePortalSession(
+		connection: SessionBus,
+		sessionPath: string,
+	): Promise<void> {
+		const sessionObj = await connection.getProxyObject(PORTAL_DEST, sessionPath)
+		await sessionObj.getInterface("org.freedesktop.portal.Session").Close()
+	}
+
+	/** dbus-next does not report a clean disconnect, so ask before reusing one. */
+	private async canReuseConnection(): Promise<boolean> {
+		if (!this.restoreToken || !this.dbusConnection) return false
+		try {
+			await withReplyTimeout(
+				this.dbusConnection.getProxyObject(PORTAL_DEST, PORTAL_PATH),
+			)
+			return true
+		} catch (err) {
+			logger.warn(`Reconnecting to the Wayland portal: ${String(err)}`)
+			return false
+		}
 	}
 
 	private disconnect(): void {
@@ -72,7 +118,8 @@ export class ImplementDbus {
 	public async initializeDbus() {
 		// The old session shares this state, so let it finish closing first
 		await this.closing
-		if (!this.restoreToken) {
+		if (!(await this.canReuseConnection())) {
+			this.restoreToken = null
 			this.disconnect()
 			await this.connect()
 		}
@@ -132,7 +179,7 @@ export class ImplementDbus {
 					connection.on("message", handler)
 					timeout = setTimeout(
 						() => reject(new Error("Portal request timeout")),
-						30000,
+						PORTAL_REQUEST_TIMEOUT_MS,
 					)
 				},
 			)
@@ -160,9 +207,10 @@ export class ImplementDbus {
 		this.restoreToken = null
 		if (!this.dbusConnection || !this.dbusModule) return
 		const { Variant } = this.dbusModule
-		const portalDest = "org.freedesktop.portal.Desktop"
-		const portalPath = "/org/freedesktop/portal/desktop"
-		const obj = await this.dbusConnection.getProxyObject(portalDest, portalPath)
+		const obj = await withReplyTimeout(
+			this.dbusConnection.getProxyObject(PORTAL_DEST, PORTAL_PATH),
+			PORTAL_REQUEST_TIMEOUT_MS,
+		)
 		const screenCast = obj.getInterface("org.freedesktop.portal.ScreenCast")
 		// 1. Create Session
 		const token = generateToken().replaceAll("-", "_")
@@ -184,9 +232,8 @@ export class ImplementDbus {
 		}
 
 		try {
-			const sessionObj = await this.dbusConnection.getProxyObject(
-				portalDest,
-				this.sessionPath,
+			const sessionObj = await withReplyTimeout(
+				this.dbusConnection.getProxyObject(PORTAL_DEST, this.sessionPath),
 			)
 			const sessionInterface = sessionObj.getInterface(
 				"org.freedesktop.portal.Session",
@@ -219,16 +266,17 @@ export class ImplementDbus {
 		try {
 			const propInterface = obj.getInterface("org.freedesktop.DBus.Properties")
 			if (propInterface && typeof propInterface.Get === "function") {
-				const modesVariant = await propInterface.Get(
-					"org.freedesktop.portal.ScreenCast",
-					"AvailableCursorModes",
+				const modesVariant = await withReplyTimeout<DBus.Variant>(
+					propInterface.Get(
+						"org.freedesktop.portal.ScreenCast",
+						"AvailableCursorModes",
+					),
 				)
 				const modes = Number(modesVariant?.value ?? 0)
 				// Bit 2 indicates embedded cursor mode (1: hidden, 2: embedded, 4: metadata)
 				supportsEmbeddedCursor = (modes & 2) !== 0
-				const versionVariant = await propInterface.Get(
-					"org.freedesktop.portal.ScreenCast",
-					"version",
+				const versionVariant = await withReplyTimeout<DBus.Variant>(
+					propInterface.Get("org.freedesktop.portal.ScreenCast", "version"),
 				)
 				// persist_mode and restore_token were added in version 4
 				supportsRestore = Number(versionVariant?.value ?? 0) >= 4

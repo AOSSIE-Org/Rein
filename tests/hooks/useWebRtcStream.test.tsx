@@ -458,6 +458,10 @@ describe("useWebRtcStream cleanup lifecycle", () => {
 
 		rerender({ wantsMedia: false })
 		await act(async () => finishStats(stats))
+		rerender({ wantsMedia: true })
+		await act(async () => {
+			await vi.advanceTimersByTimeAsync(2000)
+		})
 
 		expect(pc?.close).not.toHaveBeenCalled()
 	})

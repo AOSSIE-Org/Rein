@@ -585,7 +585,11 @@ export function useWebRtcStream({
 			}
 			try {
 				const stats = await pc.getStats()
-				if (!wantsMediaRef.current || !isWatchdogActive()) {
+				if (!wantsMediaRef.current) {
+					lastBytesTime = Date.now()
+					return
+				}
+				if (!isWatchdogActive()) {
 					return
 				}
 				for (const report of stats.values()) {

@@ -1,5 +1,7 @@
 import { EventEmitter } from "node:events"
+import type * as DBus from "dbus-next"
 import { afterEach, describe, expect, it, vi } from "vitest"
+import { PORTAL_REPLY_TIMEOUT_MS } from "@/server/constants.ts"
 import { ImplementDbus } from "@/server/gstreamer/utils.ts"
 
 const { sessionBus } = vi.hoisted(() => ({ sessionBus: vi.fn() }))
@@ -220,6 +222,68 @@ describe("Wayland ScreenCast permission reuse", () => {
 
 		expect(dbus.pipewireNodeId).toBe(42)
 		expect(disconnect).not.toHaveBeenCalled()
+	})
+
+	it("asks again on a new connection when the old one no longer answers", async () => {
+		const { bus, screenCast, disconnect } = mockBus({
+			version: 4,
+			restoreTokens: ["first"],
+		})
+		const dbus = new ImplementDbus()
+		await dbus.initializeDbus()
+		await dbus.dispose()
+
+		vi.useFakeTimers()
+		vi.spyOn(
+			bus as unknown as ReturnType<typeof DBus.sessionBus>,
+			"getProxyObject",
+		).mockReturnValueOnce(new Promise(() => {}))
+		const resuming = dbus.initializeDbus()
+		await vi.advanceTimersByTimeAsync(PORTAL_REPLY_TIMEOUT_MS)
+		await resuming
+
+		expect(disconnect).toHaveBeenCalledTimes(1)
+		expect(sessionBus).toHaveBeenCalledTimes(2)
+		expect(sentTokens(screenCast)).toEqual([undefined, undefined])
+	})
+
+	it("drops the old connection when the portal never confirms the session closed", async () => {
+		const { session, screenCast, disconnect } = mockBus({
+			version: 4,
+			restoreTokens: ["first"],
+		})
+		const dbus = new ImplementDbus()
+		await dbus.initializeDbus()
+
+		vi.useFakeTimers()
+		session.Close.mockReturnValueOnce(new Promise(() => {}))
+		const closing = dbus.dispose()
+		const starting = dbus.initializeDbus()
+		await vi.advanceTimersByTimeAsync(PORTAL_REPLY_TIMEOUT_MS)
+		await Promise.all([closing, starting])
+
+		expect(disconnect).toHaveBeenCalledTimes(1)
+		expect(sentTokens(screenCast)).toEqual([undefined, undefined])
+		expect(dbus.pipewireNodeId).toBe(42)
+	})
+
+	it("waits for a portal that is slow to start", async () => {
+		const { bus } = mockBus({ version: 4, restoreTokens: ["first"] })
+		const typedBus = bus as unknown as ReturnType<typeof DBus.sessionBus>
+		const portalObject = await typedBus.getProxyObject("", "")
+		vi.useFakeTimers()
+		vi.spyOn(typedBus, "getProxyObject").mockReturnValueOnce(
+			new Promise((resolve) => {
+				setTimeout(() => resolve(portalObject), PORTAL_REPLY_TIMEOUT_MS * 2)
+			}),
+		)
+		const dbus = new ImplementDbus()
+
+		const starting = dbus.initializeDbus()
+		await vi.advanceTimersByTimeAsync(PORTAL_REPLY_TIMEOUT_MS * 2)
+
+		await expect(starting).resolves.toBeUndefined()
+		expect(dbus.pipewireNodeId).toBe(42)
 	})
 
 	it("does not ask an older portal to remember the choice", async () => {
