@@ -226,4 +226,53 @@ describe("ScreenMirror pause behavior", () => {
 		fireEvent(video, new Event("pause"))
 		expect(playSpy).toHaveBeenCalledTimes(1)
 	})
+
+	it("keeps paused overlay pointer-events-none so gesture overlay receives touch and mouse events", () => {
+		const stream = createMockStream(1)
+		const onTouchStart = vi.fn()
+		const onTouchMove = vi.fn()
+		const onTouchEnd = vi.fn()
+		const onMouseClick = vi.fn()
+
+		const { container, getByText } = render(
+			React.createElement(ScreenMirror, {
+				scrollMode: false,
+				isTracking: false,
+				handlers: {
+					onTouchStart,
+					onTouchMove,
+					onTouchEnd,
+				},
+				videoStream: stream,
+				trackActive: true,
+				connecting: false,
+				status: "connected",
+				paused: true,
+				onMouseClick,
+			}),
+		)
+
+		const pausedOverlay = getByText("Screen mirror is disabled").parentElement
+		expect(pausedOverlay).not.toBeNull()
+		expect(pausedOverlay?.className).toContain("pointer-events-none")
+
+		const gestureOverlay = container.querySelector("div.z-10")
+		expect(gestureOverlay).not.toBeNull()
+		if (!gestureOverlay) return
+
+		fireEvent.touchStart(gestureOverlay)
+		fireEvent.touchMove(gestureOverlay)
+		fireEvent.touchEnd(gestureOverlay)
+		expect(onTouchStart).toHaveBeenCalledTimes(1)
+		expect(onTouchMove).toHaveBeenCalledTimes(1)
+		expect(onTouchEnd).toHaveBeenCalledTimes(1)
+
+		fireEvent.pointerDown(gestureOverlay, { pointerType: "touch" })
+		fireEvent.click(gestureOverlay)
+		expect(onMouseClick).not.toHaveBeenCalled()
+
+		fireEvent.pointerDown(gestureOverlay, { pointerType: "mouse" })
+		fireEvent.click(gestureOverlay)
+		expect(onMouseClick).toHaveBeenCalledTimes(1)
+	})
 })

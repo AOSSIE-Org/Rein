@@ -264,7 +264,8 @@ export const ScreenMirror = ({
 				</div>
 			)}
 			{paused && trackActive && (
-				<div className="absolute inset-0 z-20 flex flex-col items-center justify-center gap-3 bg-base-200 transition-opacity duration-300">
+				/* pointer-events-none keeps trackpad gestures/clicks on the z-10 overlay working while video is hidden */
+				<div className="pointer-events-none absolute inset-0 z-20 flex flex-col items-center justify-center gap-3 bg-base-200 transition-opacity duration-300">
 					<span className="text-base-content">
 						<ScreenShareOff className="size-12" />
 					</span>
