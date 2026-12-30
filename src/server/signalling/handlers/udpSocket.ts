@@ -25,16 +25,20 @@ export interface RtpClientSession {
 		ClientSession["audioTrack"],
 		"writeRtp" | "notifySourceChanged"
 	>
+	wantsMedia: boolean
 	bytesSent: number
 }
 
 /**
  * Verifies whether a client session is actively ready to receive and process RTP media packets.
  *
+ * Excludes sessions that have hidden the mirror.
  * Excludes sessions before DTLS/SRTP handshake completion ('new', 'connecting') and terminal states ('failed', 'closed').
  * Accurately handles Werift's ICE reconnection semantics where iceConnectionState recovers to 'connected'/'completed'.
  */
 export function isClientReadyForMedia(client: RtpClientSession): boolean {
+	if (!client.wantsMedia) return false
+
 	const connectionState = client.pc?.connectionState
 	const iceConnectionState = client.pc?.iceConnectionState
 

@@ -14,6 +14,7 @@ export interface ClientSession {
 	audioTrack: MediaStreamTrack
 	inputHandler: InputHandler
 	sessionId: string
+	wantsMedia: boolean
 	bytesRecv: number
 	bytesSent: number
 	dcUnordered: RTCDataChannel
