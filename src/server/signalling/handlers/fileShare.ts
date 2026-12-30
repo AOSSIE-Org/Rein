@@ -206,7 +206,8 @@ function parseMultipart(
 
 				// Extract filename from Content-Disposition
 				const nameMatch = headerBlock.match(/filename="([^"]+)"/)
-				const name = nameMatch ? nameMatch[1] : "file"
+				if (!nameMatch) throw new Error("No file in upload")
+				const name = nameMatch[1]
 
 				// Extract Content-Type
 				const ctMatch = headerBlock.match(/Content-Type:\s*([^\r\n]+)/i)

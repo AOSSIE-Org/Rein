@@ -463,3 +463,28 @@ describe("file share event stream", () => {
 		})
 	})
 })
+
+describe("upload without a file", () => {
+	it("returns 400 for a plain text field", async () => {
+		const req = Object.assign(
+			Readable.from([
+				Buffer.from(
+					'--X\r\nContent-Disposition: form-data; name="note"\r\n\r\nhello\r\n--X--\r\n',
+				),
+			]),
+			{
+				url: "/api/files/upload",
+				headers: {
+					host: "localhost",
+					"content-type": "multipart/form-data; boundary=X",
+				},
+				socket: { remoteAddress: "127.0.0.1" },
+			},
+		) as unknown as IncomingMessage
+		const res = new FakeResponse()
+
+		await handleFileUpload(req, asResponse(res), "phone")
+
+		expect(res.statusCode).toBe(400)
+	})
+})
