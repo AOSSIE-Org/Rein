@@ -21,10 +21,15 @@ type SessionBus = ReturnType<typeof DBus.sessionBus>
 
 export class ImplementDbus {
 	private sessionPath: string | null = null
+	private restoreToken: string | null = null
 	public dbusConnection: SessionBus | null = null
 	private dbusModule: typeof import("dbus-next") | null = null
 	public pipewireNodeId: number | null = null
 	public onFailure?: (err: Error) => void
+
+	public hasRestoreToken(): boolean {
+		return this.restoreToken !== null
+	}
 
 	public async dispose() {
 		this.onFailure = undefined
@@ -43,32 +48,47 @@ export class ImplementDbus {
 		}
 		this.sessionPath = null
 		this.pipewireNodeId = null
-		if (this.dbusConnection) {
-			try {
-				this.dbusConnection.disconnect()
-			} catch {}
-			this.dbusConnection = null
-		}
+		// The portal forgets the token when its connection closes
+		if (!this.restoreToken) this.disconnect()
 	}
+
+	private disconnect(): void {
+		if (!this.dbusConnection) return
+		try {
+			this.dbusConnection.disconnect()
+		} catch {}
+		this.dbusConnection = null
+	}
+
 	public async initializeDbus() {
+		if (!this.restoreToken) {
+			this.disconnect()
+			await this.connect()
+		}
+		await this.negotiateScreenCastPortal()
+	}
+
+	private async connect(): Promise<void> {
 		this.dbusModule = await import("dbus-next")
-		this.dbusConnection = this.dbusModule.sessionBus()
+		const connection = this.dbusModule.sessionBus()
+		this.dbusConnection = connection
 		logger.info("D-Bus session bus initialized")
 
-		this.dbusConnection.on("error", (err: Error) => {
+		const handleLoss = (err: Error) => {
+			if (this.dbusConnection !== connection) return
+			this.restoreToken = null
+			this.onFailure?.(err)
+		}
+
+		connection.on("error", (err: Error) => {
 			logger.error(`DBus error: ${err.stack}`)
-			if (this.onFailure) {
-				this.onFailure(err)
-			}
+			handleLoss(err)
 		})
 
-		this.dbusConnection.on("close", () => {
+		connection.on("close", () => {
 			logger.error("DBus connection closed")
-			if (this.onFailure) {
-				this.onFailure(new Error("Wayland D-Bus connection closed"))
-			}
+			handleLoss(new Error("Wayland D-Bus connection closed"))
 		})
-		await this.negotiateScreenCastPortal()
 	}
 
 	private async requestPortal(
@@ -124,6 +144,9 @@ export class ImplementDbus {
 	}
 
 	private async negotiateScreenCastPortal(): Promise<void> {
+		// Each token works only once
+		const restoreToken = this.restoreToken
+		this.restoreToken = null
 		if (!this.dbusConnection || !this.dbusModule) return
 		const { Variant } = this.dbusModule
 		const portalDest = "org.freedesktop.portal.Desktop"
@@ -140,7 +163,8 @@ export class ImplementDbus {
 					handle_token: new Variant("s", `rein_create_req_${token}`),
 				}),
 		)
-		this.sessionPath = sessionResults.session_handle.value
+		const sessionPath: string = sessionResults.session_handle.value
+		this.sessionPath = sessionPath
 
 		if (!this.sessionPath) {
 			throw new Error(
@@ -157,6 +181,7 @@ export class ImplementDbus {
 				"org.freedesktop.portal.Session",
 			)
 			sessionInterface.on("Closed", (results: unknown) => {
+				if (this.sessionPath !== sessionPath) return
 				logger.warn(
 					`Wayland session closed via portal: ${JSON.stringify(results)}`,
 				)
@@ -174,6 +199,7 @@ export class ImplementDbus {
 
 		// 2. Select Sources
 		let supportsEmbeddedCursor = false
+		let supportsRestore = false
 		try {
 			const propInterface = obj.getInterface("org.freedesktop.DBus.Properties")
 			if (propInterface && typeof propInterface.Get === "function") {
@@ -184,10 +210,16 @@ export class ImplementDbus {
 				const modes = Number(modesVariant?.value ?? 0)
 				// Bit 2 indicates embedded cursor mode (1: hidden, 2: embedded, 4: metadata)
 				supportsEmbeddedCursor = (modes & 2) !== 0
+				const versionVariant = await propInterface.Get(
+					"org.freedesktop.portal.ScreenCast",
+					"version",
+				)
+				// persist_mode and restore_token were added in version 4
+				supportsRestore = Number(versionVariant?.value ?? 0) >= 4
 			}
 		} catch (err) {
 			logger.warn(
-				`Failed to query Wayland AvailableCursorModes: ${err instanceof Error ? err.message : String(err)}`,
+				`Failed to query Wayland ScreenCast properties: ${err instanceof Error ? err.message : String(err)}`,
 			)
 		}
 
@@ -203,6 +235,15 @@ export class ImplementDbus {
 		}
 		if (supportsEmbeddedCursor) {
 			selectOptions.cursor_mode = new this.dbusModule.Variant("u", 2)
+		}
+		if (supportsRestore) {
+			selectOptions.persist_mode = new this.dbusModule.Variant("u", 1)
+			if (restoreToken) {
+				selectOptions.restore_token = new this.dbusModule.Variant(
+					"s",
+					restoreToken,
+				)
+			}
 		}
 		await requestSelectSources(() =>
 			screenCast.SelectSources(this.sessionPath, selectOptions),
@@ -221,6 +262,7 @@ export class ImplementDbus {
 		const streamsVariant = startResults.streams
 		if (streamsVariant?.value && streamsVariant?.value.length > 0) {
 			this.pipewireNodeId = streamsVariant.value[0][0]
+			this.restoreToken = startResults.restore_token?.value ?? null
 			logger.info(
 				`Wayland Portal negotiated. PipeWire Node: ${this.pipewireNodeId}`,
 			)

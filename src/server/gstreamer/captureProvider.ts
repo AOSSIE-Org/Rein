@@ -11,6 +11,7 @@ import { ImplementDbus } from "./utils.ts"
 export interface CaptureProvider {
 	initialize(onFailure?: (err: Error) => void): Promise<void>
 	getGStreamerSource(): Promise<string[]>
+	canResumeSilently(): boolean
 	dispose(): Promise<void>
 }
 
@@ -35,6 +36,10 @@ export class WindowsCaptureProvider implements CaptureProvider {
 		]
 	}
 
+	public canResumeSilently(): boolean {
+		return true
+	}
+
 	public async dispose(): Promise<void> {}
 }
 
@@ -53,6 +58,10 @@ export class LinuxX11CaptureProvider implements CaptureProvider {
 		]
 	}
 
+	public canResumeSilently(): boolean {
+		return true
+	}
+
 	public async dispose(): Promise<void> {}
 }
 
@@ -65,11 +74,18 @@ export class MacOSCaptureProvider implements CaptureProvider {
 		return ["avfvideosrc", "capture-screen=true", "capture-screen-cursor=true"]
 	}
 
+	public canResumeSilently(): boolean {
+		return true
+	}
+
 	public async dispose(): Promise<void> {}
 }
 
+// Shared because the portal ties its restore token to one D-Bus connection.
+const portal = new ImplementDbus()
+
 export class LinuxWaylandPortalCaptureProvider implements CaptureProvider {
-	private readonly dbus = new ImplementDbus()
+	private readonly dbus = portal
 	private initialized = false
 	public async initialize(onFailure?: (err: Error) => void): Promise<void> {
 		logger.info("Initializing Wayland Portal capture")
@@ -100,6 +116,10 @@ export class LinuxWaylandPortalCaptureProvider implements CaptureProvider {
 			]
 		}
 		throw new Error("PipeWire node ID not found")
+	}
+
+	public canResumeSilently(): boolean {
+		return this.dbus.hasRestoreToken()
 	}
 
 	public async dispose(): Promise<void> {

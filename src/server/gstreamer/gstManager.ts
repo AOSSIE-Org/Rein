@@ -87,6 +87,10 @@ export class GstManager {
 		return this.process !== null && !this.stopping
 	}
 
+	public canResumeSilently(): boolean {
+		return this.provider?.canResumeSilently() ?? true
+	}
+
 	private getAudioSourceBlocks(cfg: ServerConfig): string[] {
 		if (cfg.audioSource) {
 			return cfg.audioSource.trim().split(/\s+/)
