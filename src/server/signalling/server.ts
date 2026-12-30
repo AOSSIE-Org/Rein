@@ -3,6 +3,7 @@ import { Transform } from "node:stream"
 import logger from "../../utils/logger.ts"
 import winston from "winston"
 import { getOrCreateActiveToken } from "../tokenStore.ts"
+import { CaptureController } from "../gstreamer/captureController.ts"
 import { GstManager, probeGstreamer } from "../gstreamer/gstManager.ts"
 import { WebRTCManager } from "./webRTC.ts"
 import {
@@ -26,6 +27,7 @@ import {
 	type ServerConfig,
 } from "../../utils/configHelper.ts"
 import { getSystemClipboard, setSystemClipboard } from "../clipboard.ts"
+import { CAPTURE_STOP_DELAY_MS } from "../constants.ts"
 
 //routes
 import { handleSessions, handleLatency, handleLogs } from "./handlers/debug.ts"
@@ -53,7 +55,13 @@ let webrtcManager: WebRTCManager | null = null
 let hostStatus: "stopped" | "starting" | "running" | "error" = "stopped"
 const lastReportedLatencyMs: { current: number | null } = { current: null }
 let signalingAttached = false
-let lifecyclePromise: Promise<void> = Promise.resolve()
+let captureBlocked = false
+const capture = new CaptureController({
+	isWanted: () => !captureBlocked && (webrtcManager?.hasMediaDemand() ?? false),
+	start: resumeCapture,
+	suspend: suspendCapture,
+	stopDelayMs: CAPTURE_STOP_DELAY_MS,
+})
 
 // ---------------------------------------------------------------------------
 // SSE log transport
@@ -120,9 +128,41 @@ function createGstManager(): GstManager {
 	const mgr = new GstManager()
 	mgr.setOnError((err) => {
 		hostStatus = "error"
-		webrtcManager?.broadcastError("GStreamer Pipeline Error", err)
+		webrtcManager?.broadcastCaptureError("GStreamer Pipeline Error", err)
 	})
 	return mgr
+}
+
+function createWebRtcManager(): WebRTCManager {
+	return new WebRTCManager(getHostDiagnostics, () => capture.demandChanged())
+}
+
+async function launchCapture(): Promise<void> {
+	hostStatus = "starting"
+	if (!gstManager) gstManager = createGstManager()
+	try {
+		await gstManager.start()
+		hostStatus = "running"
+	} catch (err) {
+		hostStatus = "error"
+		throw err
+	}
+}
+
+async function resumeCapture(): Promise<void> {
+	// A failed capture stays failed until a restart, so it cannot retry in a loop.
+	if (gstManager?.isRunning() || getEffectiveHostStatus() === "error") return
+	await launchCapture()
+	logger.info("Screen capture resumed for a watching client")
+}
+
+async function suspendCapture(): Promise<void> {
+	if (!gstManager?.isRunning()) return
+	if (!gstManager.canResumeSilently()) return
+	// Set first: a stopped pipeline with status "running" is reported as an error.
+	hostStatus = "stopped"
+	await gstManager.stop()
+	logger.info("Screen capture stopped, no client is watching")
 }
 
 // ---------------------------------------------------------------------------
@@ -158,24 +198,20 @@ export function attachSignalingRoutes(server: any): void {
 			logger.warn(`[HealthCheck] GStreamer binary warning: ${gstProbe.error}`)
 		}
 
+		captureBlocked = false
 		if (!webrtcManager) {
-			webrtcManager = new WebRTCManager(getHostDiagnostics)
+			webrtcManager = createWebRtcManager()
 		}
 
 		if (!gstManager) {
-			gstManager = createGstManager()
 			hostStatus = "starting"
-			lifecyclePromise = lifecyclePromise
-				.then(async () => {
-					if (!gstManager) return
-					await gstManager.start()
-					hostStatus = "running"
-					logger.info("GStreamer capture engine started")
-				})
+			capture
+				.run(launchCapture)
+				.then(() => logger.info("GStreamer capture engine started"))
 				.catch((err) => {
 					logger.error(`Failed to start GStreamer capture engine: ${err}`)
-					hostStatus = "error"
 				})
+			capture.demandChanged()
 		}
 
 		const handleApiRequest = (
@@ -202,29 +238,23 @@ export function attachSignalingRoutes(server: any): void {
 			// Host lifecycle  GET/POST /api/host/*
 			if (pathname === "/api/host/start" && req.method === "POST") {
 				if (!requireAuth(req, res)) return
-				if (hostStatus === "running") {
-					json(res, 200, { status: getEffectiveHostStatus() })
-					return
-				}
-				lifecyclePromise = lifecyclePromise
-					.then(async () => {
-						hostStatus = "starting"
-						if (!gstManager) gstManager = createGstManager()
-						await gstManager.start()
-						hostStatus = "running"
-					})
-					.catch((err) => {
+				captureBlocked = false
+				if (hostStatus !== "running") {
+					capture.run(launchCapture).catch((err) => {
 						logger.error(`Failed to start GStreamer: ${err}`)
-						hostStatus = "error"
 					})
+				}
+				capture.demandChanged()
 				json(res, 200, { status: getEffectiveHostStatus() })
 				return
 			}
 
 			if (pathname === "/api/host/stop" && req.method === "POST") {
 				if (!requireAuth(req, res)) return
-				lifecyclePromise = lifecyclePromise
-					.then(async () => {
+				captureBlocked = true
+				capture.cancelStop()
+				capture
+					.run(async () => {
 						hostStatus = "stopped"
 						if (gstManager) {
 							await gstManager.stop()
@@ -612,12 +642,17 @@ export function attachSignalingRoutes(server: any): void {
 
 export async function stopServer() {
 	signalingAttached = false
+	// Clients reconnect while the server closes, which must not restart capture.
+	captureBlocked = true
+	capture.cancelStop()
 	if (webrtcManager) await webrtcManager.shutdown()
 	if (gstManager) await gstManager.stop()
 }
 
 export async function restartServer(): Promise<void> {
-	const restart = lifecyclePromise.then(async () => {
+	captureBlocked = false
+	capture.cancelStop()
+	const restart = capture.run(async () => {
 		logger.info("Executing full server engine restart...")
 		hostStatus = "starting"
 		clearInputInjectorProbeCache()
@@ -644,10 +679,8 @@ export async function restartServer(): Promise<void> {
 		await new Promise((resolve) => setTimeout(resolve, 200))
 
 		try {
-			webrtcManager = new WebRTCManager(getHostDiagnostics)
-			gstManager = createGstManager()
-			await gstManager.start()
-			hostStatus = "running"
+			webrtcManager = createWebRtcManager()
+			await launchCapture()
 			logger.info("Server engine successfully restarted")
 		} catch (err) {
 			hostStatus = "error"
@@ -655,7 +688,8 @@ export async function restartServer(): Promise<void> {
 			throw err
 		}
 	})
-	lifecyclePromise = restart.catch(() => undefined)
+	const followDemand = () => capture.demandChanged()
+	restart.then(followDemand, followDemand)
 	return restart
 }
 
