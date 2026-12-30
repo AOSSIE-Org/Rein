@@ -664,42 +664,109 @@ describe("WebRTCManager concurrent session cap", () => {
 		expect(manager.getSessions()).toHaveLength(1)
 	})
 
-	it("settles offer and releases pending tracking even when setLocalDescription never settles after close", async () => {
-		let markSldEntered!: () => void
-		const sldEntered = new Promise<void>((resolve) => {
-			markSldEntered = resolve
-		})
-		vi.spyOn(
-			MockRTCPeerConnection.prototype,
-			"setLocalDescription",
-		).mockImplementationOnce(() => {
-			markSldEntered()
-			return new Promise<never>(() => {})
-		})
+	it.each(["createOffer", "setLocalDescription"] as const)(
+		"settles offer and releases pending tracking even when %s never settles after close",
+		async (method) => {
+			let markEntered!: () => void
+			const entered = new Promise<void>((resolve) => {
+				markEntered = resolve
+			})
+			vi.spyOn(MockRTCPeerConnection.prototype, method).mockImplementationOnce(
+				() => {
+					markEntered()
+					return new Promise<never>(() => {})
+				},
+			)
+
+			const pendingOffer = manager.handleOffer("127.0.0.1", undefined, null)
+			await entered
+			const pendingId = manager.getSessions().at(-1)?.id
+			expect(pendingId).toBeTruthy()
+
+			expect(
+				manager.handleDisconnect("127.0.0.1", undefined, null, pendingId ?? ""),
+			).toEqual({ ok: true })
+
+			expect(await pendingOffer).toEqual({
+				ok: false,
+				status: 500,
+				error: "Failed to create WebRTC offer",
+			})
+			expect(vi.getTimerCount()).toBe(0)
+
+			const pendingOffers = (
+				manager as unknown as { pendingOffers: Map<string, () => void> }
+			).pendingOffers
+			expect(pendingOffers.size).toBe(0)
+
+			const replacement = await openSession(manager)
+			expect(replacement.sessionId).toBeTruthy()
+			expect(manager.getSessions()).toHaveLength(1)
+		},
+	)
+
+	it("prevents a pending offer waiting on eviction from creating a session after shutdown", async () => {
+		const opened: Awaited<ReturnType<typeof openSession>>[] = []
+		for (let i = 0; i < MAX_SESSIONS; i++) {
+			const entry = await openSession(manager)
+			if (i > 0) entry.peer.connect()
+			opened.push(entry)
+		}
+
+		const stale = opened[0]
+		let resolveClose!: () => void
+		vi.spyOn(stale.peer, "close").mockImplementationOnce(
+			() =>
+				new Promise<void>((resolve) => {
+					resolveClose = () => {
+						stale.peer.connectionState = "closed"
+						resolve()
+					}
+				}),
+		)
 
 		const pendingOffer = manager.handleOffer("127.0.0.1", undefined, null)
-		await sldEntered
-		const pendingId = manager.getSessions().at(-1)?.id
-		expect(pendingId).toBeTruthy()
+		await Promise.resolve()
+		expect(peers).toHaveLength(MAX_SESSIONS)
 
-		expect(
-			manager.handleDisconnect("127.0.0.1", undefined, null, pendingId ?? ""),
-		).toEqual({ ok: true })
+		await manager.shutdown()
+		expect(manager.getSessions()).toHaveLength(0)
 
+		resolveClose()
 		expect(await pendingOffer).toEqual({
 			ok: false,
 			status: 500,
 			error: "Failed to create WebRTC offer",
 		})
+		expect(peers).toHaveLength(MAX_SESSIONS)
+		expect(manager.getSessions()).toHaveLength(0)
 		expect(vi.getTimerCount()).toBe(0)
+	})
 
-		const pendingOffers = (
-			manager as unknown as { pendingOffers: Map<string, () => void> }
-		).pendingOffers
-		expect(pendingOffers.size).toBe(0)
+	it("rejects new offers once shutdown starts before teardown finishes", async () => {
+		const udp = (
+			manager as unknown as { udp: { shutdown: () => Promise<void> } }
+		).udp
+		let resolveUdpShutdown!: () => void
+		vi.spyOn(udp, "shutdown").mockImplementationOnce(
+			() =>
+				new Promise<void>((resolve) => {
+					resolveUdpShutdown = resolve
+				}),
+		)
 
-		const replacement = await openSession(manager)
-		expect(replacement.sessionId).toBeTruthy()
-		expect(manager.getSessions()).toHaveLength(1)
+		const shutdownPromise = manager.shutdown()
+		const rejected = await manager.handleOffer("127.0.0.1", undefined, null)
+
+		expect(rejected).toEqual({
+			ok: false,
+			status: 500,
+			error: "Failed to create WebRTC offer",
+		})
+		expect(peers).toHaveLength(0)
+		expect(manager.getSessions()).toHaveLength(0)
+
+		resolveUdpShutdown()
+		await shutdownPromise
 	})
 })

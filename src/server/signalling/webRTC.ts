@@ -51,6 +51,7 @@ export class WebRTCManager {
 	private readonly evictingSessions = new Set<string>()
 	private readonly udp: UdpSocketManager
 	private readonly getHostDiagnostics?: () => HostDiagnostics
+	private isShutdown = false
 
 	constructor(getHostDiagnostics?: () => HostDiagnostics) {
 		this.udp = new UdpSocketManager(this.clients)
@@ -93,11 +94,19 @@ export class WebRTCManager {
 			return { ok: false, status: 401, error: "Unauthorized" }
 		}
 
+		if (this.isShutdown) {
+			return {
+				ok: false,
+				status: 500,
+				error: "Failed to create WebRTC offer",
+			}
+		}
+
 		// Reclaim slots from unanswered/dead sessions before rejecting;
 		// in-flight negotiations, connected sessions, and established sessions in
 		// "disconnected" ICE recovery are never evicted. Await pc.close() before
 		// releasing the slot so werift finishes closing ICE UDP sockets first.
-		while (this.clients.size >= MAX_SESSIONS) {
+		while (!this.isShutdown && this.clients.size >= MAX_SESSIONS) {
 			const staleId = this.findOldestStaleSessionId()
 			if (staleId === null) break
 			const staleSession = this.clients.get(staleId)
@@ -116,6 +125,14 @@ export class WebRTCManager {
 			const sizeBefore = this.clients.size
 			cleanupSession(this.clients, staleId, false)
 			if (this.clients.has(staleId) && this.clients.size >= sizeBefore) break
+		}
+
+		if (this.isShutdown) {
+			return {
+				ok: false,
+				status: 500,
+				error: "Failed to create WebRTC offer",
+			}
 		}
 
 		if (this.clients.size >= MAX_SESSIONS) {
@@ -359,12 +376,12 @@ export class WebRTCManager {
 		try {
 			createOfferPromise = pc.createOffer()
 			const offer = await Promise.race([createOfferPromise, offerAborted])
-			if (!this.clients.has(sessionId)) {
+			if (this.isShutdown || !this.clients.has(sessionId)) {
 				throw new Error("Session closed before setLocalDescription")
 			}
 			setLocalPromise = pc.setLocalDescription(offer)
 			await Promise.race([setLocalPromise, offerAborted])
-			if (!this.clients.has(sessionId)) {
+			if (this.isShutdown || !this.clients.has(sessionId)) {
 				throw new Error("Session closed after setLocalDescription")
 			}
 			logger.info(`Session created, offer sent: ${sessionId}`)
@@ -490,6 +507,7 @@ export class WebRTCManager {
 	}
 
 	public async shutdown(): Promise<void> {
+		this.isShutdown = true
 		await this.udp.shutdown()
 		for (const sessionId of [...this.clients.keys()]) {
 			this.removeSession(sessionId)
