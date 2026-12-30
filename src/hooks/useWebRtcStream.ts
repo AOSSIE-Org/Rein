@@ -6,6 +6,7 @@ import { t } from "../utils/i18n"
 
 interface UseWebRtcStreamOptions {
 	token: string | null
+	wantsMedia?: boolean
 }
 
 const MAX_RETRIES = 5
@@ -88,7 +89,10 @@ function getLocalizedErrorTitle(errorType?: string): string {
 // Hook
 // ---------------------------------------------------------------------------
 
-export function useWebRtcStream({ token }: UseWebRtcStreamOptions) {
+export function useWebRtcStream({
+	token,
+	wantsMedia = true,
+}: UseWebRtcStreamOptions) {
 	const [trackActive, setTrackActive] = useState(false)
 	const [videoStream, setVideoStream] = useState<MediaStream | null>(null)
 	const [error, setError] = useState<string | null>(null)
@@ -98,6 +102,7 @@ export function useWebRtcStream({ token }: UseWebRtcStreamOptions) {
 	const [activeSessionId, setActiveSessionId] = useState<string | null>(null)
 
 	const {
+		status,
 		registerDataChannel,
 		unregisterDataChannels,
 		send: sendInputEvent,
@@ -108,6 +113,7 @@ export function useWebRtcStream({ token }: UseWebRtcStreamOptions) {
 	const iceSseRef = useRef<EventSource | null>(null)
 	const retryTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
 	const trackActiveRef = useRef(false)
+	const wantsMediaRef = useRef(wantsMedia)
 	const retryCountRef = useRef(0)
 	const isRetryingRef = useRef(false)
 	const terminalErrorRef = useRef(false)
@@ -126,6 +132,15 @@ export function useWebRtcStream({ token }: UseWebRtcStreamOptions) {
 	useEffect(() => {
 		trackActiveRef.current = trackActive
 	}, [trackActive])
+
+	useEffect(() => {
+		wantsMediaRef.current = wantsMedia
+	}, [wantsMedia])
+
+	useEffect(() => {
+		if (status !== "connected") return
+		sendInputEvent({ type: "media-demand", wantsMedia })
+	}, [status, wantsMedia, sendInputEvent])
 
 	useEffect(() => {
 		return () => {
@@ -449,7 +464,7 @@ export function useWebRtcStream({ token }: UseWebRtcStreamOptions) {
 				const { sessionId: sid, offer } = await signalingPost<{
 					sessionId: string
 					offer: RTCSessionDescriptionInit
-				}>("/api/rtc/offer", token, {})
+				}>("/api/rtc/offer", token, { wantsMedia: wantsMediaRef.current })
 
 				if (isDisposed || isRetryingRef.current || terminalErrorRef.current) {
 					signalingDelete("/api/rtc/session", token, { sessionId: sid })
@@ -549,6 +564,11 @@ export function useWebRtcStream({ token }: UseWebRtcStreamOptions) {
 			pcRef.current === pc
 
 		const statsInterval = setInterval(async () => {
+			// No video is expected while hidden, so silence is not a freeze.
+			if (!wantsMediaRef.current) {
+				lastBytesTime = Date.now()
+				return
+			}
 			if (!isWatchdogActive()) {
 				return
 			}

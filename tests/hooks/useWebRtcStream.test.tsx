@@ -354,4 +354,83 @@ describe("useWebRtcStream cleanup lifecycle", () => {
 		})
 		expect(lastCreatedPc).not.toBe(pc1)
 	})
+
+	it("sends the first media answer in the connect request", async () => {
+		renderHook(() =>
+			useWebRtcStream({ token: "test-token", wantsMedia: false }),
+		)
+		await act(async () => {})
+
+		expect(fetch).toHaveBeenCalledWith(
+			"/api/rtc/offer",
+			expect.objectContaining({ body: JSON.stringify({ wantsMedia: false }) }),
+		)
+	})
+
+	it("sends one message when the answer changes, without reconnecting", async () => {
+		const { rerender } = renderHook(
+			({ wantsMedia }) => useWebRtcStream({ token: "test-token", wantsMedia }),
+			{ initialProps: { wantsMedia: true } },
+		)
+		await act(async () => {})
+		const pc = lastCreatedPc
+		mockSend.mockClear()
+
+		rerender({ wantsMedia: false })
+
+		expect(mockSend).toHaveBeenCalledTimes(1)
+		expect(mockSend).toHaveBeenCalledWith({
+			type: "media-demand",
+			wantsMedia: false,
+		})
+		expect(lastCreatedPc).toBe(pc)
+		expect(pc?.close).not.toHaveBeenCalled()
+	})
+
+	it("keeps the freeze watchdog quiet while hidden and restarts its clock after", async () => {
+		vi.useFakeTimers()
+		const { rerender } = renderHook(
+			({ wantsMedia }) => useWebRtcStream({ token: "test-token", wantsMedia }),
+			{ initialProps: { wantsMedia: true } },
+		)
+		await act(async () => {
+			await vi.advanceTimersByTimeAsync(0)
+		})
+		const pc = lastCreatedPc
+		pc?.getStats.mockResolvedValue(
+			new Map([
+				[
+					"inbound-video",
+					{ type: "inbound-rtp", kind: "video", bytesReceived: 1000 },
+				],
+			]),
+		)
+		await act(async () => {
+			const ontrack = pc?.ontrack as (ev: unknown) => void
+			ontrack?.({
+				track: { id: "video-1", kind: "video" },
+				streams: [new MockMediaStream()],
+			})
+		})
+		await act(async () => {
+			await vi.advanceTimersByTimeAsync(2000)
+		})
+
+		rerender({ wantsMedia: false })
+		await act(async () => {
+			await vi.advanceTimersByTimeAsync(60_000)
+		})
+		expect(pc?.close).not.toHaveBeenCalled()
+
+		rerender({ wantsMedia: true })
+		await act(async () => {
+			await vi.advanceTimersByTimeAsync(14_000)
+		})
+		expect(pc?.close).not.toHaveBeenCalled()
+
+		await act(async () => {
+			await vi.advanceTimersByTimeAsync(4000)
+		})
+		expect(pc?.close).toHaveBeenCalledTimes(1)
+	})
 })

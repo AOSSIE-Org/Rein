@@ -110,6 +110,7 @@ function TrackpadPage() {
 		activeSessionId,
 	} = useWebRtcStream({
 		token,
+		wantsMedia: !mirrorPaused,
 	})
 
 	// A new session starts with the server's config file values, so apply the
