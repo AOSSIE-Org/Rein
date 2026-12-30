@@ -31,7 +31,8 @@ class MockRTCPeerConnection {
 	ontrack: unknown = null
 	ondatachannel: ((event: { channel: MockDataChannel }) => void) | null = null
 	onicecandidate: unknown = null
-	onconnectionstatechange: unknown = null
+	onconnectionstatechange: (() => void) | null = null
+	connectionState = "connected"
 	close = vi.fn()
 	setRemoteDescription = vi.fn().mockResolvedValue(undefined)
 	createAnswer = vi.fn().mockResolvedValue({ type: "answer", sdp: "" })
@@ -353,5 +354,64 @@ describe("useWebRtcStream cleanup lifecycle", () => {
 			await vi.advanceTimersByTimeAsync(2000)
 		})
 		expect(lastCreatedPc).not.toBe(pc1)
+	})
+
+	const announceVideo = () => {
+		if (lastCreatedPc) lastCreatedPc.connectionState = "connecting"
+		const ontrack = lastCreatedPc?.ontrack as (ev: unknown) => void
+		ontrack({
+			track: { id: "video-1", kind: "video" },
+			streams: [new MockMediaStream()],
+		})
+	}
+	const changeConnection = (state: string) => {
+		if (lastCreatedPc) lastCreatedPc.connectionState = state
+		lastCreatedPc?.onconnectionstatechange?.()
+	}
+
+	it("keeps connecting, then reports a failure, when the media ports are blocked", async () => {
+		vi.useFakeTimers()
+		const { result } = renderHook(() =>
+			useWebRtcStream({ token: "test-token" }),
+		)
+
+		// First try plus 5 retries. The track is announced every time.
+		for (let i = 0; i < 6; i++) {
+			expect(result.current.error).toBeNull()
+			await act(async () => announceVideo())
+			expect(result.current.trackActive).toBe(false)
+			expect(result.current.connecting).toBe(true)
+			await act(async () => {
+				changeConnection("failed")
+				await vi.advanceTimersByTimeAsync(30_000)
+			})
+		}
+
+		expect(result.current.errorHandle).toBe("connectionFailedTitle")
+		expect(result.current.connecting).toBe(false)
+	})
+
+	it("shows the video and resets the retry count once connected", async () => {
+		vi.useFakeTimers()
+		const { result } = renderHook(() =>
+			useWebRtcStream({ token: "test-token" }),
+		)
+
+		await act(async () => {
+			announceVideo()
+			changeConnection("failed")
+			await vi.advanceTimersByTimeAsync(2000)
+		})
+		await act(async () => {
+			announceVideo()
+			changeConnection("connected")
+		})
+		expect(result.current.trackActive).toBe(true)
+		expect(result.current.connecting).toBe(false)
+
+		await act(async () => changeConnection("failed"))
+		expect(console.log).toHaveBeenLastCalledWith(
+			"[WebRTC] Transient failure – retrying (attempt 1/5) in 2s…",
+		)
 	})
 })
