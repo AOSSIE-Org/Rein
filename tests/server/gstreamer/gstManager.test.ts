@@ -260,8 +260,11 @@ describe("GstManager - video encoder input size", () => {
 
 		// x264enc cannot start on an odd-sized picture, e.g. a shared window.
 		// pixel-aspect-ratio stays open: pinning it breaks PipeWire window shares.
-		expect(args.slice(0, args.indexOf("x264enc")).join(" ")).toContain(
+		expect(args).toContain("x264enc")
+		const beforeEncoder = args.slice(0, args.indexOf("x264enc")).join(" ")
+		expect(beforeEncoder).toContain(
 			"videoconvert ! videoscale ! video/x-raw,width=[2,32766,2],height=[2,32766,2] !",
 		)
+		expect(beforeEncoder).not.toContain("pixel-aspect-ratio")
 	})
 })
