@@ -153,7 +153,7 @@ async function resumeCapture(): Promise<void> {
 	// A failed capture stays failed until a restart, so it cannot retry in a loop.
 	if (gstManager?.isRunning() || getEffectiveHostStatus() === "error") return
 	await launchCapture()
-	logger.info("Screen capture resumed for a watching client")
+	logger.info("Screen capture started for a watching client")
 }
 
 async function suspendCapture(): Promise<void> {
@@ -201,17 +201,6 @@ export function attachSignalingRoutes(server: any): void {
 		captureBlocked = false
 		if (!webrtcManager) {
 			webrtcManager = createWebRtcManager()
-		}
-
-		if (!gstManager) {
-			hostStatus = "starting"
-			capture
-				.run(launchCapture)
-				.then(() => logger.info("GStreamer capture engine started"))
-				.catch((err) => {
-					logger.error(`Failed to start GStreamer capture engine: ${err}`)
-				})
-			capture.demandChanged()
 		}
 
 		const handleApiRequest = (
@@ -645,8 +634,12 @@ export async function stopServer() {
 	// Clients reconnect while the server closes, which must not restart capture.
 	captureBlocked = true
 	capture.cancelStop()
-	if (webrtcManager) await webrtcManager.shutdown()
-	if (gstManager) await gstManager.stop()
+	// Queued, so a capture that is still starting is up before it is stopped.
+	await capture.run(async () => {
+		hostStatus = "stopped"
+		if (webrtcManager) await webrtcManager.shutdown()
+		if (gstManager) await gstManager.stop()
+	})
 }
 
 export async function restartServer(): Promise<void> {
@@ -654,6 +647,7 @@ export async function restartServer(): Promise<void> {
 	capture.cancelStop()
 	const restart = capture.run(async () => {
 		logger.info("Executing full server engine restart...")
+		const wasWatched = webrtcManager?.hasMediaDemand() ?? false
 		hostStatus = "starting"
 		clearInputInjectorProbeCache()
 
@@ -680,7 +674,9 @@ export async function restartServer(): Promise<void> {
 
 		try {
 			webrtcManager = createWebRtcManager()
-			await launchCapture()
+			// Watching clients reconnect in a moment. Without any, stay idle.
+			if (wasWatched) await launchCapture()
+			else hostStatus = "stopped"
 			logger.info("Server engine successfully restarted")
 		} catch (err) {
 			hostStatus = "error"

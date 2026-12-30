@@ -1,6 +1,7 @@
 import type { IncomingMessage, ServerResponse } from "node:http"
 import { PassThrough } from "node:stream"
 import {
+	afterAll,
 	afterEach,
 	beforeAll,
 	beforeEach,
@@ -104,12 +105,11 @@ vi.mock("@/server/clipboard.ts", () => ({
 describe("POST /api/config", () => {
 	type ApiHandler = (req: IncomingMessage, res: ServerResponse) => void
 	let handleApiRequest: ApiHandler
+	let server: typeof import("@/server/signalling/server.ts")
 
 	beforeAll(async () => {
-		const { attachSignalingRoutes } = await import(
-			"@/server/signalling/server.ts"
-		)
-		attachSignalingRoutes({
+		server = await import("@/server/signalling/server.ts")
+		server.attachSignalingRoutes({
 			middlewares: {
 				use: (fn: ApiHandler) => {
 					handleApiRequest = fn
@@ -117,6 +117,8 @@ describe("POST /api/config", () => {
 			},
 		})
 	})
+
+	afterAll(() => server.stopServer())
 
 	beforeEach(() => {
 		saveServerConfig.mockClear()
@@ -337,20 +339,14 @@ describe("capture follows media demand", () => {
 		return response
 	}
 
-	it("starts with the server and stops when nobody connects", async () => {
-		expect(host.running).toBe(true)
+	it("does not capture until a client wants media", async () => {
+		await vi.advanceTimersByTimeAsync(10_000)
 
-		await vi.advanceTimersByTimeAsync(4999)
-		expect(host.running).toBe(true)
-		await vi.advanceTimersByTimeAsync(1)
-
-		expect(host.running).toBe(false)
+		expect(host.start).not.toHaveBeenCalled()
 		expect(await callHost("GET", "status")).toBe("stopped")
 	})
 
-	it("resumes at once for a client and stops after the last one leaves", async () => {
-		await vi.advanceTimersByTimeAsync(5000)
-
+	it("starts at once for a client and stops after the last one leaves", async () => {
 		await setWanted(true)
 		expect(host.running).toBe(true)
 		expect(await callHost("GET", "status")).toBe("running")
@@ -401,26 +397,50 @@ describe("capture follows media demand", () => {
 
 	it("keeps capturing when resuming would ask for permission", async () => {
 		host.canResumeSilently = false
+		await setWanted(true)
 
+		await setWanted(false)
 		await vi.advanceTimersByTimeAsync(10_000)
 
 		expect(host.running).toBe(true)
 		expect(await callHost("GET", "status")).toBe("running")
 	})
 
-	it("follows demand again after a restart", async () => {
+	it("stays idle after a restart until a client wants media", async () => {
 		await callHost("POST", "stop")
 		const restart = server.restartServer()
 		await vi.advanceTimersByTimeAsync(200)
 		await restart
-		expect(host.running).toBe(true)
+		expect(host.start).not.toHaveBeenCalled()
+		expect(await callHost("GET", "status")).toBe("stopped")
 
-		await vi.advanceTimersByTimeAsync(5000)
+		await setWanted(true)
+		expect(host.running).toBe(true)
+	})
+
+	it("waits for a capture that is still starting before it shuts down", async () => {
+		let finishStart = () => {}
+		host.start.mockImplementationOnce(
+			() =>
+				new Promise<void>((resolve) => {
+					finishStart = resolve
+				}),
+		)
+		await setWanted(true)
+
+		let stopped = false
+		const stopping = server.stopServer().then(() => {
+			stopped = true
+		})
+		await vi.advanceTimersByTimeAsync(0)
+		expect(stopped).toBe(false)
+
+		finishStart()
+		await stopping
 		expect(host.running).toBe(false)
 	})
 
 	it("does not restart capture for a client that reconnects during shutdown", async () => {
-		await vi.advanceTimersByTimeAsync(5000)
 		await server.stopServer()
 
 		await setWanted(true)
