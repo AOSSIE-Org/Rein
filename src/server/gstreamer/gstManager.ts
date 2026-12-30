@@ -378,9 +378,9 @@ export class GstManager {
 	}
 
 	private async cleanup(): Promise<void> {
-		if (this.provider) {
-			await this.provider.dispose()
-			this.provider = null
-		}
+		// Cleared first: a new start() may set its own provider during the wait
+		const provider = this.provider
+		this.provider = null
+		await provider?.dispose()
 	}
 }
