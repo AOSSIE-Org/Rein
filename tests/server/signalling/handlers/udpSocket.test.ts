@@ -91,6 +91,12 @@ describe("isClientReadyForMedia helper", () => {
 			isClientReadyForMedia(makeSession("disconnected", "disconnected")),
 		).toBe(false)
 	})
+
+	it("rejects clients that have paused screen mirroring (watching: false)", () => {
+		const pausedSession = makeSession("connected", "connected")
+		pausedSession.watching = false
+		expect(isClientReadyForMedia(pausedSession)).toBe(false)
+	})
 })
 
 describe("UdpSocketManager RTP forwarding", () => {

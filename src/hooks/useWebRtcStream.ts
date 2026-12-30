@@ -6,6 +6,7 @@ import { t } from "../utils/i18n"
 
 interface UseWebRtcStreamOptions {
 	token: string | null
+	mirrorPaused?: boolean
 }
 
 const MAX_RETRIES = 5
@@ -88,7 +89,10 @@ function getLocalizedErrorTitle(errorType?: string): string {
 // Hook
 // ---------------------------------------------------------------------------
 
-export function useWebRtcStream({ token }: UseWebRtcStreamOptions) {
+export function useWebRtcStream({
+	token,
+	mirrorPaused = false,
+}: UseWebRtcStreamOptions) {
 	const [trackActive, setTrackActive] = useState(false)
 	const [videoStream, setVideoStream] = useState<MediaStream | null>(null)
 	const [error, setError] = useState<string | null>(null)
@@ -108,6 +112,8 @@ export function useWebRtcStream({ token }: UseWebRtcStreamOptions) {
 	const iceSseRef = useRef<EventSource | null>(null)
 	const retryTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
 	const trackActiveRef = useRef(false)
+	const mirrorPausedRef = useRef(mirrorPaused)
+	const lastBytesTimeRef = useRef(Date.now())
 	const retryCountRef = useRef(0)
 	const isRetryingRef = useRef(false)
 	const terminalErrorRef = useRef(false)
@@ -126,6 +132,21 @@ export function useWebRtcStream({ token }: UseWebRtcStreamOptions) {
 	useEffect(() => {
 		trackActiveRef.current = trackActive
 	}, [trackActive])
+
+	useEffect(() => {
+		const wasPaused = mirrorPausedRef.current
+		mirrorPausedRef.current = mirrorPaused
+		if (wasPaused && !mirrorPaused) {
+			lastBytesTimeRef.current = Date.now()
+		}
+		if (!activeSessionId || !token) return
+		signalingPost("/api/rtc/watching", token, {
+			sessionId: activeSessionId,
+			watching: !mirrorPaused,
+		}).catch((err) => {
+			console.warn("[WebRTC] Failed to update watching state:", err)
+		})
+	}, [mirrorPaused, activeSessionId, token])
 
 	useEffect(() => {
 		return () => {
@@ -446,10 +467,13 @@ export function useWebRtcStream({ token }: UseWebRtcStreamOptions) {
 		;(async () => {
 			try {
 				// Step 1: request an offer from the server
+				const offerPath = mirrorPausedRef.current
+					? "/api/rtc/offer?watching=0"
+					: "/api/rtc/offer"
 				const { sessionId: sid, offer } = await signalingPost<{
 					sessionId: string
 					offer: RTCSessionDescriptionInit
-				}>("/api/rtc/offer", token, {})
+				}>(offerPath, token, {})
 
 				if (isDisposed || isRetryingRef.current || terminalErrorRef.current) {
 					signalingDelete("/api/rtc/session", token, { sessionId: sid })
@@ -539,12 +563,13 @@ export function useWebRtcStream({ token }: UseWebRtcStreamOptions) {
 		// -------------------------------------------------------------------
 
 		let lastBytesReceived = 0
-		let lastBytesTime = Date.now()
+		lastBytesTimeRef.current = Date.now()
 
 		const isWatchdogActive = () =>
 			!isDisposed &&
 			!isRetryingRef.current &&
 			trackActiveRef.current &&
+			!mirrorPausedRef.current &&
 			!terminalErrorRef.current &&
 			pcRef.current === pc
 
@@ -563,8 +588,8 @@ export function useWebRtcStream({ token }: UseWebRtcStreamOptions) {
 						const now = Date.now()
 						if (bytes > lastBytesReceived) {
 							lastBytesReceived = bytes
-							lastBytesTime = now
-						} else if (now - lastBytesTime > 15_000) {
+							lastBytesTimeRef.current = now
+						} else if (now - lastBytesTimeRef.current > 15_000) {
 							console.warn("[WebRTC] Video freeze detected – reconnecting…")
 							handleNetworkFailure()
 						}

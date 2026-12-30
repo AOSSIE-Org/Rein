@@ -14,6 +14,7 @@ export interface RtpClientSession {
 	}
 	videoTrack: Pick<ClientSession["videoTrack"], "writeRtp">
 	audioTrack: Pick<ClientSession["audioTrack"], "writeRtp">
+	watching?: boolean
 	bytesSent: number
 }
 
@@ -21,9 +22,11 @@ export interface RtpClientSession {
  * Verifies whether a client session is actively ready to receive and process RTP media packets.
  *
  * Excludes sessions before DTLS/SRTP handshake completion ('new', 'connecting') and terminal states ('failed', 'closed').
+ * Also excludes sessions that have paused screen mirroring (`watching === false`).
  * Accurately handles Werift's ICE reconnection semantics where iceConnectionState recovers to 'connected'/'completed'.
  */
 export function isClientReadyForMedia(client: RtpClientSession): boolean {
+	if (client.watching === false) return false
 	const connectionState = client.pc?.connectionState
 	const iceConnectionState = client.pc?.iceConnectionState
 

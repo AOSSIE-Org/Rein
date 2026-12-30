@@ -209,3 +209,69 @@ describe("WebRTCManager handshake watchdog", () => {
 		},
 	)
 })
+
+describe("WebRTCManager watching count lifecycle", () => {
+	let manager: InstanceType<typeof WebRTCManager>
+
+	beforeEach(() => {
+		peers.length = 0
+	})
+
+	afterEach(async () => {
+		if (manager) await manager.shutdown()
+	})
+
+	it("tracks watching clients across connect, pause/resume, and disconnect", async () => {
+		const counts: number[] = []
+		manager = new WebRTCManager(undefined, (count) => counts.push(count))
+
+		// Client 1 connects with watching = false (no capture needed yet)
+		const s1 = await manager.handleOffer("127.0.0.1", undefined, null, false)
+		expect(s1.ok).toBe(true)
+		expect(manager.getWatchingCount()).toBe(0)
+		expect(counts).toEqual([])
+
+		// Client 2 connects with watching = true -> count becomes 1
+		const s2 = await manager.handleOffer("127.0.0.1", undefined, null, true)
+		expect(s2.ok).toBe(true)
+		expect(manager.getWatchingCount()).toBe(1)
+		expect(counts).toEqual([1])
+
+		// Client 1 unpauses -> count becomes 2
+		if (s1.ok) {
+			expect(
+				manager.setSessionWatching(
+					"127.0.0.1",
+					undefined,
+					null,
+					s1.sessionId,
+					true,
+				),
+			).toEqual({ ok: true })
+		}
+		expect(counts).toEqual([1, 2])
+
+		// Client 2 pauses while Client 1 is still watching -> count becomes 1
+		if (s2.ok) {
+			expect(
+				manager.setSessionWatching(
+					"127.0.0.1",
+					undefined,
+					null,
+					s2.sessionId,
+					false,
+				),
+			).toEqual({ ok: true })
+		}
+		expect(counts).toEqual([1, 2, 1])
+
+		// Client 1 disconnects -> count becomes 0 (capture can stop)
+		if (s1.ok) {
+			expect(
+				manager.handleDisconnect("127.0.0.1", undefined, null, s1.sessionId),
+			).toEqual({ ok: true })
+		}
+		expect(manager.getWatchingCount()).toBe(0)
+		expect(counts).toEqual([1, 2, 1, 0])
+	})
+})

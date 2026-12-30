@@ -182,6 +182,48 @@ describe("GstManager.stop", () => {
 			vi.useRealTimers()
 		}
 	})
+
+	it("aborts cleanly when stop() is called while CaptureProvider.initialize() is pending", async () => {
+		const { createCaptureProvider } = await import(
+			"@/server/gstreamer/captureProvider.ts"
+		)
+		let resolveInit!: () => void
+		const dispose = vi.fn(async () => {})
+		vi.mocked(createCaptureProvider).mockReturnValueOnce({
+			initialize: vi.fn(
+				() =>
+					new Promise<void>((resolve) => {
+						resolveInit = resolve
+					}),
+			),
+			getGStreamerSource: vi.fn(async () => ["videotestsrc"]),
+			dispose,
+		})
+
+		const manager = new GstManager()
+		const startPromise = manager.start()
+		await vi.waitFor(() => expect(resolveInit).toBeTypeOf("function"))
+
+		const stopPromise = manager.stop()
+		resolveInit()
+
+		await expect(startPromise).resolves.toBeUndefined()
+		await expect(stopPromise).resolves.toBeUndefined()
+		expect(spawn).not.toHaveBeenCalled()
+		expect(dispose).toHaveBeenCalled()
+		expect(manager.isRunning()).toBe(false)
+	})
+
+	it("coalesces concurrent start() calls into a single pipeline startup", async () => {
+		const proc = new FakeChild()
+		vi.mocked(spawn).mockReturnValue(proc as unknown as ChildProcess)
+		const manager = new GstManager()
+
+		await Promise.all([manager.start(), manager.start()])
+
+		expect(spawn).toHaveBeenCalledTimes(1)
+		expect(manager.isRunning()).toBe(true)
+	})
 })
 
 describe("GstManager - Audio source detection on Linux", () => {

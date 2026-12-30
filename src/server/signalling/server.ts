@@ -35,6 +35,7 @@ import {
 	handleIce,
 	handleSessionSSE,
 	handleSessionDelete,
+	handleWatching,
 } from "./handlers/rtc.ts"
 import {
 	handleFileUpload,
@@ -125,6 +126,31 @@ function createGstManager(): GstManager {
 	return mgr
 }
 
+function syncCaptureToWatchers(): void {
+	lifecyclePromise = lifecyclePromise
+		.then(async () => {
+			const hasWatchers = (webrtcManager?.getWatchingCount() ?? 0) > 0
+			if (hasWatchers) {
+				if (!gstManager) gstManager = createGstManager()
+				if (!gstManager.isStartingOrRunning()) {
+					hostStatus = "starting"
+					await gstManager.start()
+					hostStatus = "running"
+					logger.info("GStreamer capture engine started for watching client(s)")
+				}
+			} else if (gstManager) {
+				logger.info("No clients watching — stopping GStreamer capture engine")
+				hostStatus = "stopped"
+				await gstManager.stop()
+				gstManager = null
+			}
+		})
+		.catch((err) => {
+			logger.error(`Failed to sync GStreamer capture state: ${err}`)
+			hostStatus = "error"
+		})
+}
+
 // ---------------------------------------------------------------------------
 
 interface MinimalHttpServer {
@@ -159,23 +185,10 @@ export function attachSignalingRoutes(server: any): void {
 		}
 
 		if (!webrtcManager) {
-			webrtcManager = new WebRTCManager(getHostDiagnostics)
-		}
-
-		if (!gstManager) {
-			gstManager = createGstManager()
-			hostStatus = "starting"
-			lifecyclePromise = lifecyclePromise
-				.then(async () => {
-					if (!gstManager) return
-					await gstManager.start()
-					hostStatus = "running"
-					logger.info("GStreamer capture engine started")
-				})
-				.catch((err) => {
-					logger.error(`Failed to start GStreamer capture engine: ${err}`)
-					hostStatus = "error"
-				})
+			webrtcManager = new WebRTCManager(
+				getHostDiagnostics,
+				syncCaptureToWatchers,
+			)
 		}
 
 		const handleApiRequest = (
@@ -329,6 +342,11 @@ export function attachSignalingRoutes(server: any): void {
 
 			if (pathname === "/api/rtc/session" && req.method === "DELETE") {
 				handleSessionDelete(req, res, rtcDeps)
+				return
+			}
+
+			if (pathname === "/api/rtc/watching" && req.method === "POST") {
+				handleWatching(req, res, rtcDeps)
 				return
 			}
 
@@ -644,10 +662,11 @@ export async function restartServer(): Promise<void> {
 		await new Promise((resolve) => setTimeout(resolve, 200))
 
 		try {
-			webrtcManager = new WebRTCManager(getHostDiagnostics)
-			gstManager = createGstManager()
-			await gstManager.start()
-			hostStatus = "running"
+			webrtcManager = new WebRTCManager(
+				getHostDiagnostics,
+				syncCaptureToWatchers,
+			)
+			hostStatus = "stopped"
 			logger.info("Server engine successfully restarted")
 		} catch (err) {
 			hostStatus = "error"

@@ -31,9 +31,14 @@ export function handleOffer(
 	const remoteAddr = req.socket.remoteAddress
 	const authHeader = req.headers.authorization
 	const queryToken = url.searchParams.get("token")
+	const watchingParam = url.searchParams.get("watching")
+	const watching = watchingParam !== "0" && watchingParam !== "false"
 
-	deps.webrtcManager
-		.handleOffer(remoteAddr, authHeader, queryToken)
+	const offerPromise = watching
+		? deps.webrtcManager.handleOffer(remoteAddr, authHeader, queryToken)
+		: deps.webrtcManager.handleOffer(remoteAddr, authHeader, queryToken, false)
+
+	offerPromise
 		.then((result) => {
 			if (!result.ok) {
 				json(res, result.status, { error: result.error })
@@ -210,6 +215,47 @@ export function handleSessionDelete(
 		.catch((err) => {
 			if (respondIfPayloadTooLarge(res, err)) return
 			logger.error(`/api/rtc/session DELETE error: ${String(err)}`)
+			json(res, 400, { error: "Invalid request body" })
+		})
+}
+
+export function handleWatching(
+	req: IncomingMessage,
+	res: ServerResponse,
+	deps: RtcHandlerDeps,
+): void {
+	if (!enforceOriginAndHost(req, res)) return
+	const requestMeta = parseRequestMeta(req, res)
+	if (requestMeta === undefined) return
+	if (!deps.webrtcManager) {
+		json(res, 503, { error: "WebRTC engine not ready" })
+		return
+	}
+	const { remoteAddr, authHeader, queryToken } = requestMeta
+	const wm = deps.webrtcManager
+
+	parseJsonBody<{ sessionId?: string; watching?: boolean }>(req)
+		.then((body) => {
+			if (!body.sessionId || typeof body.watching !== "boolean") {
+				json(res, 400, { error: "Missing sessionId or watching flag" })
+				return
+			}
+			const result = wm.setSessionWatching(
+				remoteAddr,
+				authHeader,
+				queryToken,
+				body.sessionId,
+				body.watching,
+			)
+			if (!result.ok) {
+				json(res, result.status, { error: result.error })
+			} else {
+				json(res, 200, { ok: true })
+			}
+		})
+		.catch((err) => {
+			if (respondIfPayloadTooLarge(res, err)) return
+			logger.error(`/api/rtc/watching error: ${String(err)}`)
 			json(res, 400, { error: "Invalid request body" })
 		})
 }

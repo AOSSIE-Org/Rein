@@ -8,6 +8,7 @@ import {
 	handleOffer,
 	handleSessionDelete,
 	handleSessionSSE,
+	handleWatching,
 } from "@/server/signalling/handlers/rtc.ts"
 
 vi.mock("@/utils/logger.ts", () => ({
@@ -62,6 +63,7 @@ function managerStub() {
 		handleIceCandidate: vi.fn(),
 		handleDisconnect: vi.fn(),
 		handleSessionSse: vi.fn(),
+		setSessionWatching: vi.fn(),
 	}
 }
 
@@ -332,6 +334,60 @@ describe("RTC signaling HTTP handlers", () => {
 			"Bearer access-token",
 			"from-query",
 			"s1",
+		)
+	})
+
+	it("forwards watching=0 from /api/rtc/offer as false", async () => {
+		const manager = managerStub()
+		manager.handleOffer.mockResolvedValue({
+			ok: true,
+			sessionId: "s1",
+			offer: { type: "offer", sdp: "v=0" },
+		})
+		const response = new FakeResponse()
+
+		handleOffer(
+			makeRequest("/api/rtc/offer?watching=0"),
+			response as unknown as ServerResponse,
+			{ webrtcManager: asManager(manager) },
+		)
+
+		expect(await readResponse(response)).toEqual({
+			status: 200,
+			body: { sessionId: "s1", offer: { type: "offer", sdp: "v=0" } },
+		})
+		expect(manager.handleOffer).toHaveBeenCalledWith(
+			"192.0.2.10",
+			"Bearer access-token",
+			null,
+			false,
+		)
+	})
+
+	it("updates watching state via handleWatching", async () => {
+		const manager = managerStub()
+		manager.setSessionWatching.mockReturnValue({ ok: true })
+		const response = new FakeResponse()
+
+		handleWatching(
+			makeRequest(
+				"/api/rtc/watching",
+				JSON.stringify({ sessionId: "s1", watching: false }),
+			),
+			response as unknown as ServerResponse,
+			{ webrtcManager: asManager(manager) },
+		)
+
+		expect(await readResponse(response)).toEqual({
+			status: 200,
+			body: { ok: true },
+		})
+		expect(manager.setSessionWatching).toHaveBeenCalledWith(
+			"192.0.2.10",
+			"Bearer access-token",
+			null,
+			"s1",
+			false,
 		)
 	})
 })

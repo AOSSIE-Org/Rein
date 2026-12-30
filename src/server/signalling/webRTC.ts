@@ -49,10 +49,35 @@ export class WebRTCManager {
 	private readonly clients = new Map<string, ClientSession>()
 	private readonly udp: UdpSocketManager
 	private readonly getHostDiagnostics?: () => HostDiagnostics
+	private readonly onWatchingChange?: (watchingCount: number) => void
 
-	constructor(getHostDiagnostics?: () => HostDiagnostics) {
+	constructor(
+		getHostDiagnostics?: () => HostDiagnostics,
+		onWatchingChange?: (watchingCount: number) => void,
+	) {
 		this.udp = new UdpSocketManager(this.clients)
 		this.getHostDiagnostics = getHostDiagnostics
+		this.onWatchingChange = onWatchingChange
+	}
+
+	public getWatchingCount(): number {
+		let count = 0
+		for (const client of this.clients.values()) {
+			if (client.watching) count++
+		}
+		return count
+	}
+
+	private notifyWatchingChange(): void {
+		this.onWatchingChange?.(this.getWatchingCount())
+	}
+
+	private removeSession(sessionId: string): void {
+		const existed = this.clients.has(sessionId)
+		cleanupSession(this.clients, sessionId)
+		if (existed) {
+			this.notifyWatchingChange()
+		}
 	}
 
 	public broadcastError(errorType: string, message: string): void {
@@ -83,6 +108,7 @@ export class WebRTCManager {
 		remoteAddress: string | undefined,
 		authHeader: string | undefined,
 		queryToken: string | null,
+		watching = true,
 	): Promise<
 		| { ok: true; sessionId: string; offer: RTCSessionDescriptionInit }
 		| { ok: false; status: number; error: string }
@@ -217,6 +243,7 @@ export class WebRTCManager {
 			audioTrack,
 			inputHandler,
 			sessionId,
+			watching,
 			bytesRecv: 0,
 			bytesSent: 0,
 			dcUnordered,
@@ -226,6 +253,9 @@ export class WebRTCManager {
 			createdAt: Date.now(),
 		}
 		this.clients.set(sessionId, session)
+		if (watching) {
+			this.notifyWatchingChange()
+		}
 
 		let handshakeTimer: ReturnType<typeof setTimeout> | null = setTimeout(
 			() => {
@@ -233,7 +263,7 @@ export class WebRTCManager {
 				if (!this.clients.has(sessionId)) return
 				if (session.pc.connectionState !== "connected") {
 					logger.warn(`WebRTC handshake timed out for session: ${sessionId}`)
-					cleanupSession(this.clients, sessionId)
+					this.removeSession(sessionId)
 				}
 			},
 			30_000,
@@ -275,7 +305,7 @@ export class WebRTCManager {
 						logger.warn(
 							`ICE stayed disconnected for 10 s — cleaning up session: ${sessionId}`,
 						)
-						cleanupSession(this.clients, sessionId)
+						this.removeSession(sessionId)
 					}, 10_000)
 					session.disconnectTimer.unref()
 				}
@@ -304,7 +334,7 @@ export class WebRTCManager {
 					clearTimeout(session.disconnectTimer)
 					session.disconnectTimer = null
 				}
-				cleanupSession(this.clients, sessionId)
+				this.removeSession(sessionId)
 			}
 		})
 
@@ -319,7 +349,7 @@ export class WebRTCManager {
 				clearTimeout(handshakeTimer)
 				handshakeTimer = null
 			}
-			cleanupSession(this.clients, sessionId)
+			this.removeSession(sessionId)
 			return { ok: false, status: 500, error: "Failed to create WebRTC offer" }
 		}
 	}
@@ -345,7 +375,7 @@ export class WebRTCManager {
 			return { ok: true }
 		} catch (err) {
 			logger.error(`Failed to apply answer [${sessionId}]: ${String(err)}`)
-			cleanupSession(this.clients, sessionId)
+			this.removeSession(sessionId)
 			return { ok: false, status: 400, error: "Failed to apply SDP answer" }
 		}
 	}
@@ -404,8 +434,32 @@ export class WebRTCManager {
 		if (!this.clients.has(sessionId)) {
 			return { ok: false, status: 404, error: "Session not found" }
 		}
-		cleanupSession(this.clients, sessionId)
+		this.removeSession(sessionId)
 		logger.info(`Session cleanly disconnected: ${sessionId}`)
+		return { ok: true }
+	}
+
+	// -------------------------------------------------------------------------
+	// POST /api/rtc/watching
+	public setSessionWatching(
+		remoteAddress: string | undefined,
+		authHeader: string | undefined,
+		queryToken: string | null,
+		sessionId: string,
+		watching: boolean,
+	): { ok: true } | { ok: false; status: number; error: string } {
+		if (!isAuthorized(remoteAddress, authHeader, queryToken)) {
+			return { ok: false, status: 401, error: "Unauthorized" }
+		}
+		const session = this.clients.get(sessionId)
+		if (!session) {
+			return { ok: false, status: 404, error: "Session not found" }
+		}
+		if (session.watching !== watching) {
+			session.watching = watching
+			logger.info(`Session watching state updated [${sessionId}]: ${watching}`)
+			this.notifyWatchingChange()
+		}
 		return { ok: true }
 	}
 
