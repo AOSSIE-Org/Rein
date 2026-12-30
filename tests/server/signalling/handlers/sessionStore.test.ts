@@ -45,6 +45,7 @@ function makeSession(): ClientSession {
 			destroy: vi.fn(),
 		} as unknown as ClientSession["inputHandler"],
 		sessionId: "session-1",
+		wantsMedia: true,
 		bytesRecv: 12,
 		bytesSent: 34,
 		dcUnordered: { readyState: "open" } as ClientSession["dcUnordered"],

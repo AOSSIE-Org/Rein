@@ -1,10 +1,27 @@
 import type { IncomingMessage, ServerResponse } from "node:http"
 import { PassThrough } from "node:stream"
-import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest"
+import {
+	afterEach,
+	beforeAll,
+	beforeEach,
+	describe,
+	expect,
+	it,
+	vi,
+} from "vitest"
 
-const { saveServerConfig, updateConfig } = vi.hoisted(() => ({
+const { saveServerConfig, updateConfig, host } = vi.hoisted(() => ({
 	saveServerConfig: vi.fn(),
 	updateConfig: vi.fn(),
+	host: {
+		wanted: false,
+		running: false,
+		canResumeSilently: true,
+		start: vi.fn(),
+		broadcastCaptureError: vi.fn(),
+		demandChanged: () => {},
+		failCapture: (_error: string) => {},
+	},
 }))
 
 vi.mock("@/utils/logger.ts", () => ({
@@ -31,11 +48,24 @@ vi.mock("@/server/tokenStore.ts", () => ({
 // Keep GStreamer, WebRTC, native input and the clipboard out of the test.
 vi.mock("@/server/gstreamer/gstManager.ts", () => ({
 	GstManager: class {
-		setOnError = vi.fn()
-		start = vi.fn(() => Promise.resolve())
-		stop = vi.fn(() => Promise.resolve())
+		setOnError(onError: (error: string) => void) {
+			host.failCapture = (error) => {
+				host.running = false
+				onError(error)
+			}
+		}
+		async start() {
+			await host.start()
+			host.running = true
+		}
+		async stop() {
+			host.running = false
+		}
 		isRunning() {
-			return true
+			return host.running
+		}
+		canResumeSilently() {
+			return host.canResumeSilently
 		}
 		getLastError() {
 			return null
@@ -46,7 +76,14 @@ vi.mock("@/server/gstreamer/gstManager.ts", () => ({
 
 vi.mock("@/server/signalling/webRTC.ts", () => ({
 	WebRTCManager: class {
+		constructor(_getDiagnostics: unknown, onDemandChange: () => void) {
+			host.demandChanged = onDemandChange
+		}
 		updateConfig = updateConfig
+		broadcastCaptureError = host.broadcastCaptureError
+		hasMediaDemand() {
+			return host.wanted
+		}
 		hasError() {
 			return false
 		}
@@ -239,5 +276,155 @@ describe("signaling shutdown handlers", () => {
 		} finally {
 			once.mockRestore()
 		}
+	})
+})
+
+describe("capture follows media demand", () => {
+	type ApiHandler = (req: IncomingMessage, res: ServerResponse) => void
+	let handleApiRequest: ApiHandler
+	let server: typeof import("@/server/signalling/server.ts")
+
+	beforeEach(async () => {
+		vi.resetModules()
+		vi.spyOn(process, "once").mockReturnValue(process)
+		host.wanted = false
+		host.running = false
+		host.canResumeSilently = true
+		host.start.mockReset()
+		host.broadcastCaptureError.mockReset()
+		server = await import("@/server/signalling/server.ts")
+		vi.useFakeTimers()
+		server.attachSignalingRoutes({
+			middlewares: {
+				use: (fn: ApiHandler) => {
+					handleApiRequest = fn
+				},
+			},
+		})
+		await vi.advanceTimersByTimeAsync(0)
+	})
+
+	afterEach(() => {
+		vi.useRealTimers()
+		vi.restoreAllMocks()
+	})
+
+	const setWanted = async (wanted: boolean) => {
+		host.wanted = wanted
+		host.demandChanged()
+		await vi.advanceTimersByTimeAsync(0)
+	}
+
+	/** Sends a loopback request to a host route and resolves with its status field. */
+	async function callHost(method: string, action: string): Promise<string> {
+		const response = new Promise<string>((resolve) => {
+			const req = Object.assign(new PassThrough(), {
+				url: `/api/host/${action}`,
+				method,
+				headers: {},
+				socket: { remoteAddress: "127.0.0.1" },
+			})
+			const res = {
+				writeHead: () => {},
+				end: (payload: string) => resolve(JSON.parse(payload).status),
+			}
+			handleApiRequest(
+				req as unknown as IncomingMessage,
+				res as unknown as ServerResponse,
+			)
+		})
+		await vi.advanceTimersByTimeAsync(0)
+		return response
+	}
+
+	it("starts with the server and stops when nobody connects", async () => {
+		expect(host.running).toBe(true)
+
+		await vi.advanceTimersByTimeAsync(4999)
+		expect(host.running).toBe(true)
+		await vi.advanceTimersByTimeAsync(1)
+
+		expect(host.running).toBe(false)
+		expect(await callHost("GET", "status")).toBe("stopped")
+	})
+
+	it("resumes at once for a client and stops after the last one leaves", async () => {
+		await vi.advanceTimersByTimeAsync(5000)
+
+		await setWanted(true)
+		expect(host.running).toBe(true)
+		expect(await callHost("GET", "status")).toBe("running")
+
+		await setWanted(false)
+		await vi.advanceTimersByTimeAsync(5000)
+		expect(host.running).toBe(false)
+	})
+
+	it("stays off after a manual stop until a manual start", async () => {
+		await setWanted(true)
+
+		expect(await callHost("POST", "stop")).toBe("stopped")
+		await setWanted(true)
+		expect(host.running).toBe(false)
+
+		await callHost("POST", "start")
+		expect(host.running).toBe(true)
+	})
+
+	it("honours a manual start sent while a stop is still queued", async () => {
+		await setWanted(true)
+
+		await Promise.all([callHost("POST", "stop"), callHost("POST", "start")])
+
+		expect(host.running).toBe(true)
+	})
+
+	it("does not retry a failed capture until a restart", async () => {
+		await setWanted(true)
+		host.start.mockClear()
+
+		host.failCapture("crashed")
+		await setWanted(true)
+
+		expect(host.broadcastCaptureError).toHaveBeenCalledWith(
+			"GStreamer Pipeline Error",
+			"crashed",
+		)
+		expect(host.start).not.toHaveBeenCalled()
+		expect(await callHost("GET", "status")).toBe("error")
+
+		const restart = server.restartServer()
+		await vi.advanceTimersByTimeAsync(200)
+		await restart
+		expect(host.running).toBe(true)
+	})
+
+	it("keeps capturing when resuming would ask for permission", async () => {
+		host.canResumeSilently = false
+
+		await vi.advanceTimersByTimeAsync(10_000)
+
+		expect(host.running).toBe(true)
+		expect(await callHost("GET", "status")).toBe("running")
+	})
+
+	it("follows demand again after a restart", async () => {
+		await callHost("POST", "stop")
+		const restart = server.restartServer()
+		await vi.advanceTimersByTimeAsync(200)
+		await restart
+		expect(host.running).toBe(true)
+
+		await vi.advanceTimersByTimeAsync(5000)
+		expect(host.running).toBe(false)
+	})
+
+	it("does not restart capture for a client that reconnects during shutdown", async () => {
+		await vi.advanceTimersByTimeAsync(5000)
+		await server.stopServer()
+
+		await setWanted(true)
+
+		expect(host.running).toBe(false)
 	})
 })

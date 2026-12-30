@@ -3,9 +3,10 @@ import type { ClientSession } from "@/server/signalling/handlers/sessionStore.ts
 
 const HANDSHAKE_TIMEOUT_MS = 30_000
 
-const { logger, peers } = vi.hoisted(() => ({
+const { logger, peers, handleMessage } = vi.hoisted(() => ({
 	logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn() },
 	peers: [] as unknown[],
+	handleMessage: vi.fn(async () => {}),
 }))
 
 vi.mock("@/utils/logger.ts", () => ({ default: logger }))
@@ -22,7 +23,7 @@ vi.mock("@/server/signalling/handlers/udpSocket.ts", () => ({
 }))
 vi.mock("@/server/InputHandler.ts", () => ({
 	InputHandler: class {
-		async handleMessage() {}
+		handleMessage = handleMessage
 		updateConfig() {}
 		destroy() {}
 	},
@@ -52,13 +53,19 @@ vi.mock("werift", () => {
 		readonly iceConnectionStateChange = new FakeEvent<[string]>()
 		readonly connectionStateChange = new FakeEvent<[string]>()
 		readonly onIceCandidate = new FakeEvent<[unknown]>()
+		private readonly channels = new Map<string, FakeEvent<[string]>>()
 
 		constructor() {
 			peers.push(this)
 		}
 		addTrack() {}
-		createDataChannel() {
-			return { readyState: "connecting", onMessage: new FakeEvent() }
+		createDataChannel(label: string) {
+			const onMessage = new FakeEvent<[string]>()
+			this.channels.set(label, onMessage)
+			return { readyState: "connecting", onMessage }
+		}
+		receive(label: string, message: unknown) {
+			this.channels.get(label)?.execute(JSON.stringify(message))
 		}
 		async createOffer() {
 			return { type: "offer", sdp: "v=0" }
@@ -83,7 +90,9 @@ vi.mock("werift", () => {
 		}
 	}
 
-	class MediaStreamTrack {}
+	class MediaStreamTrack {
+		notifySourceChanged = vi.fn()
+	}
 	class RTCRtpCodecParameters {}
 
 	return { RTCPeerConnection, MediaStreamTrack, RTCRtpCodecParameters }
@@ -91,24 +100,37 @@ vi.mock("werift", () => {
 
 const { WebRTCManager } = await import("@/server/signalling/webRTC.ts")
 
+function getClients(manager: InstanceType<typeof WebRTCManager>) {
+	return (manager as unknown as { clients: Map<string, ClientSession> }).clients
+}
+
 function addSession(manager: InstanceType<typeof WebRTCManager>, id: string) {
 	const updateConfig = vi.fn()
-	const clients = (
-		manager as unknown as { clients: Map<string, ClientSession> }
-	).clients
-	clients.set(id, {
+	getClients(manager).set(id, {
 		inputHandler: { updateConfig },
 	} as unknown as ClientSession)
 	return updateConfig
 }
 
-type FakePeer = { connect(): void; close(): void }
+type FakePeer = {
+	connect(): void
+	close(): void
+	receive(label: string, message: unknown): void
+}
 
 const timeoutWarning = (sessionId: string) =>
 	`WebRTC handshake timed out for session: ${sessionId}`
 
-async function openSession(manager: InstanceType<typeof WebRTCManager>) {
-	const offer = await manager.handleOffer("127.0.0.1", undefined, null)
+async function openSession(
+	manager: InstanceType<typeof WebRTCManager>,
+	wantsMedia?: boolean,
+) {
+	const offer = await manager.handleOffer(
+		"127.0.0.1",
+		undefined,
+		null,
+		wantsMedia,
+	)
 	if (!offer.ok) throw new Error("offer was rejected")
 	return { sessionId: offer.sessionId, peer: peers.at(-1) as FakePeer }
 }
@@ -208,4 +230,140 @@ describe("WebRTCManager handshake watchdog", () => {
 			expect(logger.warn).not.toHaveBeenCalled()
 		},
 	)
+})
+
+describe("WebRTCManager media demand", () => {
+	const onDemandChange = vi.fn()
+	const diagnostics = {
+		gstRunning: true,
+		gstError: null as string | null,
+		inputError: null as string | null,
+		hostStatus: "running",
+	}
+	let manager: InstanceType<typeof WebRTCManager>
+
+	beforeEach(() => {
+		vi.useFakeTimers()
+		peers.length = 0
+		handleMessage.mockClear()
+		diagnostics.gstError = null
+		diagnostics.inputError = null
+		manager = new WebRTCManager(() => diagnostics, onDemandChange)
+		onDemandChange.mockClear()
+	})
+
+	afterEach(async () => {
+		await manager.shutdown()
+		vi.useRealTimers()
+	})
+
+	const setDemand = (peer: FakePeer, wantsMedia: unknown) =>
+		peer.receive("input-ordered", { type: "media-demand", wantsMedia })
+
+	const eventsOf = (sessionId: string) =>
+		getClients(manager).get(sessionId)?.pendingEvents
+
+	it("follows connecting, changing the answer and disconnecting", async () => {
+		expect(manager.hasMediaDemand()).toBe(false)
+
+		const { sessionId, peer } = await openSession(manager)
+		expect(manager.hasMediaDemand()).toBe(true)
+		expect(onDemandChange).toHaveBeenCalledTimes(1)
+
+		setDemand(peer, false)
+		expect(manager.hasMediaDemand()).toBe(false)
+		setDemand(peer, true)
+		expect(manager.hasMediaDemand()).toBe(true)
+		expect(onDemandChange).toHaveBeenCalledTimes(3)
+
+		manager.handleDisconnect("127.0.0.1", undefined, null, sessionId)
+		expect(manager.hasMediaDemand()).toBe(false)
+		expect(onDemandChange).toHaveBeenCalledTimes(4)
+	})
+
+	it("drops the demand of a handshake that times out", async () => {
+		await openSession(manager)
+		onDemandChange.mockClear()
+
+		await vi.advanceTimersByTimeAsync(HANDSHAKE_TIMEOUT_MS)
+
+		expect(manager.hasMediaDemand()).toBe(false)
+		expect(onDemandChange).toHaveBeenCalledTimes(1)
+	})
+
+	it("keeps demand while one of two clients is watching", async () => {
+		const first = await openSession(manager)
+		const second = await openSession(manager, false)
+		expect(manager.hasMediaDemand()).toBe(true)
+
+		setDemand(second.peer, true)
+		setDemand(first.peer, false)
+		expect(manager.hasMediaDemand()).toBe(true)
+
+		setDemand(second.peer, false)
+		expect(manager.hasMediaDemand()).toBe(false)
+	})
+
+	it("ignores invalid answers and never treats them as input", async () => {
+		const { peer } = await openSession(manager)
+		onDemandChange.mockClear()
+
+		for (const value of ["false", 0, null, undefined]) setDemand(peer, value)
+		peer.receive("input-unordered", { type: "media-demand", wantsMedia: false })
+
+		expect(manager.hasMediaDemand()).toBe(true)
+		expect(onDemandChange).not.toHaveBeenCalled()
+		expect(handleMessage).not.toHaveBeenCalled()
+	})
+
+	it("reports a source change on both tracks only when media is shown again", async () => {
+		const { sessionId, peer } = await openSession(manager)
+		const session = getClients(manager).get(sessionId)
+
+		setDemand(peer, false)
+		expect(session?.videoTrack.notifySourceChanged).not.toHaveBeenCalled()
+
+		setDemand(peer, true)
+		expect(session?.videoTrack.notifySourceChanged).toHaveBeenCalledTimes(1)
+		expect(session?.audioTrack.notifySourceChanged).toHaveBeenCalledTimes(1)
+	})
+
+	it("broadcasts capture errors only to clients that want media", async () => {
+		const watching = await openSession(manager)
+		const hidden = await openSession(manager, false)
+
+		manager.broadcastCaptureError("GStreamer Pipeline Error", "crashed")
+
+		expect(eventsOf(watching.sessionId)).toEqual([
+			{
+				type: "error",
+				errorType: "GStreamer Pipeline Error",
+				message: "crashed",
+			},
+		])
+		expect(eventsOf(hidden.sessionId)).toEqual([])
+	})
+
+	it("reports an earlier capture failure once a hidden client wants media", async () => {
+		diagnostics.gstError = "no encoder"
+		diagnostics.inputError = "no input device"
+		const { sessionId, peer } = await openSession(manager, false)
+		const inputError = {
+			type: "error",
+			errorType: "Input Driver Error",
+			message: "no input device",
+		}
+		expect(eventsOf(sessionId)).toEqual([inputError])
+
+		setDemand(peer, true)
+
+		expect(eventsOf(sessionId)).toEqual([
+			inputError,
+			{
+				type: "error",
+				errorType: "GStreamer Capture Error",
+				message: "no encoder",
+			},
+		])
+	})
 })

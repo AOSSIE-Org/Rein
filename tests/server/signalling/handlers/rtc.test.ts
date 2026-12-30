@@ -153,7 +153,7 @@ describe("RTC signaling HTTP handlers", () => {
 		const response = new FakeResponse()
 
 		handleOffer(
-			makeRequest("/api/rtc/offer?token=from-query"),
+			makeRequest("/api/rtc/offer?token=from-query", "{}"),
 			response as unknown as ServerResponse,
 			{ webrtcManager: asManager(manager) },
 		)
@@ -166,7 +166,53 @@ describe("RTC signaling HTTP handlers", () => {
 			"192.0.2.10",
 			"Bearer access-token",
 			"from-query",
+			true,
 		)
+	})
+
+	it.each([
+		{ body: { wantsMedia: false }, wantsMedia: false },
+		{ body: { wantsMedia: true }, wantsMedia: true },
+		{ body: { wantsMedia: "false" }, wantsMedia: true },
+		{ body: { wantsMedia: null }, wantsMedia: true },
+	])(
+		"reads $body in an offer as wantsMedia $wantsMedia",
+		async ({ body, wantsMedia }) => {
+			const manager = managerStub()
+			manager.handleOffer.mockResolvedValue({ ok: true, sessionId: "s1" })
+			const response = new FakeResponse()
+
+			handleOffer(
+				makeRequest("/api/rtc/offer", JSON.stringify(body)),
+				response as unknown as ServerResponse,
+				{ webrtcManager: asManager(manager) },
+			)
+
+			expect((await readResponse(response)).status).toBe(200)
+			expect(manager.handleOffer).toHaveBeenCalledWith(
+				"192.0.2.10",
+				"Bearer access-token",
+				null,
+				wantsMedia,
+			)
+		},
+	)
+
+	it("rejects malformed JSON instead of creating an offer", async () => {
+		const manager = managerStub()
+		const response = new FakeResponse()
+
+		handleOffer(
+			makeRequest("/api/rtc/offer", "{not-valid-json"),
+			response as unknown as ServerResponse,
+			{ webrtcManager: asManager(manager) },
+		)
+
+		expect(await readResponse(response)).toEqual({
+			status: 400,
+			body: { error: "Invalid request body" },
+		})
+		expect(manager.handleOffer).not.toHaveBeenCalled()
 	})
 
 	it("returns 500 when an offer handler unexpectedly rejects", async () => {
@@ -175,7 +221,7 @@ describe("RTC signaling HTTP handlers", () => {
 		const response = new FakeResponse()
 
 		handleOffer(
-			makeRequest("/api/rtc/offer"),
+			makeRequest("/api/rtc/offer", "{}"),
 			response as unknown as ServerResponse,
 			{
 				webrtcManager: asManager(manager),
