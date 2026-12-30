@@ -24,8 +24,20 @@ vi.mock("@/server/tokenStore.ts", () => ({
 
 const sessionPath = "/org/freedesktop/portal/desktop/session/1_88/rein_session"
 
-function mockBus() {
+function mockBus({
+	version = 0,
+	restoreTokens = [],
+}: {
+	version?: number
+	restoreTokens?: string[]
+} = {}) {
 	const bus = new EventEmitter()
+	const session = Object.assign(new EventEmitter(), { Close: vi.fn() })
+	const properties = {
+		Get: vi.fn(async (_interface: string, name: string) => ({
+			value: name === "version" ? version : 0,
+		})),
+	}
 	const respond = (
 		token: string,
 		results: Record<string, { value: unknown }>,
@@ -43,26 +55,35 @@ function mockBus() {
 				session_handle: { value: sessionPath },
 			})
 		}),
-		SelectSources: vi.fn(async () => {
-			respond("rein_select_req", {})
-		}),
+		SelectSources: vi.fn(
+			async (_path: string, _options: Record<string, { value: unknown }>) => {
+				respond("rein_select_req", {})
+			},
+		),
 		Start: vi.fn(async () => {
-			respond("rein_start_req", { streams: { value: [[42, {}]] } })
+			const restoreToken = restoreTokens.shift()
+			respond("rein_start_req", {
+				streams: { value: [[42, {}]] },
+				...(restoreToken ? { restore_token: { value: restoreToken } } : {}),
+			})
 		}),
 	}
-	sessionBus.mockReturnValue(
+	const disconnect = vi.fn()
+	const interfaces: Record<string, unknown> = {
+		"org.freedesktop.portal.ScreenCast": screenCast,
+		"org.freedesktop.portal.Session": session,
+		"org.freedesktop.DBus.Properties": properties,
+	}
+	sessionBus.mockReset().mockReturnValue(
 		Object.assign(bus, {
 			name: ":1.88",
-			disconnect: vi.fn(),
+			disconnect,
 			getProxyObject: async () => ({
-				getInterface: (name: string) =>
-					name === "org.freedesktop.portal.ScreenCast"
-						? screenCast
-						: { on: vi.fn(), Close: vi.fn() },
+				getInterface: (name: string) => interfaces[name],
 			}),
 		}),
 	)
-	return { bus, respond, screenCast }
+	return { bus, respond, screenCast, session, disconnect }
 }
 
 afterEach(() => {
@@ -128,5 +149,85 @@ describe("Wayland ScreenCast portal", () => {
 		await result
 		expect(bus.listenerCount("message")).toBe(0)
 		expect(vi.getTimerCount()).toBe(0)
+	})
+})
+
+describe("Wayland ScreenCast permission reuse", () => {
+	const sentTokens = (screenCast: ReturnType<typeof mockBus>["screenCast"]) =>
+		screenCast.SelectSources.mock.calls.map(
+			([, options]) => options.restore_token?.value,
+		)
+
+	it("replaces the token on every start and never sends one twice", async () => {
+		const { screenCast, disconnect } = mockBus({
+			version: 4,
+			restoreTokens: ["first", "second"],
+		})
+		const dbus = new ImplementDbus()
+
+		await dbus.initializeDbus()
+		expect(dbus.hasRestoreToken()).toBe(true)
+		await dbus.dispose()
+		await dbus.initializeDbus()
+		await dbus.dispose()
+
+		// The portal forgets the token if the connection that got it closes.
+		expect(disconnect).not.toHaveBeenCalled()
+		expect(sessionBus).toHaveBeenCalledTimes(1)
+
+		await dbus.initializeDbus()
+		expect(sentTokens(screenCast)).toEqual([undefined, "first", "second"])
+		expect(dbus.hasRestoreToken()).toBe(false)
+		await dbus.dispose()
+		expect(disconnect).toHaveBeenCalledTimes(1)
+	})
+
+	it("does not ask an older portal to remember the choice", async () => {
+		const { screenCast, disconnect } = mockBus({ version: 3 })
+		const dbus = new ImplementDbus()
+
+		await dbus.initializeDbus()
+
+		expect(screenCast.SelectSources.mock.calls[0][1]).not.toHaveProperty(
+			"persist_mode",
+		)
+		expect(dbus.hasRestoreToken()).toBe(false)
+		await dbus.dispose()
+		expect(disconnect).toHaveBeenCalledTimes(1)
+	})
+
+	it("opens a new connection after a failed resume", async () => {
+		const { screenCast, disconnect } = mockBus({
+			version: 4,
+			restoreTokens: ["first"],
+		})
+		const dbus = new ImplementDbus()
+		await dbus.initializeDbus()
+		await dbus.dispose()
+
+		screenCast.CreateSession.mockRejectedValueOnce(new Error("portal gone"))
+		await expect(dbus.initializeDbus()).rejects.toThrow("portal gone")
+		await dbus.dispose()
+		expect(disconnect).toHaveBeenCalledTimes(1)
+
+		await dbus.initializeDbus()
+		expect(sessionBus).toHaveBeenCalledTimes(2)
+		expect(sentTokens(screenCast)).toEqual([undefined, undefined])
+	})
+
+	it.each([
+		["the user ends sharing", "session"],
+		["the connection is lost", "bus"],
+	] as const)("forgets the token when %s", async (_name, source) => {
+		const mocks = mockBus({ version: 4, restoreTokens: ["first"] })
+		const dbus = new ImplementDbus()
+		dbus.onFailure = vi.fn()
+		await dbus.initializeDbus()
+
+		if (source === "session") mocks.session.emit("Closed", {})
+		else mocks.bus.emit("error", new Error("stream closed"))
+
+		expect(dbus.hasRestoreToken()).toBe(false)
+		expect(dbus.onFailure).toHaveBeenCalledTimes(1)
 	})
 })

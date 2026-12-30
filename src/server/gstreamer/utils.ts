@@ -182,6 +182,8 @@ export class ImplementDbus {
 			)
 			sessionInterface.on("Closed", (results: unknown) => {
 				if (this.sessionPath !== sessionPath) return
+				// The user ended sharing, so the next start has to ask again
+				this.restoreToken = null
 				logger.warn(
 					`Wayland session closed via portal: ${JSON.stringify(results)}`,
 				)
