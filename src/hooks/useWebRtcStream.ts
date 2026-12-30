@@ -72,6 +72,15 @@ async function signalingDelete(path: string, token: string, body: unknown) {
 	})
 }
 
+/** Capture errors only matter to a client that wants video. */
+function isCaptureError(errorType?: string): boolean {
+	return (
+		errorType === "GStreamer Pipeline Error" ||
+		errorType === "GStreamer Capture Error" ||
+		errorType === "Capture Engine Error"
+	)
+}
+
 function getLocalizedErrorTitle(errorType?: string): string {
 	switch (errorType) {
 		case "GStreamer Capture Error":
@@ -413,6 +422,8 @@ export function useWebRtcStream({
 							remoteIceQueue.push(msg.candidate)
 						}
 					} else if (msg.type === "error") {
+						// The host sends it again if the video is shown while it still applies.
+						if (!wantsMediaRef.current && isCaptureError(msg.errorType)) return
 						// Error from the server — surface it in ErrorComponent
 						console.error("[WebRTC] Server error:", msg)
 						terminalErrorRef.current = true
@@ -574,7 +585,7 @@ export function useWebRtcStream({
 			}
 			try {
 				const stats = await pc.getStats()
-				if (!isWatchdogActive()) {
+				if (!wantsMediaRef.current || !isWatchdogActive()) {
 					return
 				}
 				for (const report of stats.values()) {

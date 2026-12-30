@@ -26,13 +26,22 @@ export class ImplementDbus {
 	private dbusModule: typeof import("dbus-next") | null = null
 	public pipewireNodeId: number | null = null
 	public onFailure?: (err: Error) => void
+	private unwatchSession: (() => void) | null = null
+	private closing: Promise<void> = Promise.resolve()
 
 	public hasRestoreToken(): boolean {
 		return this.restoreToken !== null
 	}
 
-	public async dispose() {
+	public dispose(): Promise<void> {
 		this.onFailure = undefined
+		this.closing = this.closing.then(() => this.closeSession())
+		return this.closing
+	}
+
+	private async closeSession(): Promise<void> {
+		this.unwatchSession?.()
+		this.unwatchSession = null
 		if (this.sessionPath && this.dbusConnection) {
 			try {
 				const portalDest = "org.freedesktop.portal.Desktop"
@@ -61,6 +70,8 @@ export class ImplementDbus {
 	}
 
 	public async initializeDbus() {
+		// The old session shares this state, so let it finish closing first
+		await this.closing
 		if (!this.restoreToken) {
 			this.disconnect()
 			await this.connect()
@@ -180,7 +191,7 @@ export class ImplementDbus {
 			const sessionInterface = sessionObj.getInterface(
 				"org.freedesktop.portal.Session",
 			)
-			sessionInterface.on("Closed", (results: unknown) => {
+			const handleClosed = (results: unknown) => {
 				if (this.sessionPath !== sessionPath) return
 				// The user ended sharing, so the next start has to ask again
 				this.restoreToken = null
@@ -192,7 +203,10 @@ export class ImplementDbus {
 						new Error("Wayland screen cast session closed by portal"),
 					)
 				}
-			})
+			}
+			sessionInterface.on("Closed", handleClosed)
+			this.unwatchSession = () =>
+				sessionInterface.removeListener("Closed", handleClosed)
 		} catch (err) {
 			logger.error(
 				`Failed to listen to Wayland session Closed signal: ${err instanceof Error ? err.message : String(err)}`,

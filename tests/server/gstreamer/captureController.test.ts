@@ -82,6 +82,21 @@ describe("CaptureController", () => {
 		expect(suspend).toHaveBeenCalledTimes(1)
 	})
 
+	it("keeps the delay when demand ends during another lifecycle task", async () => {
+		const { controller, suspend, want } = setup()
+		controller.run(
+			() => new Promise((resolve) => setTimeout(resolve, LIFECYCLE_MS)),
+		)
+
+		want(true)
+		want(false)
+		await vi.advanceTimersByTimeAsync(STOP_DELAY_MS - 1)
+		expect(suspend).not.toHaveBeenCalled()
+
+		await vi.advanceTimersByTimeAsync(1)
+		expect(suspend).toHaveBeenCalledTimes(1)
+	})
+
 	it("matches the last choice after many toggles without overlapping", async () => {
 		const { state, want } = setup()
 

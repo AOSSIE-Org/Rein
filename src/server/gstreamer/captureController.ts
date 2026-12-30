@@ -45,8 +45,10 @@ export class CaptureController {
 	}
 
 	private reconcile(): void {
-		this.run(() =>
-			this.options.isWanted() ? this.options.start() : this.options.suspend(),
-		).catch((err) => logger.error(`Capture change failed: ${String(err)}`))
+		this.run(async () => {
+			if (this.options.isWanted()) await this.options.start()
+			// A pending timer means the delay is not over, so leave the stop to it.
+			else if (!this.stopTimer) await this.options.suspend()
+		}).catch((err) => logger.error(`Capture change failed: ${String(err)}`))
 	}
 }

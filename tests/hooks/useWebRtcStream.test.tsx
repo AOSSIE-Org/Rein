@@ -44,8 +44,13 @@ class MockRTCPeerConnection {
 	}
 }
 
+let lastEventSource: MockEventSource | null = null
+
 class MockEventSource {
-	onmessage: unknown = null
+	constructor() {
+		lastEventSource = this
+	}
+	onmessage: ((event: { data: string }) => Promise<void>) | null = null
 	onerror: unknown = null
 	close = vi.fn()
 }
@@ -384,6 +389,76 @@ describe("useWebRtcStream cleanup lifecycle", () => {
 			wantsMedia: false,
 		})
 		expect(lastCreatedPc).toBe(pc)
+		expect(pc?.close).not.toHaveBeenCalled()
+	})
+
+	it.each([
+		{ errorType: "GStreamer Pipeline Error", closes: 0 },
+		{ errorType: "Input Driver Error", closes: 1 },
+	])(
+		"closes the peer $closes time(s) for a $errorType that arrives after hiding",
+		async ({ errorType, closes }) => {
+			vi.spyOn(console, "error").mockImplementation(() => {})
+			const { rerender } = renderHook(
+				({ wantsMedia }) =>
+					useWebRtcStream({ token: "test-token", wantsMedia }),
+				{ initialProps: { wantsMedia: true } },
+			)
+			await act(async () => {})
+			const pc = lastCreatedPc
+
+			rerender({ wantsMedia: false })
+			await act(async () => {
+				await lastEventSource?.onmessage?.({
+					data: JSON.stringify({ type: "error", errorType, message: "failed" }),
+				})
+			})
+
+			expect(pc?.close).toHaveBeenCalledTimes(closes)
+		},
+	)
+
+	it("does not reconnect when video is hidden during a freeze check", async () => {
+		vi.useFakeTimers()
+		const { rerender } = renderHook(
+			({ wantsMedia }) => useWebRtcStream({ token: "test-token", wantsMedia }),
+			{ initialProps: { wantsMedia: true } },
+		)
+		await act(async () => {
+			await vi.advanceTimersByTimeAsync(0)
+		})
+		const pc = lastCreatedPc
+		const stats = new Map([
+			[
+				"inbound-video",
+				{ type: "inbound-rtp", kind: "video", bytesReceived: 1000 },
+			],
+		])
+		pc?.getStats.mockResolvedValue(stats)
+		await act(async () => {
+			const ontrack = pc?.ontrack as (ev: unknown) => void
+			ontrack?.({
+				track: { id: "video-1", kind: "video" },
+				streams: [new MockMediaStream()],
+			})
+		})
+		await act(async () => {
+			await vi.advanceTimersByTimeAsync(16_000)
+		})
+		let finishStats = (_stats: typeof stats) => {}
+		pc?.getStats.mockImplementationOnce(
+			() =>
+				new Promise((resolve) => {
+					finishStats = resolve
+				}),
+		)
+		await act(async () => {
+			await vi.advanceTimersByTimeAsync(2000)
+		})
+
+		rerender({ wantsMedia: false })
+		await act(async () => finishStats(stats))
+
 		expect(pc?.close).not.toHaveBeenCalled()
 	})
 

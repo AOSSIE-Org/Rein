@@ -182,6 +182,46 @@ describe("Wayland ScreenCast permission reuse", () => {
 		expect(disconnect).toHaveBeenCalledTimes(1)
 	})
 
+	it("stops listening to a session once it is disposed", async () => {
+		const { session } = mockBus({
+			version: 4,
+			restoreTokens: ["first", "second"],
+		})
+		const dbus = new ImplementDbus()
+
+		for (let i = 0; i < 2; i++) {
+			await dbus.initializeDbus()
+			expect(session.listenerCount("Closed")).toBe(1)
+			await dbus.dispose()
+			expect(session.listenerCount("Closed")).toBe(0)
+		}
+	})
+
+	it("lets the old session finish closing before a new one starts", async () => {
+		const { session, disconnect } = mockBus({
+			version: 4,
+			restoreTokens: ["first"],
+		})
+		const dbus = new ImplementDbus()
+		await dbus.initializeDbus()
+		let finishClose = () => {}
+		session.Close.mockImplementationOnce(
+			() =>
+				new Promise<void>((resolve) => {
+					finishClose = resolve
+				}),
+		)
+
+		const closing = dbus.dispose()
+		const starting = dbus.initializeDbus()
+		await vi.waitFor(() => expect(session.Close).toHaveBeenCalledTimes(1))
+		finishClose()
+		await Promise.all([closing, starting])
+
+		expect(dbus.pipewireNodeId).toBe(42)
+		expect(disconnect).not.toHaveBeenCalled()
+	})
+
 	it("does not ask an older portal to remember the choice", async () => {
 		const { screenCast, disconnect } = mockBus({ version: 3 })
 		const dbus = new ImplementDbus()
