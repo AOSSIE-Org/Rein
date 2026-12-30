@@ -30,6 +30,7 @@ export const RTP_HOST = "127.0.0.1"
 export const RTP_PORT = 5004
 export const RTP_PORT_AUDIO = 5006
 export const RTP_HEADER_BYTES = 12
+export const CAPTURE_STOP_DELAY_MS = 5_000
 export const GAMEPAD_AXIS_MAX = 32767
 
 /** Wheel steps per pixel of change in pinch distance. */
