@@ -15,6 +15,8 @@ export interface ClientSession {
 	inputHandler: InputHandler
 	sessionId: string
 	watching: boolean
+	videoSourceChanged: boolean
+	audioSourceChanged: boolean
 	bytesRecv: number
 	bytesSent: number
 	dcUnordered: RTCDataChannel

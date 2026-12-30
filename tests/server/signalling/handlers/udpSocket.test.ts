@@ -48,9 +48,11 @@ function makeSession(
 		},
 		videoTrack: {
 			writeRtp: vi.fn(),
+			notifySourceChanged: vi.fn(),
 		},
 		audioTrack: {
 			writeRtp: vi.fn(),
+			notifySourceChanged: vi.fn(),
 		},
 		bytesSent: 0,
 	}
@@ -147,9 +149,14 @@ describe("UdpSocketManager RTP forwarding", () => {
 		await vi.waitFor(() => expect(sockets).toHaveLength(2))
 
 		const [videoSocket, audioSocket] = sockets
-		const videoPacket = Buffer.from([0x80, 0x60, 0x00, 0x01])
-		const audioPacket = Buffer.from([0x80, 0xef, 0x00, 0x02, 0xaa])
-
+		const videoPacket = Buffer.from([
+			0x80, 0x60, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01,
+			0xaa,
+		])
+		const audioPacket = Buffer.from([
+			0x80, 0x61, 0x00, 0x02, 0x00, 0x00, 0x00, 0x02, 0x00, 0x00, 0x00, 0x02,
+			0xaa,
+		])
 		videoSocket.emit("message", videoPacket)
 		audioSocket.emit("message", audioPacket)
 
@@ -185,7 +192,10 @@ describe("UdpSocketManager RTP forwarding", () => {
 		await vi.waitFor(() => expect(sockets).toHaveLength(2))
 
 		const [videoSocket] = sockets
-		const packet = Buffer.from([0x80, 0x60, 0x00, 0x01])
+		const packet = Buffer.from([
+			0x80, 0x60, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01,
+			0xaa,
+		])
 
 		expect(() => videoSocket.emit("message", packet)).not.toThrow()
 		expect(healthyClient.videoTrack.writeRtp).toHaveBeenCalledWith(packet)

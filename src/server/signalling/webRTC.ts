@@ -244,6 +244,8 @@ export class WebRTCManager {
 			inputHandler,
 			sessionId,
 			watching,
+			videoSourceChanged: false,
+			audioSourceChanged: false,
 			bytesRecv: 0,
 			bytesSent: 0,
 			dcUnordered,
@@ -457,6 +459,10 @@ export class WebRTCManager {
 		}
 		if (session.watching !== watching) {
 			session.watching = watching
+			if (watching) {
+				session.videoSourceChanged = true
+				session.audioSourceChanged = true
+			}
 			logger.info(`Session watching state updated [${sessionId}]: ${watching}`)
 			this.notifyWatchingChange()
 		}

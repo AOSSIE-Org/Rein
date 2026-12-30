@@ -2,6 +2,7 @@ import dgram from "node:dgram"
 import logger from "../../../utils/logger.ts"
 import { RTP_HOST, RTP_PORT, RTP_PORT_AUDIO } from "../../constants.ts"
 import type { ClientSession } from "./sessionStore.ts"
+import { RtpPacket } from "werift"
 
 // ---------------------------------------------------------------------------
 // UdpSocketManager — owns the UDP sockets that receive RTP from GStreamer
@@ -12,9 +13,19 @@ export interface RtpClientSession {
 		connectionState?: ClientSession["pc"]["connectionState"]
 		iceConnectionState?: ClientSession["pc"]["iceConnectionState"]
 	}
-	videoTrack: Pick<ClientSession["videoTrack"], "writeRtp">
-	audioTrack: Pick<ClientSession["audioTrack"], "writeRtp">
+	videoTrack: Pick<
+		ClientSession["videoTrack"],
+		"writeRtp" | "notifySourceChanged"
+	>
+	audioTrack: Pick<
+		ClientSession["audioTrack"],
+		"writeRtp" | "notifySourceChanged"
+	>
 	watching?: boolean
+	videoSourceChanged?: boolean
+	audioSourceChanged?: boolean
+	videoSsrc?: number
+	audioSsrc?: number
 	bytesSent: number
 }
 
@@ -140,6 +151,26 @@ export class UdpSocketManager {
 
 				try {
 					const track = isVideo ? client.videoTrack : client.audioTrack
+					const packet = RtpPacket.deSerialize(msg)
+					const previousSsrc = isVideo ? client.videoSsrc : client.audioSsrc
+					const ssrcChanged =
+						previousSsrc !== undefined && previousSsrc !== packet.header.ssrc
+					if (isVideo) {
+						client.videoSsrc = packet.header.ssrc
+					} else {
+						client.audioSsrc = packet.header.ssrc
+					}
+					const sourceChanged =
+						(isVideo ? client.videoSourceChanged : client.audioSourceChanged) ||
+						ssrcChanged
+					if (sourceChanged) {
+						track.notifySourceChanged(packet.header)
+						if (isVideo) {
+							client.videoSourceChanged = false
+						} else {
+							client.audioSourceChanged = false
+						}
+					}
 					track.writeRtp(msg)
 					client.bytesSent += msg.length
 				} catch {

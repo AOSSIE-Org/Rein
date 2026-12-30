@@ -46,6 +46,8 @@ function makeSession(): ClientSession {
 		} as unknown as ClientSession["inputHandler"],
 		sessionId: "session-1",
 		watching: true,
+		videoSourceChanged: false,
+		audioSourceChanged: false,
 		bytesRecv: 12,
 		bytesSent: 34,
 		dcUnordered: { readyState: "open" } as ClientSession["dcUnordered"],
