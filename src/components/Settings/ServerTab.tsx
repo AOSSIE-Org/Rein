@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react"
+import { useCallback, useEffect, useState } from "react"
 import { TriangleAlert } from "lucide-react"
 import { APP_CONFIG } from "../../config"
 import { getAuthHeaders } from "../../utils/authHeaders"
@@ -22,6 +22,10 @@ export function ServerTab({ ip, setIp, authToken }: ServerTabProps) {
 	const [uploadDir, setUploadDir] = useState("")
 	const [serverConfigSaved, setServerConfigSaved] = useState(false)
 	const [serverConfigSaving, setServerConfigSaving] = useState(false)
+	const [autoQuality, setAutoQuality] = useState(false)
+	const [autoQualitySaving, setAutoQualitySaving] = useState(false)
+	const [recommendedQuality, setRecommendedQuality] =
+		useState<StreamQuality | null>(null)
 
 	// Track if any server setting changed from the loaded values
 	const [loadedStreamQuality, setLoadedStreamQuality] =
@@ -65,6 +69,38 @@ export function ServerTab({ ip, setIp, authToken }: ServerTabProps) {
 		}
 	}, [])
 
+	const refreshAutoQualityState = useCallback(async () => {
+		try {
+			const res = await fetch("/api/config", {
+				headers: getAuthHeaders(authToken),
+				redirect: "error",
+			})
+			const data = (await res.json()) as {
+				ok?: boolean
+				config?: { autoQuality?: boolean; recommendedQuality?: StreamQuality }
+			}
+			if (data.ok && data.config) {
+				if (typeof data.config.autoQuality === "boolean") {
+					setAutoQuality(data.config.autoQuality)
+				}
+				if (data.config.recommendedQuality) {
+					setRecommendedQuality(data.config.recommendedQuality)
+				}
+			}
+		} catch (e) {
+			console.error("Auto quality config fetch error:", e)
+		}
+	}, [authToken])
+
+	// Poll the server recommendation while auto quality is enabled.
+	useEffect(() => {
+		if (!autoQuality) return
+		const timer = setInterval(() => {
+			void refreshAutoQualityState()
+		}, 10_000)
+		return () => clearInterval(timer)
+	}, [autoQuality, refreshAutoQualityState])
+
 	// Load server config (framerate, streamQuality, frontendPort, uploadDir) from API
 	useEffect(() => {
 		if (typeof window === "undefined") return
@@ -82,6 +118,14 @@ export function ServerTab({ ip, setIp, authToken }: ServerTabProps) {
 							: "performance"
 					setStreamQuality(q)
 					setLoadedStreamQuality(q)
+					setAutoQuality(Boolean(data.config.autoQuality))
+					setRecommendedQuality(
+						data.config.recommendedQuality === "intermediate" ||
+							data.config.recommendedQuality === "quality" ||
+							data.config.recommendedQuality === "performance"
+							? data.config.recommendedQuality
+							: null,
+					)
 					const fr =
 						typeof data.config.framerate === "number"
 							? data.config.framerate
@@ -103,6 +147,40 @@ export function ServerTab({ ip, setIp, authToken }: ServerTabProps) {
 			})
 			.catch((e) => console.error("Config fetch error:", e))
 	}, [authToken])
+
+	const handleAutoQualityToggle = async (enabled: boolean) => {
+		if (autoQualitySaving) return
+		setAutoQualitySaving(true)
+		setAutoQuality(enabled)
+		try {
+			const res = await fetch("/api/config", {
+				method: "POST",
+				headers: {
+					"Content-Type": "application/json",
+					...getAuthHeaders(authToken),
+				},
+				redirect: "error",
+				body: JSON.stringify({ autoQuality: enabled }),
+			})
+			const data = (await res.json()) as {
+				ok?: boolean
+				error?: string
+				config?: { autoQuality?: boolean }
+			}
+			if (!data.ok) {
+				console.error("Failed to update auto quality:", data.error)
+				await refreshAutoQualityState()
+			} else if (typeof data.config?.autoQuality === "boolean") {
+				setAutoQuality(data.config.autoQuality)
+			}
+			await refreshAutoQualityState()
+		} catch (err) {
+			console.error("Failed to update auto quality:", err)
+			await refreshAutoQualityState()
+		} finally {
+			setAutoQualitySaving(false)
+		}
+	}
 
 	const handleSaveServerConfig = () => {
 		const trimmedPort = frontendPort.trim()
@@ -169,6 +247,36 @@ export function ServerTab({ ip, setIp, authToken }: ServerTabProps) {
 					</span>
 				</div>
 			)}
+
+			{/* Auto Quality (no restart required) */}
+			<div className="form-control w-full">
+				<label
+					className="label cursor-pointer justify-start gap-3"
+					htmlFor="auto-quality-toggle"
+				>
+					<input
+						id="auto-quality-toggle"
+						type="checkbox"
+						className="toggle toggle-primary"
+						checked={autoQuality}
+						disabled={autoQualitySaving}
+						onChange={(e) => handleAutoQualityToggle(e.target.checked)}
+					/>
+					<span className="label-text">
+						<span className="font-medium">{t("serverTab", "autoQuality")}</span>
+						<span className="block text-xs opacity-60">
+							{t("serverTab", "autoQualityDesc")}
+						</span>
+						{autoQuality && recommendedQuality && (
+							<span className="block text-xs opacity-70 mt-1">
+								{t("serverTab", "recommendedQuality")}:{" "}
+								{qualityOptions.find((o) => o.value === recommendedQuality)
+									?.label ?? recommendedQuality}
+							</span>
+						)}
+					</span>
+				</label>
+			</div>
 
 			{/* Stream Quality */}
 			<div className="form-control w-full">

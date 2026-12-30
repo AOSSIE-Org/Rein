@@ -4,6 +4,10 @@ import logger from "../../utils/logger.ts"
 import winston from "winston"
 import { getOrCreateActiveToken } from "../tokenStore.ts"
 import { GstManager, probeGstreamer } from "../gstreamer/gstManager.ts"
+import {
+	AutoQualityController,
+	type StreamQuality,
+} from "../gstreamer/autoQuality.ts"
 import { WebRTCManager } from "./webRTC.ts"
 import {
 	probeInputInjector,
@@ -93,10 +97,39 @@ class SseTransport extends winston.transports.Stream {
 
 logger.add(new SseTransport())
 
+const autoQualityControllers = new Map<string, AutoQualityController>()
+
+function getAutoQualityController(source = "default"): AutoQualityController {
+	let controller = autoQualityControllers.get(source)
+	if (!controller) {
+		const cfg = loadServerConfig()
+		const initial: StreamQuality =
+			cfg.streamQuality === "intermediate" || cfg.streamQuality === "quality"
+				? cfg.streamQuality
+				: "performance"
+		controller = new AutoQualityController({ initial })
+		autoQualityControllers.set(source, controller)
+	}
+	return controller
+}
+
+function resetAutoQualityControllers(): void {
+	const cfg = loadServerConfig()
+	const initial: StreamQuality =
+		cfg.streamQuality === "intermediate" || cfg.streamQuality === "quality"
+			? cfg.streamQuality
+			: "performance"
+	for (const controller of autoQualityControllers.values()) {
+		controller.reset(initial)
+	}
+}
+
 function getHostDiagnostics() {
 	return {
 		gstRunning: gstManager?.isRunning() ?? false,
 		gstError: gstManager?.getLastError() ?? null,
+		autoQuality: loadServerConfig().autoQuality ?? false,
+		recommendedQuality: getAutoQualityController().current(),
 		inputError: probeInputInjector().error ?? null,
 		hostStatus: getEffectiveHostStatus(),
 	}
@@ -404,17 +437,84 @@ export function attachSignalingRoutes(server: any): void {
 			// Config  POST /api/config
 			if (pathname === "/api/config" && req.method === "GET") {
 				if (!requireAuth(req, res)) return
-				const { framerate, streamQuality, frontendPort, uploadDir } =
-					loadServerConfig()
+				const {
+					framerate,
+					streamQuality,
+					frontendPort,
+					uploadDir,
+					autoQuality,
+				} = loadServerConfig()
 				json(res, 200, {
 					ok: true,
 					config: {
 						framerate: framerate ?? null,
 						streamQuality: streamQuality ?? "performance",
+						autoQuality: autoQuality ?? false,
+						recommendedQuality: getAutoQualityController().current(),
 						frontendPort: frontendPort ?? null,
 						uploadDir: uploadDir ?? null,
 					},
 				})
+				return
+			}
+
+			if (pathname === "/api/rtc/quality-stats" && req.method === "POST") {
+				if (!requireAuth(req, res)) return
+				parseJsonBody<{
+					packetsLost?: unknown
+					packetsReceived?: unknown
+					sessionId?: unknown
+				}>(req)
+					.then((body) => {
+						const source =
+							typeof body.sessionId === "string" && body.sessionId
+								? `session:${body.sessionId}`
+								: "default"
+						const controller = getAutoQualityController(source)
+						if (!loadServerConfig().autoQuality) {
+							json(res, 200, {
+								ok: true,
+								quality: controller.current(),
+								enabled: false,
+							})
+							return
+						}
+						const packetsLost =
+							typeof body.packetsLost === "number" ? body.packetsLost : NaN
+						const packetsReceived =
+							typeof body.packetsReceived === "number"
+								? body.packetsReceived
+								: NaN
+						if (
+							!Number.isFinite(packetsLost) ||
+							!Number.isFinite(packetsReceived) ||
+							packetsLost < 0 ||
+							packetsReceived < 0
+						) {
+							json(res, 400, { ok: false, error: "Invalid quality stats" })
+							return
+						}
+						const decision = controller.sample({
+							packetsLost,
+							packetsReceived,
+							now: Date.now(),
+						})
+						if (decision) {
+							logger.info(
+								`Auto quality recommends ${decision.quality}: ${decision.reason}`,
+							)
+						}
+						json(res, 200, {
+							ok: true,
+							enabled: true,
+							quality: controller.current(),
+							decision,
+						})
+					})
+					.catch((err) => {
+						if (respondIfPayloadTooLarge(res, err)) return
+						json(res, 400, { ok: false, error: String(err) })
+					})
 				return
 			}
 
@@ -424,6 +524,7 @@ export function attachSignalingRoutes(server: any): void {
 					Record<string, unknown> & {
 						framerate?: number | null
 						streamQuality?: string
+						autoQuality?: unknown
 						frontendPort?: number
 						uploadDir?: string
 						sessionId?: string
@@ -433,6 +534,7 @@ export function attachSignalingRoutes(server: any): void {
 						const {
 							framerate,
 							streamQuality,
+							autoQuality,
 							frontendPort,
 							uploadDir,
 							sessionId,
@@ -474,6 +576,9 @@ export function attachSignalingRoutes(server: any): void {
 								gstFields.streamQuality = q
 							}
 						}
+						if ("autoQuality" in config && typeof autoQuality === "boolean") {
+							gstFields.autoQuality = autoQuality
+						}
 						if (
 							typeof frontendPort === "number" &&
 							Number.isInteger(frontendPort) &&
@@ -492,6 +597,9 @@ export function attachSignalingRoutes(server: any): void {
 
 						if (Object.keys(gstFields).length > 0) {
 							saveServerConfig(gstFields)
+							if ("streamQuality" in gstFields || "autoQuality" in gstFields) {
+								resetAutoQualityControllers()
+							}
 							if (hasGstChange) {
 								try {
 									await restartServer()

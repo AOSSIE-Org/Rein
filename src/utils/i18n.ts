@@ -78,6 +78,9 @@ export const i18n = {
 		},
 		serverTab: {
 			streamQuality: "Stream Quality",
+			autoQuality: "Auto Quality",
+			autoQualityDesc: "Recommend a lower quality on sustained packet loss",
+			recommendedQuality: "Recommended",
 			qualityPerformance: "Performance",
 			qualityPerformanceDesc:
 				"Ultrafast encode \u00b7 Best for low-end hardware",

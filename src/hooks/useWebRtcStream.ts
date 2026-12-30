@@ -540,6 +540,28 @@ export function useWebRtcStream({ token }: UseWebRtcStreamOptions) {
 
 		let lastBytesReceived = 0
 		let lastBytesTime = Date.now()
+		let autoQualityEnabled = false
+		let lastAutoQualityCheck = 0
+
+		const checkAutoQuality = async () => {
+			if (!token || Date.now() - lastAutoQualityCheck < 10_000) return
+			lastAutoQualityCheck = Date.now()
+			try {
+				const res = await fetch("/api/config", {
+					headers: { Authorization: `Bearer ${token}` },
+					redirect: "error",
+				})
+				const data = (await res.json()) as {
+					config?: { autoQuality?: boolean }
+				}
+				if (typeof data.config?.autoQuality === "boolean") {
+					autoQualityEnabled = data.config.autoQuality
+				}
+				// A failed or incomplete read keeps the last known setting.
+			} catch {
+				// Keep the last known setting on transient failures.
+			}
+		}
 
 		const isWatchdogActive = () =>
 			!isDisposed &&
@@ -567,6 +589,19 @@ export function useWebRtcStream({ token }: UseWebRtcStreamOptions) {
 						} else if (now - lastBytesTime > 15_000) {
 							console.warn("[WebRTC] Video freeze detected – reconnecting…")
 							handleNetworkFailure()
+						}
+						void checkAutoQuality()
+						if (
+							autoQualityEnabled &&
+							token &&
+							typeof report.packetsLost === "number" &&
+							typeof report.packetsReceived === "number"
+						) {
+							void signalingPost("/api/rtc/quality-stats", token, {
+								packetsLost: report.packetsLost,
+								packetsReceived: report.packetsReceived,
+								sessionId: sessionIdRef.current ?? sessionId,
+							}).catch(() => {})
 						}
 						break
 					}

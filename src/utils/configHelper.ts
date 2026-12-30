@@ -14,6 +14,7 @@ export interface ServerConfig {
 	/** framerate: null = dynamic frame rate. */
 	framerate?: number | null
 	streamQuality?: "performance" | "intermediate" | "quality"
+	autoQuality?: boolean
 	audioSource?: string
 	version?: string
 	uploadDir?: string
