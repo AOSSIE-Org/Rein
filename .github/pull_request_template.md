@@ -16,6 +16,8 @@ Fixes #(issue number)
 
 - [ ] Screen Mirror works.
 
+- [ ] Capture stops when no client wants video and resumes when one does.
+
 ### Authentication
 
 - [ ] Connection doesn't work without a valid token.
