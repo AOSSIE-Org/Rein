@@ -146,6 +146,42 @@ function broadcastFileEvent(event: unknown): void {
 	}
 }
 
+/**
+ * Save a file under its own name, adding a number when the name is taken:
+ * photo.jpg, photo (1).jpg, photo (2).jpg.
+ */
+async function saveWithFreeName(
+	dir: string,
+	fileName: string,
+	data: Buffer,
+): Promise<string> {
+	const { name, ext } = path.parse(fileName)
+	for (let copy = 0; ; copy++) {
+		const filePath = path.join(
+			dir,
+			copy === 0 ? fileName : `${name} (${copy})${ext}`,
+		)
+		let handle: fs.promises.FileHandle
+		try {
+			// "wx" fails if the name exists, so uploads never overwrite each other
+			handle = await fs.promises.open(filePath, "wx")
+		} catch (err) {
+			if ((err as NodeJS.ErrnoException).code === "EEXIST") continue
+			throw err
+		}
+		try {
+			await handle.writeFile(data)
+			await handle.close()
+			return filePath
+		} catch (err) {
+			// Don't leave a half-written file in the shared folder
+			await handle.close().catch(() => {})
+			await fs.promises.rm(filePath, { force: true }).catch(() => {})
+			throw err
+		}
+	}
+}
+
 /** Parse a multipart/form-data body and return the first file field. */
 function parseMultipart(
 	req: IncomingMessage,
@@ -255,15 +291,11 @@ export async function handleFileUpload(
 		}
 
 		const id = randomUUID()
-		const targetDir = path.join(uploadDir, id)
-		await fs.promises.mkdir(targetDir, { recursive: true })
-		const filePath = path.join(targetDir, safeName)
-
-		// Save uploaded file to host disk asynchronously
-		await fs.promises.writeFile(filePath, data)
+		const filePath = await saveWithFreeName(uploadDir, safeName, data)
+		const savedName = path.basename(filePath)
 		const file: SharedFile = {
 			id,
-			name: safeName,
+			name: savedName,
 			mimeType,
 			size: data.length,
 			uploadedAt: Date.now(),
@@ -279,7 +311,7 @@ export async function handleFileUpload(
 		broadcastFileEvent({
 			type: "incoming-file",
 			fileId: id,
-			name: safeName,
+			name: savedName,
 			size: data.length,
 			mimeType,
 			uploadedAt: file.uploadedAt,

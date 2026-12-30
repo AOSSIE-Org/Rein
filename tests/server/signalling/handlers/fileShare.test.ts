@@ -300,6 +300,104 @@ describe("handleFileBrowse", () => {
 	})
 })
 
+describe("handleFileUpload", () => {
+	beforeEach(() => {
+		tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "rein-upload-test-"))
+	})
+
+	afterEach(() => {
+		vi.restoreAllMocks()
+		fs.rmSync(tempDir, { recursive: true, force: true })
+		tempDir = ""
+	})
+
+	async function uploadFile(name: string): Promise<FakeResponse> {
+		const res = new FakeResponse()
+		await handleFileUpload(multipartUpload(name), asResponse(res), "phone")
+		return res
+	}
+
+	async function browse(): Promise<Array<[string, boolean]>> {
+		const res = new FakeResponse()
+		await handleFileBrowse(
+			loopbackRequest("/api/files/browse?sortBy=name&sortOrder=asc"),
+			asResponse(res),
+		)
+		const { items } = res.json() as unknown as { items: DirectoryItem[] }
+		return items.map((item) => [item.name, item.isDir])
+	}
+
+	it("lists an uploaded file under its own name, not in a folder", async () => {
+		const res = await uploadFile("photo.jpg")
+
+		expect(res.json().path).toBe(path.join(tempDir, "photo.jpg"))
+		expect(await browse()).toEqual([["photo.jpg", false]])
+	})
+
+	it("adds a number when the name is taken and keeps the first file", async () => {
+		fs.writeFileSync(path.join(tempDir, "photo.jpg"), "original")
+
+		await uploadFile("photo.jpg")
+		await uploadFile("photo.jpg")
+
+		expect(fs.readdirSync(tempDir).sort()).toEqual([
+			"photo (1).jpg",
+			"photo (2).jpg",
+			"photo.jpg",
+		])
+		expect(fs.readFileSync(path.join(tempDir, "photo.jpg"), "utf8")).toBe(
+			"original",
+		)
+	})
+
+	it.each([
+		["README", "README (1)"],
+		[".env", ".env (1)"],
+	])("numbers a file without an extension: %s", async (name, numbered) => {
+		await uploadFile(name)
+		await uploadFile(name)
+		expect(fs.readdirSync(tempDir).sort()).toEqual([name, numbered])
+	})
+
+	it("adds a number when a folder already has the name", async () => {
+		fs.mkdirSync(path.join(tempDir, "photo.jpg"))
+		const res = await uploadFile("photo.jpg")
+		expect(res.json().path).toBe(path.join(tempDir, "photo (1).jpg"))
+	})
+
+	it("keeps every file when the same name is uploaded at the same time", async () => {
+		const results = await Promise.all(
+			Array.from({ length: 5 }, () => uploadFile("photo.jpg")),
+		)
+		expect(new Set(results.map((res) => res.json().path)).size).toBe(5)
+		expect(fs.readdirSync(tempDir)).toHaveLength(5)
+	})
+
+	it("reports the saved name to connected clients", async () => {
+		await uploadFile("photo.jpg")
+		const stream = new FakeResponse()
+		handleFileEvents(loopbackRequest("/api/files/events"), asResponse(stream))
+		await uploadFile("photo.jpg")
+		stream.emit("close")
+		expect(stream.events()[1]).toMatchObject({
+			type: "incoming-file",
+			name: "photo (1).jpg",
+		})
+	})
+
+	it("removes the file when writing it fails", async () => {
+		const realOpen = fs.promises.open
+		vi.spyOn(fs.promises, "open").mockImplementation(async (...args) => {
+			const handle = await realOpen(...args)
+			vi.spyOn(handle, "writeFile").mockRejectedValue(new Error("disk full"))
+			return handle
+		})
+		const res = await uploadFile("photo.jpg")
+		expect(res.statusCode).toBe(400)
+		expect(fs.readdirSync(tempDir)).toEqual([])
+	})
+})
+
 describe("file share event stream", () => {
 	const streams: FakeResponse[] = []
 
@@ -312,8 +410,10 @@ describe("file share event stream", () => {
 
 	beforeEach(() => {
 		vi.useFakeTimers()
-		vi.spyOn(fs.promises, "writeFile").mockResolvedValue(undefined)
-		vi.spyOn(fs.promises, "mkdir").mockResolvedValue(undefined)
+		vi.spyOn(fs.promises, "open").mockResolvedValue({
+			writeFile: async () => {},
+			close: async () => {},
+		} as unknown as fs.promises.FileHandle)
 	})
 
 	afterEach(async () => {
