@@ -9,6 +9,7 @@ export interface InputConfig {
 	sensitivity: number
 	invertScroll: boolean
 	acceleration: boolean
+	accelerationStrength: number
 	screenWidth: number
 	screenHeight: number
 }

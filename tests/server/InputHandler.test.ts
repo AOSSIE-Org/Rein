@@ -26,13 +26,16 @@ function setup(
 	const touchPayloads: Array<
 		Array<{ id: number; x: number; y: number; state: string }>
 	> = []
+	const moveCalls: Array<{ dx: number; dy: number }> = []
 	let clickDownFailed = false
 
 	const injector: PlatformInjector = {
 		updateConfig: (c: Partial<InputConfig>) => {
 			Object.assign(config, c)
 		},
-		injectMouseMove: () => {},
+		injectMouseMove: (dx: number, dy: number) => {
+			moveCalls.push({ dx, dy })
+		},
 		injectMouseAbsolute: () => calls.push("absolute"),
 		injectMouseButton: (button, isDown) => {
 			calls.push(`mouse:${button}:${isDown}`)
@@ -70,7 +73,16 @@ function setup(
 
 	const zoom = (delta: number) => handler.handleMessage({ type: "zoom", delta })
 	const total = () => osWheel.reduce((a, b) => a + b, 0)
-	return { handler, calls, wheelCalls, osWheel, touchPayloads, zoom, total }
+	return {
+		handler,
+		calls,
+		wheelCalls,
+		osWheel,
+		touchPayloads,
+		moveCalls,
+		zoom,
+		total,
+	}
 }
 
 describe("InputHandler held input cleanup", () => {
@@ -322,5 +334,35 @@ describe("InputHandler pinch zoom", () => {
 		await zoom(Number.POSITIVE_INFINITY)
 
 		expect(wheelCalls).toEqual([])
+	})
+})
+
+describe("InputHandler mouse acceleration", () => {
+	it("uses linear deltas when acceleration is disabled at runtime", async () => {
+		const { handler, moveCalls } = setup()
+
+		handler.updateConfig({ acceleration: false, sensitivity: 1.5 })
+		await handler.handleMessage({ type: "move", dx: 10, dy: -4 })
+
+		expect(moveCalls).toEqual([{ dx: 15, dy: -6 }])
+	})
+
+	it("applies updated accelerationStrength immediately on subsequent moves", async () => {
+		const { handler, moveCalls } = setup()
+
+		handler.updateConfig({
+			acceleration: true,
+			accelerationStrength: 0.1,
+			sensitivity: 1,
+		})
+		await handler.handleMessage({ type: "move", dx: 10, dy: 0 })
+
+		handler.updateConfig({ accelerationStrength: 1.0 })
+		await handler.handleMessage({ type: "move", dx: 10, dy: 0 })
+
+		expect(moveCalls).toHaveLength(2)
+		expect(moveCalls[0].dx).toBeCloseTo(10 ** 1.04, 6)
+		expect(moveCalls[1].dx).toBeCloseTo(10 ** 1.4, 6)
+		expect(moveCalls[1].dx).toBeGreaterThan(moveCalls[0].dx)
 	})
 })

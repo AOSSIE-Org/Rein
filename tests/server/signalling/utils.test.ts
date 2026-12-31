@@ -11,8 +11,10 @@ vi.mock("@/server/tokenStore.ts", () => ({
 }))
 
 import {
+	MAX_ACCELERATION_STRENGTH,
 	MAX_SCREEN_DIMENSION,
 	MAX_SENSITIVITY,
+	MIN_ACCELERATION_STRENGTH,
 	MIN_SCREEN_DIMENSION,
 	MIN_SENSITIVITY,
 } from "@/server/constants.ts"
@@ -547,6 +549,7 @@ describe("parseInputConfig", () => {
 				sensitivity: MIN_SENSITIVITY,
 				invertScroll: true,
 				acceleration: false,
+				accelerationStrength: MIN_ACCELERATION_STRENGTH,
 				screenWidth: MIN_SCREEN_DIMENSION,
 				screenHeight: MAX_SCREEN_DIMENSION,
 			}),
@@ -556,6 +559,7 @@ describe("parseInputConfig", () => {
 				sensitivity: MIN_SENSITIVITY,
 				invertScroll: true,
 				acceleration: false,
+				accelerationStrength: MIN_ACCELERATION_STRENGTH,
 				screenWidth: MIN_SCREEN_DIMENSION,
 				screenHeight: MAX_SCREEN_DIMENSION,
 			},
@@ -564,10 +568,14 @@ describe("parseInputConfig", () => {
 		expect(
 			parseInputConfig({
 				sensitivity: MAX_SENSITIVITY,
+				accelerationStrength: MAX_ACCELERATION_STRENGTH,
 			}),
 		).toEqual({
 			ok: true,
-			config: { sensitivity: MAX_SENSITIVITY },
+			config: {
+				sensitivity: MAX_SENSITIVITY,
+				accelerationStrength: MAX_ACCELERATION_STRENGTH,
+			},
 		})
 	})
 
@@ -606,6 +614,19 @@ describe("parseInputConfig", () => {
 			expect(parseInputConfig({ acceleration: value }).ok).toBe(false)
 		},
 	)
+
+	it.each([
+		"high",
+		null,
+		0,
+		-0.5,
+		MIN_ACCELERATION_STRENGTH - 0.01,
+		MAX_ACCELERATION_STRENGTH + 0.01,
+		Number.NaN,
+		Number.POSITIVE_INFINITY,
+	])("rejects invalid accelerationStrength: %j", (accelerationStrength) => {
+		expect(parseInputConfig({ accelerationStrength }).ok).toBe(false)
+	})
 
 	it.each([
 		0,

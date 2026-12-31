@@ -1,6 +1,11 @@
 import { SHIFTED_CHARS } from "./keyMap.ts"
 import type { InputConfig } from "../types.ts"
-import { ACCEL_THRESHOLD, ACCEL_FACTOR, ACCEL_EXPONENT } from "../constants.ts"
+import {
+	ACCEL_THRESHOLD,
+	ACCEL_EXPONENT_SCALE,
+	MIN_ACCELERATION_STRENGTH,
+	MAX_ACCELERATION_STRENGTH,
+} from "../constants.ts"
 
 export function applyMotion(
 	dx: number,
@@ -15,8 +20,12 @@ export function applyMotion(
 	const mag = Math.sqrt(sdx * sdx + sdy * sdy)
 	if (mag < ACCEL_THRESHOLD) return { ax: sdx, ay: sdy }
 
-	const acc = mag ** ACCEL_EXPONENT * ACCEL_FACTOR
-	const ratio = acc / mag
+	const strength = Math.min(
+		MAX_ACCELERATION_STRENGTH,
+		Math.max(MIN_ACCELERATION_STRENGTH, config.accelerationStrength),
+	)
+	const exponent = 1 + strength * ACCEL_EXPONENT_SCALE
+	const ratio = (mag / ACCEL_THRESHOLD) ** (exponent - 1)
 	return { ax: sdx * ratio, ay: sdy * ratio }
 }
 

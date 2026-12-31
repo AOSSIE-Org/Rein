@@ -9,6 +9,7 @@
 import os from "node:os"
 import { applyMotion } from "./drivers/utils.ts"
 import {
+	DEFAULT_ACCELERATION_STRENGTH,
 	DEFAULT_SCREEN_HEIGHT,
 	DEFAULT_SCREEN_WIDTH,
 	MAX_TEXT_LENGTH,
@@ -51,6 +52,7 @@ export class InputHandler {
 		sensitivity: 1.0,
 		invertScroll: false,
 		acceleration: true,
+		accelerationStrength: DEFAULT_ACCELERATION_STRENGTH,
 		screenWidth: DEFAULT_SCREEN_WIDTH,
 		screenHeight: DEFAULT_SCREEN_HEIGHT,
 	}

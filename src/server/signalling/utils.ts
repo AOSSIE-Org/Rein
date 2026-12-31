@@ -6,8 +6,10 @@ import {
 	isSameOrigin,
 } from "../../utils/net.ts"
 import {
+	MAX_ACCELERATION_STRENGTH,
 	MAX_SCREEN_DIMENSION,
 	MAX_SENSITIVITY,
+	MIN_ACCELERATION_STRENGTH,
 	MIN_SCREEN_DIMENSION,
 	MIN_SENSITIVITY,
 } from "../constants.ts"
@@ -207,6 +209,25 @@ export function parseInputConfig(
 			}
 		}
 		config.sensitivity = val
+	}
+
+	if (
+		Object.hasOwn(raw, "accelerationStrength") &&
+		raw.accelerationStrength !== undefined
+	) {
+		const val = raw.accelerationStrength
+		if (
+			typeof val !== "number" ||
+			!Number.isFinite(val) ||
+			val < MIN_ACCELERATION_STRENGTH ||
+			val > MAX_ACCELERATION_STRENGTH
+		) {
+			return {
+				ok: false,
+				error: `Invalid accelerationStrength: must be a finite number between ${MIN_ACCELERATION_STRENGTH} and ${MAX_ACCELERATION_STRENGTH}`,
+			}
+		}
+		config.accelerationStrength = val
 	}
 
 	for (const key of BOOLEAN_INPUT_KEYS) {

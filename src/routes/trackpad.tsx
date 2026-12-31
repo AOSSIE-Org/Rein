@@ -112,8 +112,8 @@ function TrackpadPage() {
 		token,
 	})
 
-	// A new session starts with the server's config file values, so apply the
-	// sensitivity and invert-scroll saved on this device to this session only.
+	// A new session starts with the server's default config, so apply the input
+	// settings saved on this device to this session only.
 	useEffect(() => {
 		if (!activeSessionId) return
 		sendClientInputConfig(
