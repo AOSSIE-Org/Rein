@@ -6,11 +6,12 @@
  * contact lifecycle management, primary contact tracking, and touch
  * frame generation for native touch input emulation.
  */
+import koffi from "koffi"
 import {
-	createSyntheticPointerDevice,
 	injectPointerInput,
 	destroySyntheticPointerDevice,
 	PT_TOUCHPAD,
+	POINTER_FEEDBACK_NONE,
 	POINTER_FLAG_NEW,
 	POINTER_FLAG_INRANGE,
 	POINTER_FLAG_INCONTACT,
@@ -20,8 +21,58 @@ import {
 	POINTER_FLAG_UP,
 	TOUCH_MASK_CONTACTAREA,
 } from "@imxade/inject/windows"
-import { POINTER_FEEDBACK_DEFAULT, MAX_CONTACTS } from "./constants.ts"
+import {
+	TOUCHPAD_MAX_CONTACTS,
+	SDCO_PHYSICAL_SIZE,
+	TOUCHPAD_WIDTH_HIMETRIC,
+	TOUCHPAD_HEIGHT_HIMETRIC,
+} from "./constants.ts"
 import type { TouchContact } from "../../types.ts"
+
+koffi.struct("ReinSYNTHETIC_DEVICE_CREATION_PARAMS", {
+	pointerType: "uint32",
+	maxCount: "uint32",
+	feedbackMode: "uint32",
+	hMonitor: "void *",
+	deviceWidth: "uint32",
+	deviceHeight: "uint32",
+	options: "uint32",
+})
+
+let user32Lib: ReturnType<typeof koffi.load> | null = null
+let createSyntheticPointerDevice2Native: ReturnType<
+	ReturnType<typeof koffi.load>["func"]
+> | null = null
+
+function createSyntheticTouchpadDevice(): unknown {
+	if (process.platform !== "win32") {
+		throw new Error("Windows touch injection is only available on Windows")
+	}
+	if (!user32Lib) {
+		user32Lib = koffi.load("user32.dll")
+	}
+	if (!createSyntheticPointerDevice2Native) {
+		createSyntheticPointerDevice2Native = user32Lib.func(
+			"void * CreateSyntheticPointerDevice2(const ReinSYNTHETIC_DEVICE_CREATION_PARAMS * pParams)",
+		)
+	}
+
+	// PT_TOUCHPAD requires CreateSyntheticPointerDevice2 with SDCO_PHYSICAL_SIZE,
+	// non-zero HIMETRIC dimensions, maxCount <= 5, and POINTER_FEEDBACK_NONE.
+	const handle = createSyntheticPointerDevice2Native({
+		pointerType: PT_TOUCHPAD,
+		maxCount: TOUCHPAD_MAX_CONTACTS,
+		feedbackMode: POINTER_FEEDBACK_NONE,
+		hMonitor: null,
+		deviceWidth: TOUCHPAD_WIDTH_HIMETRIC,
+		deviceHeight: TOUCHPAD_HEIGHT_HIMETRIC,
+		options: SDCO_PHYSICAL_SIZE,
+	})
+	if (!handle) {
+		throw new Error("CreateSyntheticPointerDevice2 failed")
+	}
+	return handle
+}
 
 export class WindowsTouch {
 	private device: unknown = null
@@ -31,7 +82,7 @@ export class WindowsTouch {
 	private currentFrameId = 1
 
 	constructor() {
-		for (let i = MAX_CONTACTS - 1; i >= 0; i--) {
+		for (let i = TOUCHPAD_MAX_CONTACTS - 1; i >= 0; i--) {
 			this.freePointerIds.push(i)
 		}
 		this.initialize()
@@ -41,11 +92,7 @@ export class WindowsTouch {
 		if (this.device) return
 
 		try {
-			this.device = createSyntheticPointerDevice(
-				PT_TOUCHPAD,
-				MAX_CONTACTS,
-				POINTER_FEEDBACK_DEFAULT,
-			)
+			this.device = createSyntheticTouchpadDevice()
 			console.log("[WindowsTouch] Touch device initialized")
 		} catch (e) {
 			console.error("[WindowsTouch] Failed to initialize touch device:", e)
@@ -113,9 +160,9 @@ export class WindowsTouch {
 						sourceDevice: null,
 						hwndTarget: null,
 						ptPixelLocation: { x, y },
-						ptHimetricLocation: { x: 0, y: 0 },
+						ptHimetricLocation: { x, y },
 						ptPixelLocationRaw: { x: 0, y: 0 },
-						ptHimetricLocationRaw: { x: 0, y: 0 },
+						ptHimetricLocationRaw: { x, y },
 						dwTime: 0,
 						historyCount: 0,
 						InputData: 0,
@@ -193,7 +240,7 @@ export class WindowsTouch {
 			this.device = null
 			this.contactIdMap.clear()
 			this.freePointerIds = []
-			for (let i = MAX_CONTACTS - 1; i >= 0; i--) {
+			for (let i = TOUCHPAD_MAX_CONTACTS - 1; i >= 0; i--) {
 				this.freePointerIds.push(i)
 			}
 			this.primarySourceId = null
