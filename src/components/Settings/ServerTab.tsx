@@ -107,12 +107,14 @@ export function ServerTab({ ip, setIp, authToken }: ServerTabProps) {
 	// Load server config (framerate, streamQuality, frontendPort, uploadDir) from API
 	useEffect(() => {
 		if (typeof window === "undefined") return
+		const generation = autoQualityGen.current
 		fetch("/api/config", {
 			headers: getAuthHeaders(authToken),
 			redirect: "error",
 		})
 			.then((r) => r.json())
 			.then((data) => {
+				if (generation !== autoQualityGen.current) return
 				if (data.ok && data.config) {
 					const q: StreamQuality =
 						data.config.streamQuality === "intermediate" ||

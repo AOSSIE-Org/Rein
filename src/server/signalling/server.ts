@@ -108,9 +108,28 @@ const autoQualityControllers = new Map<
 	{ controller: AutoQualityController; lastSeen: number }
 >()
 
+function getConfiguredQuality(): StreamQuality {
+	const cfg = loadServerConfig()
+	return cfg.streamQuality === "intermediate" || cfg.streamQuality === "quality"
+		? cfg.streamQuality
+		: "performance"
+}
+
+function activeSessionKeys(): Set<string> {
+	return new Set(
+		(webrtcManager?.getSessions() ?? []).map((s) => `session:${s.id}`),
+	)
+}
+
 function pruneAutoQualityControllers(now = Date.now()): void {
+	const active = activeSessionKeys()
 	for (const [source, entry] of autoQualityControllers) {
-		if (now - entry.lastSeen > AUTO_QUALITY_ENTRY_TTL_MS) {
+		const expired = now - entry.lastSeen > AUTO_QUALITY_ENTRY_TTL_MS
+		const staleSession =
+			source.startsWith("session:") &&
+			!active.has(source) &&
+			now - entry.lastSeen > 10_000
+		if (expired || staleSession) {
 			autoQualityControllers.delete(source)
 		}
 	}
@@ -120,12 +139,12 @@ function getAutoQualityController(source = "default"): AutoQualityController {
 	pruneAutoQualityControllers()
 	let entry = autoQualityControllers.get(source)
 	if (!entry) {
-		const cfg = loadServerConfig()
-		const initial: StreamQuality =
-			cfg.streamQuality === "intermediate" || cfg.streamQuality === "quality"
-				? cfg.streamQuality
-				: "performance"
-		entry = { controller: new AutoQualityController({ initial }), lastSeen: 0 }
+		entry = {
+			controller: new AutoQualityController({
+				initial: getConfiguredQuality(),
+			}),
+			lastSeen: 0,
+		}
 		autoQualityControllers.set(source, entry)
 	}
 	entry.lastSeen = Date.now()
@@ -134,20 +153,20 @@ function getAutoQualityController(source = "default"): AutoQualityController {
 
 function getAggregatedRecommendation(): StreamQuality {
 	pruneAutoQualityControllers()
-	let lowestIndex = QUALITY_ORDER.length - 1
-	for (const { controller } of autoQualityControllers.values()) {
+	const active = activeSessionKeys()
+	let lowestIndex = -1
+	for (const [source, { controller }] of autoQualityControllers) {
+		if (source.startsWith("session:") && !active.has(source)) continue
 		const idx = QUALITY_ORDER.indexOf(controller.current())
-		if (idx < lowestIndex) lowestIndex = idx
+		if (lowestIndex === -1 || idx < lowestIndex) lowestIndex = idx
 	}
-	return QUALITY_ORDER[lowestIndex]
+	return lowestIndex === -1
+		? getConfiguredQuality()
+		: QUALITY_ORDER[lowestIndex]
 }
 
 function resetAutoQualityControllers(): void {
-	const cfg = loadServerConfig()
-	const initial: StreamQuality =
-		cfg.streamQuality === "intermediate" || cfg.streamQuality === "quality"
-			? cfg.streamQuality
-			: "performance"
+	const initial = getConfiguredQuality()
 	for (const { controller } of autoQualityControllers.values()) {
 		controller.reset(initial)
 	}
@@ -521,6 +540,18 @@ export function attachSignalingRoutes(server: any): void {
 							typeof body.sessionId === "string" && body.sessionId
 								? `session:${body.sessionId}`
 								: "default"
+						if (
+							source.startsWith("session:") &&
+							!activeSessionKeys().has(source)
+						) {
+							json(res, 200, {
+								ok: true,
+								quality: getAggregatedRecommendation(),
+								enabled: true,
+								ignored: true,
+							})
+							return
+						}
 						const controller = getAutoQualityController(source)
 						const decision = controller.sample({
 							packetsLost,

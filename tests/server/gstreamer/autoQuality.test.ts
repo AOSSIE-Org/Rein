@@ -76,10 +76,12 @@ describe("AutoQualityController", () => {
 		const results = feed(controller, [
 			[0, 1000, 0], // baseline
 			[200, 1800, 1000], // 20% loss, warmup
-			[200, 20_800, 2000], // ~0% loss, clears candidate
-			[2000, 21_800, 12_000], // renewed loss must start a fresh hold
+			[400, 2600, 2000], // 20% loss, downgrade candidate at 2s
+			[400, 21_600, 3000], // 0% loss, clears candidate
+			[2200, 22_600, 13_000], // renewed loss must start a fresh hold
 		])
 		expect(results[3]).toBeNull()
+		expect(results[4]).toBeNull()
 		expect(controller.current()).toBe("quality")
 	})
 
