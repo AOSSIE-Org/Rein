@@ -2,6 +2,11 @@ export const POINTER_FEEDBACK_DEFAULT = 3
 
 export const WHEEL_DELTA = 120
 export const MAX_CONTACTS = 10
+export const TOUCHPAD_MAX_CONTACTS = 5
+export const SDCO_PHYSICAL_SIZE = 0x1
+// Physical touchpad dimensions in HIMETRIC units (1/100 mm): 100mm x 60mm
+export const TOUCHPAD_WIDTH_HIMETRIC = 10000
+export const TOUCHPAD_HEIGHT_HIMETRIC = 6000
 export const MAX_INPUT_EVENTS_PER_BATCH = 1000
 
 //gamepad constants
