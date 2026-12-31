@@ -40,12 +40,13 @@ export class WindowsInputInjector {
 	constructor(config: Partial<InputConfig> = {}) {
 		this.config = { ...DEFAULT_CONFIG, ...config }
 		this.keyboard = new WindowsKeyboard()
-		this.touch = new WindowsTouch()
+		this.touch = new WindowsTouch(this.config)
 		this.gamepad = new WindowsGamepad()
 	}
 
 	updateConfig(config: Partial<InputConfig>): void {
 		this.config = { ...this.config, ...config }
+		this.touch.updateConfig(this.config)
 	}
 
 	// ---- Mouse ----
