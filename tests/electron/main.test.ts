@@ -28,23 +28,37 @@ Module._load = function (request: string, parent: unknown, isMain: boolean) {
 	return origLoad.call(this, request, parent, isMain)
 }
 
-const { getDevServerUrl, resolveServerPath, resolveIconPath } =
-	require("../../electron/main.cjs") as {
-		getDevServerUrl: (
-			isPackaged?: boolean,
-			env?: Record<string, string | undefined>,
-		) => string | undefined
-		resolveServerPath: (
-			resourcesPath?: string,
-			baseDir?: string,
-			existsSyncFn?: (p: string) => boolean,
-		) => string
-		resolveIconPath: (
-			resourcesPath?: string,
-			baseDir?: string,
-			existsSyncFn?: (p: string) => boolean,
-		) => string | undefined
-	}
+const {
+	getDevServerUrl,
+	resolveServerPath,
+	resolveIconPath,
+	stopServerProcess,
+} = require("../../electron/main.cjs") as {
+	getDevServerUrl: (
+		isPackaged?: boolean,
+		env?: Record<string, string | undefined>,
+	) => string | undefined
+	resolveServerPath: (
+		resourcesPath?: string,
+		baseDir?: string,
+		existsSyncFn?: (p: string) => boolean,
+	) => string
+	resolveIconPath: (
+		resourcesPath?: string,
+		baseDir?: string,
+		existsSyncFn?: (p: string) => boolean,
+	) => string | undefined
+	stopServerProcess: (
+		proc?: {
+			once: (event: string, listener: () => void) => void
+			off?: (event: string, listener: () => void) => void
+			postMessage?: (message: unknown) => void
+			kill: () => void
+		} | null,
+		timeoutMs?: number,
+		onShutdownStart?: () => void,
+	) => Promise<void>
+}
 
 Module._load = origLoad
 
@@ -107,5 +121,54 @@ describe("electron/main.cjs helpers", () => {
 			getDevServerUrl(true, { VITE_DEV_SERVER_URL: "http://localhost:3000" }),
 		).toBeUndefined()
 		expect(getDevServerUrl(false, {})).toBeUndefined()
+	})
+})
+
+describe("electron/main.cjs stopServerProcess", () => {
+	it("resolves immediately when no server process is running", async () => {
+		await expect(stopServerProcess(null)).resolves.toBeUndefined()
+	})
+
+	it("requests graceful IPC shutdown and waits for exit without force-killing", async () => {
+		const { EventEmitter } = require("node:events")
+		const proc = new EventEmitter() as InstanceType<typeof EventEmitter> & {
+			postMessage: ReturnType<typeof vi.fn>
+			kill: ReturnType<typeof vi.fn>
+		}
+		proc.postMessage = vi.fn(() => {
+			setImmediate(() => proc.emit("exit", 0))
+		})
+		proc.kill = vi.fn()
+		const onShutdownStart = vi.fn()
+
+		await stopServerProcess(proc, 500, onShutdownStart)
+
+		expect(onShutdownStart).toHaveBeenCalledTimes(1)
+		expect(proc.postMessage).toHaveBeenCalledWith({ type: "shutdown" })
+		expect(proc.kill).not.toHaveBeenCalled()
+	})
+
+	it("falls back to kill() when the server does not exit before timeout", async () => {
+		vi.useFakeTimers()
+		try {
+			const { EventEmitter } = require("node:events")
+			const proc = new EventEmitter() as InstanceType<typeof EventEmitter> & {
+				postMessage: ReturnType<typeof vi.fn>
+				kill: ReturnType<typeof vi.fn>
+			}
+			proc.postMessage = vi.fn()
+			proc.kill = vi.fn()
+
+			const done = stopServerProcess(proc, 250, vi.fn())
+			expect(proc.postMessage).toHaveBeenCalledWith({ type: "shutdown" })
+			expect(proc.kill).not.toHaveBeenCalled()
+
+			await vi.advanceTimersByTimeAsync(250)
+			await done
+
+			expect(proc.kill).toHaveBeenCalledTimes(1)
+		} finally {
+			vi.useRealTimers()
+		}
 	})
 })

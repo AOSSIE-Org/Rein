@@ -5,6 +5,9 @@ const fs = require('fs');
 
 let mainWindow;
 let serverProcess;
+let isShuttingDown = false;
+let isQuitting = false;
+const shutdownPromises = new WeakMap();
 let serverHost = '0.0.0.0';
 let serverPort = 3000;
 
@@ -147,13 +150,18 @@ function startServer() {
     let ready = false;
 
     serverProcess.on('exit', (code) => {
+      if (serverProcess) {
+        serverProcess = null;
+      }
       log(`Server exited with code ${code}`);
-      try {
-        fs.writeFileSync(
-          path.join(path.dirname(process.execPath), 'server-crash.log'),
-          `Exit code: ${code}\n\n${serverLog}`
-        );
-      } catch (_) {}
+      if (!isShuttingDown) {
+        try {
+          fs.writeFileSync(
+            path.join(path.dirname(process.execPath), 'server-crash.log'),
+            `Exit code: ${code}\n\n${serverLog}`
+          );
+        } catch (_) {}
+      }
       // Reject startServer if the process died before becoming ready, giving
       // the caller the real exit code rather than a generic timeout message.
       if (!ready) {
@@ -201,9 +209,77 @@ app.whenReady().then(async () => {
   createWindow();
 });
 
+function stopServerProcess(
+  proc = serverProcess,
+  timeoutMs = 5000,
+  onShutdownStart = () => {
+    isShuttingDown = true;
+  },
+) {
+  if (!proc) return Promise.resolve();
+  const existing = shutdownPromises.get(proc);
+  if (existing) return existing;
+
+  onShutdownStart();
+  const promise = new Promise((resolve) => {
+    let settled = false;
+    let forceKillTimer;
+
+    const finish = () => {
+      if (settled) return;
+      settled = true;
+      if (forceKillTimer) clearTimeout(forceKillTimer);
+      proc.off?.('exit', onExit);
+      if (proc === serverProcess) {
+        serverProcess = null;
+      }
+      resolve();
+    };
+
+    const onExit = () => finish();
+
+    // Ask the utility process to run stopServer() (stopping GStreamer and
+    // WebRTC) before falling back to forced termination.
+    proc.once('exit', onExit);
+
+    forceKillTimer = setTimeout(() => {
+      log(`Server did not exit within ${timeoutMs}ms, forcing termination`);
+      try {
+        proc.kill();
+      } catch (_) {}
+      finish();
+    }, timeoutMs);
+
+    try {
+      if (typeof proc.postMessage === 'function') {
+        proc.postMessage({ type: 'shutdown' });
+      } else {
+        proc.kill();
+      }
+    } catch (_) {
+      try {
+        proc.kill();
+      } catch (_) {}
+      finish();
+    }
+  });
+
+  shutdownPromises.set(proc, promise);
+  return promise;
+}
+
 app.on('window-all-closed', () => {
-  if (serverProcess) serverProcess.kill();
   if (process.platform !== 'darwin') app.quit();
 });
 
-module.exports = { getDevServerUrl, resolveServerPath, resolveIconPath };
+app.on('before-quit', (event) => {
+  if (!serverProcess) return;
+  event.preventDefault();
+  if (isQuitting) return;
+  isQuitting = true;
+  stopServerProcess().finally(() => {
+    app.quit();
+  });
+});
+
+module.exports = { getDevServerUrl, resolveServerPath, resolveIconPath, stopServerProcess };

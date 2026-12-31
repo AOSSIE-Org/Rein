@@ -240,4 +240,49 @@ describe("signaling shutdown handlers", () => {
 			once.mockRestore()
 		}
 	})
+
+	it("runs stopServer and closes httpServer when Electron parentPort sends shutdown", async () => {
+		vi.resetModules()
+		const { EventEmitter } = await import("node:events")
+		const parentPort = new EventEmitter()
+		const exitSpy = vi
+			.spyOn(process, "exit")
+			.mockImplementation((() => undefined) as never)
+		const once = vi.spyOn(process, "once").mockReturnValue(process)
+		Object.defineProperty(process, "parentPort", {
+			value: parentPort,
+			configurable: true,
+		})
+
+		try {
+			const serverModule = await import("@/server/signalling/server.ts")
+			const closeAllConnections = vi.fn()
+			const close = vi.fn((cb?: () => void) => cb?.())
+			const fakeHttpServer = {
+				listeners: () => [],
+				removeAllListeners: vi.fn(),
+				on: vi.fn(),
+				close,
+				closeAllConnections,
+			}
+
+			serverModule.attachSignalingRoutes(fakeHttpServer)
+
+			// Unrelated IPC messages must not shut down the server.
+			parentPort.emit("message", { data: { type: "ping" } })
+			await new Promise((r) => setTimeout(r, 20))
+			expect(exitSpy).not.toHaveBeenCalled()
+
+			parentPort.emit("message", { data: { type: "shutdown" } })
+			await new Promise((r) => setTimeout(r, 50))
+
+			expect(close).toHaveBeenCalledTimes(1)
+			expect(closeAllConnections).toHaveBeenCalledTimes(1)
+			expect(exitSpy).toHaveBeenCalledWith(0)
+		} finally {
+			delete (process as unknown as { parentPort?: unknown }).parentPort
+			once.mockRestore()
+			exitSpy.mockRestore()
+		}
+	})
 })

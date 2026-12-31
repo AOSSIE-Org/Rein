@@ -129,6 +129,12 @@ function createGstManager(): GstManager {
 
 interface MinimalHttpServer {
 	close?: (cb?: () => void) => void
+	closeAllConnections?: () => void
+}
+
+interface UtilityParentPort {
+	on: (event: string, listener: (event: { data?: unknown }) => void) => void
+	off?: (event: string, listener: (event: { data?: unknown }) => void) => void
 }
 
 let storedHttpServer: MinimalHttpServer | null = null
@@ -660,14 +666,22 @@ export async function restartServer(): Promise<void> {
 }
 
 function registerShutdownHandlers(): void {
+	let shuttingDown = false
 	const handleExitSignal = async (signal: string) => {
+		if (shuttingDown) return
+		shuttingDown = true
 		logger.info(`Received ${signal}, shutting down server...`)
 		try {
 			await stopServer()
 			if (storedHttpServer && typeof storedHttpServer.close === "function") {
 				const serverInstance = storedHttpServer
 				await new Promise<void>((resolve) => {
-					serverInstance.close?.(() => resolve())
+					const closeTimer = setTimeout(resolve, 1000)
+					serverInstance.close?.(() => {
+						clearTimeout(closeTimer)
+						resolve()
+					})
+					serverInstance.closeAllConnections?.()
 				})
 			}
 		} catch (err) {
@@ -677,9 +691,28 @@ function registerShutdownHandlers(): void {
 		}
 	}
 	process.once("SIGINT", () => {
-		handleExitSignal("SIGINT")
+		void handleExitSignal("SIGINT")
 	})
 	process.once("SIGTERM", () => {
-		handleExitSignal("SIGTERM")
+		void handleExitSignal("SIGTERM")
 	})
+
+	// Electron utilityProcess.kill() bypasses POSIX signal handlers on Windows
+	// and can race with app.quit() on Linux, so listen for explicit IPC shutdown.
+	const parentPort = (process as unknown as { parentPort?: UtilityParentPort })
+		.parentPort
+	if (parentPort && typeof parentPort.on === "function") {
+		const onParentMessage = (event: { data?: unknown }) => {
+			const data = event?.data
+			if (
+				data !== null &&
+				typeof data === "object" &&
+				(data as { type?: unknown }).type === "shutdown"
+			) {
+				parentPort.off?.("message", onParentMessage)
+				void handleExitSignal("parentPort shutdown")
+			}
+		}
+		parentPort.on("message", onParentMessage)
+	}
 }
