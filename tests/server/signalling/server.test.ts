@@ -2,10 +2,14 @@ import type { IncomingMessage, ServerResponse } from "node:http"
 import { PassThrough } from "node:stream"
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest"
 
-const { saveServerConfig, updateConfig } = vi.hoisted(() => ({
-	saveServerConfig: vi.fn(),
-	updateConfig: vi.fn(),
-}))
+const { saveServerConfig, updateConfig, gstStop, webrtcShutdown } = vi.hoisted(
+	() => ({
+		saveServerConfig: vi.fn(),
+		updateConfig: vi.fn(),
+		gstStop: vi.fn(() => Promise.resolve()),
+		webrtcShutdown: vi.fn(() => Promise.resolve()),
+	}),
+)
 
 vi.mock("@/utils/logger.ts", () => ({
 	default: {
@@ -33,7 +37,7 @@ vi.mock("@/server/gstreamer/gstManager.ts", () => ({
 	GstManager: class {
 		setOnError = vi.fn()
 		start = vi.fn(() => Promise.resolve())
-		stop = vi.fn(() => Promise.resolve())
+		stop = gstStop
 		isRunning() {
 			return true
 		}
@@ -50,7 +54,7 @@ vi.mock("@/server/signalling/webRTC.ts", () => ({
 		hasError() {
 			return false
 		}
-		shutdown = vi.fn()
+		shutdown = webrtcShutdown
 	},
 }))
 
@@ -255,9 +259,30 @@ describe("signaling shutdown handlers", () => {
 		})
 
 		try {
+			gstStop.mockClear()
+			webrtcShutdown.mockClear()
+
+			let resolveWebrtc!: () => void
+			let resolveGst!: () => void
+			webrtcShutdown.mockImplementationOnce(
+				() =>
+					new Promise<void>((resolve) => {
+						resolveWebrtc = resolve
+					}),
+			)
+			gstStop.mockImplementationOnce(
+				() =>
+					new Promise<void>((resolve) => {
+						resolveGst = resolve
+					}),
+			)
+
 			const serverModule = await import("@/server/signalling/server.ts")
+			let triggerCloseCallback: (() => void) | undefined
 			const closeAllConnections = vi.fn()
-			const close = vi.fn((cb?: () => void) => cb?.())
+			const close = vi.fn((cb?: () => void) => {
+				triggerCloseCallback = cb
+			})
 			const fakeHttpServer = {
 				listeners: () => [],
 				removeAllListeners: vi.fn(),
@@ -270,14 +295,29 @@ describe("signaling shutdown handlers", () => {
 
 			// Unrelated IPC messages must not shut down the server.
 			parentPort.emit("message", { data: { type: "ping" } })
-			await new Promise((r) => setTimeout(r, 20))
+			await Promise.resolve()
+			expect(webrtcShutdown).not.toHaveBeenCalled()
 			expect(exitSpy).not.toHaveBeenCalled()
 
 			parentPort.emit("message", { data: { type: "shutdown" } })
-			await new Promise((r) => setTimeout(r, 50))
+			await Promise.resolve()
+			expect(webrtcShutdown).toHaveBeenCalledTimes(1)
+			expect(close).not.toHaveBeenCalled()
 
+			resolveWebrtc()
+			await Promise.resolve()
+			expect(gstStop).toHaveBeenCalledTimes(1)
+			expect(close).not.toHaveBeenCalled()
+
+			resolveGst()
+			await Promise.resolve()
+			await Promise.resolve()
 			expect(close).toHaveBeenCalledTimes(1)
 			expect(closeAllConnections).toHaveBeenCalledTimes(1)
+			expect(exitSpy).not.toHaveBeenCalled()
+
+			triggerCloseCallback?.()
+			await Promise.resolve()
 			expect(exitSpy).toHaveBeenCalledWith(0)
 		} finally {
 			delete (process as unknown as { parentPort?: unknown }).parentPort

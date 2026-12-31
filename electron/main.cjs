@@ -200,6 +200,7 @@ app.whenReady().then(async () => {
     try {
       await startServer();
     } catch (err) {
+      if (isShuttingDown) return;
       process.stdout.write(`[FATAL] Server failed to start: ${err.message}\n`);
       dialog.showErrorBox('Rein failed to start', err.message);
       app.quit();
@@ -215,6 +216,7 @@ function stopServerProcess(
   onShutdownStart = () => {
     isShuttingDown = true;
   },
+  gracePeriodMs = 3000,
 ) {
   if (!proc) return Promise.resolve();
   const existing = shutdownPromises.get(proc);
@@ -247,7 +249,9 @@ function stopServerProcess(
       try {
         proc.kill();
       } catch (_) {}
-      finish();
+      // Electron escalates SIGTERM to SIGKILL after ~2s on POSIX, so keep
+      // waiting briefly for the exit event before finishing.
+      forceKillTimer = setTimeout(finish, gracePeriodMs);
     }, timeoutMs);
 
     try {

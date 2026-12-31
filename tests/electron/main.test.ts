@@ -57,6 +57,7 @@ const {
 		} | null,
 		timeoutMs?: number,
 		onShutdownStart?: () => void,
+		gracePeriodMs?: number,
 	) => Promise<void>
 }
 
@@ -135,20 +136,28 @@ describe("electron/main.cjs stopServerProcess", () => {
 			postMessage: ReturnType<typeof vi.fn>
 			kill: ReturnType<typeof vi.fn>
 		}
-		proc.postMessage = vi.fn(() => {
-			setImmediate(() => proc.emit("exit", 0))
-		})
+		proc.postMessage = vi.fn()
 		proc.kill = vi.fn()
 		const onShutdownStart = vi.fn()
 
-		await stopServerProcess(proc, 500, onShutdownStart)
+		let settled = false
+		const done = stopServerProcess(proc, 500, onShutdownStart).then(() => {
+			settled = true
+		})
 
+		await Promise.resolve()
 		expect(onShutdownStart).toHaveBeenCalledTimes(1)
 		expect(proc.postMessage).toHaveBeenCalledWith({ type: "shutdown" })
+		expect(settled).toBe(false)
+
+		proc.emit("exit", 0)
+		await done
+
+		expect(settled).toBe(true)
 		expect(proc.kill).not.toHaveBeenCalled()
 	})
 
-	it("falls back to kill() when the server does not exit before timeout", async () => {
+	it("falls back to kill() on timeout and resolves once exit arrives", async () => {
 		vi.useFakeTimers()
 		try {
 			const { EventEmitter } = require("node:events")
@@ -159,14 +168,48 @@ describe("electron/main.cjs stopServerProcess", () => {
 			proc.postMessage = vi.fn()
 			proc.kill = vi.fn()
 
-			const done = stopServerProcess(proc, 250, vi.fn())
+			let settled = false
+			const done = stopServerProcess(proc, 250, vi.fn(), 300).then(() => {
+				settled = true
+			})
 			expect(proc.postMessage).toHaveBeenCalledWith({ type: "shutdown" })
 			expect(proc.kill).not.toHaveBeenCalled()
 
 			await vi.advanceTimersByTimeAsync(250)
-			await done
-
 			expect(proc.kill).toHaveBeenCalledTimes(1)
+			expect(settled).toBe(false)
+
+			proc.emit("exit", 0)
+			await done
+			expect(settled).toBe(true)
+		} finally {
+			vi.useRealTimers()
+		}
+	})
+
+	it("settles after the grace period even if exit never fires", async () => {
+		vi.useFakeTimers()
+		try {
+			const { EventEmitter } = require("node:events")
+			const proc = new EventEmitter() as InstanceType<typeof EventEmitter> & {
+				postMessage: ReturnType<typeof vi.fn>
+				kill: ReturnType<typeof vi.fn>
+			}
+			proc.postMessage = vi.fn()
+			proc.kill = vi.fn()
+
+			let settled = false
+			const done = stopServerProcess(proc, 250, vi.fn(), 300).then(() => {
+				settled = true
+			})
+
+			await vi.advanceTimersByTimeAsync(250)
+			expect(proc.kill).toHaveBeenCalledTimes(1)
+			expect(settled).toBe(false)
+
+			await vi.advanceTimersByTimeAsync(300)
+			await done
+			expect(settled).toBe(true)
 		} finally {
 			vi.useRealTimers()
 		}
