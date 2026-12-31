@@ -15,6 +15,7 @@ export interface ClientSession {
 	inputHandler: InputHandler
 	sessionId: string
 	watching: boolean
+	watchingRevision?: number
 	videoSourceChanged: boolean
 	audioSourceChanged: boolean
 	bytesRecv: number

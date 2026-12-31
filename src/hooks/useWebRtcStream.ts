@@ -10,6 +10,10 @@ interface UseWebRtcStreamOptions {
 }
 
 const MAX_RETRIES = 5
+// The Wayland portal can wait 30 s before capture starts. Allow another
+// normal freeze interval for the first video packet after resuming.
+const CAPTURE_RESUME_GRACE_MS = 45_000
+const WATCHING_RETRY_MS = 1000
 
 // ---------------------------------------------------------------------------
 // Signaling helpers
@@ -36,9 +40,11 @@ async function signalingPost<T>(
 	path: string,
 	token: string,
 	body: unknown,
+	signal?: AbortSignal,
 ): Promise<T> {
 	const res = await fetch(path, {
 		method: "POST",
+		signal,
 		headers: {
 			"Content-Type": "application/json",
 			Authorization: `Bearer ${token}`,
@@ -114,6 +120,9 @@ export function useWebRtcStream({
 	const trackActiveRef = useRef(false)
 	const mirrorPausedRef = useRef(mirrorPaused)
 	const lastBytesTimeRef = useRef(Date.now())
+	const captureGraceUntilRef = useRef(0)
+	const resumeBaselinePendingRef = useRef(false)
+	const watchingRevisionRef = useRef(0)
 	const retryCountRef = useRef(0)
 	const isRetryingRef = useRef(false)
 	const terminalErrorRef = useRef(false)
@@ -138,14 +147,39 @@ export function useWebRtcStream({
 		mirrorPausedRef.current = mirrorPaused
 		if (wasPaused && !mirrorPaused) {
 			lastBytesTimeRef.current = Date.now()
+			captureGraceUntilRef.current = Date.now() + CAPTURE_RESUME_GRACE_MS
+			resumeBaselinePendingRef.current = true
 		}
 		if (!activeSessionId || !token) return
-		signalingPost("/api/rtc/watching", token, {
-			sessionId: activeSessionId,
-			watching: !mirrorPaused,
-		}).catch((err) => {
-			console.warn("[WebRTC] Failed to update watching state:", err)
-		})
+		const revision = ++watchingRevisionRef.current
+		const controller = new AbortController()
+		let retryTimer: ReturnType<typeof setTimeout> | undefined
+		const updateWatching = async () => {
+			try {
+				await signalingPost(
+					"/api/rtc/watching",
+					token,
+					{ sessionId: activeSessionId, watching: !mirrorPaused, revision },
+					controller.signal,
+				)
+			} catch (err) {
+				if (controller.signal.aborted) return
+				console.warn("[WebRTC] Failed to update watching state:", err)
+				// Retry transient failures, but don't retry invalid or expired sessions.
+				if (
+					err instanceof SignalingError &&
+					err.status < 500 &&
+					err.status !== 429
+				)
+					return
+				retryTimer = setTimeout(updateWatching, WATCHING_RETRY_MS)
+			}
+		}
+		void updateWatching()
+		return () => {
+			controller.abort()
+			clearTimeout(retryTimer)
+		}
 	}, [mirrorPaused, activeSessionId, token])
 
 	useEffect(() => {
@@ -419,6 +453,14 @@ export function useWebRtcStream({
 							remoteIceQueue.push(msg.candidate)
 						}
 					} else if (msg.type === "error") {
+						// A capture error may already be in flight when the viewer pauses.
+						if (
+							mirrorPausedRef.current &&
+							(msg.errorType === "GStreamer Pipeline Error" ||
+								msg.errorType === "GStreamer Capture Error" ||
+								msg.errorType === "Capture Engine Error")
+						)
+							return
 						// Error from the server — surface it in ErrorComponent
 						console.error("[WebRTC] Server error:", msg)
 						terminalErrorRef.current = true
@@ -564,6 +606,8 @@ export function useWebRtcStream({
 
 		let lastBytesReceived = 0
 		lastBytesTimeRef.current = Date.now()
+		captureGraceUntilRef.current = 0
+		resumeBaselinePendingRef.current = false
 
 		const isWatchdogActive = () =>
 			!isDisposed &&
@@ -578,18 +622,27 @@ export function useWebRtcStream({
 				return
 			}
 			try {
+				const revision = watchingRevisionRef.current
 				const stats = await pc.getStats()
-				if (!isWatchdogActive()) {
+				if (!isWatchdogActive() || revision !== watchingRevisionRef.current) {
 					return
 				}
 				for (const report of stats.values()) {
 					if (report.type === "inbound-rtp" && report.kind === "video") {
 						const bytes = report.bytesReceived
 						const now = Date.now()
-						if (bytes > lastBytesReceived) {
+						if (resumeBaselinePendingRef.current) {
+							// Bytes accumulated just before pausing are not evidence of resumed capture.
+							lastBytesReceived = bytes
+							resumeBaselinePendingRef.current = false
+						} else if (bytes > lastBytesReceived) {
 							lastBytesReceived = bytes
 							lastBytesTimeRef.current = now
-						} else if (now - lastBytesTimeRef.current > 15_000) {
+							captureGraceUntilRef.current = 0
+						} else if (
+							now > captureGraceUntilRef.current &&
+							now - lastBytesTimeRef.current > 15_000
+						) {
 							console.warn("[WebRTC] Video freeze detected – reconnecting…")
 							handleNetworkFailure()
 						}

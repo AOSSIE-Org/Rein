@@ -274,4 +274,71 @@ describe("WebRTCManager watching count lifecycle", () => {
 		expect(manager.getWatchingCount()).toBe(0)
 		expect(counts).toEqual([1, 2, 1, 0])
 	})
+	it("keeps the latest watching state when requests arrive out of order", async () => {
+		const counts: number[] = []
+		manager = new WebRTCManager(undefined, (count) => counts.push(count))
+		const { sessionId } = await openSession(manager)
+		const update = (watching: boolean, revision: number) =>
+			manager.setSessionWatching(
+				"127.0.0.1",
+				undefined,
+				null,
+				sessionId,
+				watching,
+				revision,
+			)
+		expect(update(false, 2)).toEqual({ ok: true })
+		expect(update(true, 1)).toEqual({ ok: true })
+		expect(update(false, 2)).toEqual({ ok: true })
+		expect(manager.getWatchingCount()).toBe(0)
+		expect(counts).toEqual([1, 0])
+		expect(update(true, 3)).toEqual({ ok: true })
+		expect(counts).toEqual([1, 0, 1])
+	})
+
+	it("does not send capture-only errors to input-only sessions", async () => {
+		manager = new WebRTCManager(() => ({
+			gstRunning: false,
+			gstError: "capture failed",
+			inputError: "input failed",
+			hostStatus: "error",
+		}))
+		const paused = await manager.handleOffer(
+			"127.0.0.1",
+			undefined,
+			null,
+			false,
+		)
+		const watching = await manager.handleOffer("127.0.0.1", undefined, null)
+		if (!paused.ok || !watching.ok) throw new Error("offer rejected")
+		const clients = (
+			manager as unknown as { clients: Map<string, ClientSession> }
+		).clients
+		const pausedEvents = clients.get(paused.sessionId)?.pendingEvents
+		const watchingEvents = clients.get(watching.sessionId)?.pendingEvents
+		manager.broadcastError("GStreamer Pipeline Error", "restart failed", true)
+		manager.broadcastError("Input Driver Error", "fatal input failure")
+		expect(pausedEvents).toEqual([
+			{
+				type: "error",
+				errorType: "Input Driver Error",
+				message: "input failed",
+			},
+			{
+				type: "error",
+				errorType: "Input Driver Error",
+				message: "fatal input failure",
+			},
+		])
+		expect(watchingEvents).toContainEqual({
+			type: "error",
+			errorType: "GStreamer Capture Error",
+			message: "capture failed",
+		})
+		expect(watchingEvents).toContainEqual({
+			type: "error",
+			errorType: "GStreamer Pipeline Error",
+			message: "restart failed",
+		})
+	})
 })

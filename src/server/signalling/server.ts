@@ -121,7 +121,7 @@ function createGstManager(): GstManager {
 	const mgr = new GstManager()
 	mgr.setOnError((err) => {
 		hostStatus = "error"
-		webrtcManager?.broadcastError("GStreamer Pipeline Error", err)
+		webrtcManager?.broadcastError("GStreamer Pipeline Error", err, true)
 	})
 	return mgr
 }

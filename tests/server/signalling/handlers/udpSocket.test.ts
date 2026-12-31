@@ -202,4 +202,44 @@ describe("UdpSocketManager RTP forwarding", () => {
 		expect(healthyClient.bytesSent).toBe(packet.length)
 		expect(throwingClient.bytesSent).toBe(0)
 	})
+	it("notifies the RTP sender before forwarding resumed or changed sources", async () => {
+		const client = makeSession("connected", "connected")
+		manager = new UdpSocketManager(new Map([["viewer", client]]))
+		await vi.waitFor(() => expect(sockets).toHaveLength(2))
+		const [videoSocket] = sockets
+		const send = (seq: number, ssrc: number) => {
+			const packet = Buffer.from([
+				0x80, 0x60, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0xaa,
+			])
+			packet.writeUInt16BE(seq, 2)
+			packet.writeUInt32BE(ssrc, 8)
+			videoSocket.emit("message", packet)
+		}
+		send(100, 1)
+		client.watching = false
+		send(200, 1)
+		client.watching = true
+		client.videoSourceChanged = true
+		send(500, 1)
+		send(501, 1)
+		send(10, 2)
+		const notify = vi.mocked(client.videoTrack.notifySourceChanged)
+		const write = vi.mocked(client.videoTrack.writeRtp)
+		expect(notify).toHaveBeenCalledTimes(2)
+		expect(notify).toHaveBeenNthCalledWith(
+			1,
+			expect.objectContaining({ sequenceNumber: 500 }),
+		)
+		expect(notify).toHaveBeenNthCalledWith(
+			2,
+			expect.objectContaining({ sequenceNumber: 10 }),
+		)
+		expect(write).toHaveBeenCalledTimes(4)
+		expect(notify.mock.invocationCallOrder[0]).toBeLessThan(
+			write.mock.invocationCallOrder[1],
+		)
+		expect(notify.mock.invocationCallOrder[1]).toBeLessThan(
+			write.mock.invocationCallOrder[3],
+		)
+	})
 })

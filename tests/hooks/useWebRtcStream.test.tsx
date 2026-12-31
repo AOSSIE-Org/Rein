@@ -354,4 +354,102 @@ describe("useWebRtcStream cleanup lifecycle", () => {
 		})
 		expect(lastCreatedPc).not.toBe(pc1)
 	})
+	it("retries the latest watching state and cancels superseded retries", async () => {
+		vi.useFakeTimers()
+		const requests: Array<{ watching: boolean; revision: number }> = []
+		let fail = true
+		vi.mocked(fetch).mockImplementation(async (path, init) => {
+			if (path === "/api/rtc/watching") {
+				const { watching, revision } = JSON.parse(String(init?.body))
+				requests.push({ watching, revision })
+				if (fail) throw new Error("network unavailable")
+			}
+			return new Response(
+				JSON.stringify({
+					sessionId: "mock-session",
+					offer: { type: "offer", sdp: "mock-sdp" },
+				}),
+			)
+		})
+		const { rerender, unmount } = renderHook(
+			({ paused }) =>
+				useWebRtcStream({ token: "test-token", mirrorPaused: paused }),
+			{ initialProps: { paused: false } },
+		)
+		await act(async () => {
+			await vi.advanceTimersByTimeAsync(0)
+		})
+		expect(requests).toEqual([{ watching: true, revision: 1 }])
+		await act(async () => {
+			rerender({ paused: true })
+		})
+		expect(requests.at(-1)).toEqual({ watching: false, revision: 2 })
+		fail = false
+		await act(async () => {
+			await vi.advanceTimersByTimeAsync(1000)
+		})
+		expect(requests).toEqual([
+			{ watching: true, revision: 1 },
+			{ watching: false, revision: 2 },
+			{ watching: false, revision: 2 },
+		])
+		unmount()
+		await vi.advanceTimersByTimeAsync(5000)
+		expect(requests).toHaveLength(3)
+	})
+
+	it("allows a slow capture resume, then restores the normal video freeze watchdog", async () => {
+		vi.useFakeTimers()
+		const { rerender } = renderHook(
+			({ paused }) =>
+				useWebRtcStream({ token: "test-token", mirrorPaused: paused }),
+			{ initialProps: { paused: false } },
+		)
+		await act(async () => {
+			await vi.advanceTimersByTimeAsync(0)
+		})
+		const pc = lastCreatedPc
+		let bytes = 1000
+		pc?.getStats.mockImplementation(
+			async () =>
+				new Map([
+					[
+						"inbound-video",
+						{ type: "inbound-rtp", kind: "video", bytesReceived: bytes },
+					],
+				]),
+		)
+		await act(async () => {
+			const ontrack = pc?.ontrack as (ev: unknown) => void
+			ontrack?.({
+				track: { id: "video-1", kind: "video" },
+				streams: [new MockMediaStream()],
+			})
+		})
+		await act(async () => {
+			await vi.advanceTimersByTimeAsync(2000)
+		})
+		bytes += 20 // Bytes from just before pause must not end resume grace.
+		await act(async () => {
+			rerender({ paused: true })
+		})
+		await act(async () => {
+			await vi.advanceTimersByTimeAsync(20_000)
+		})
+		await act(async () => {
+			rerender({ paused: false })
+		})
+		await act(async () => {
+			await vi.advanceTimersByTimeAsync(32_000)
+		})
+		expect(pc?.close).not.toHaveBeenCalled()
+		bytes += 100
+		await act(async () => {
+			await vi.advanceTimersByTimeAsync(2000)
+		})
+		await act(async () => {
+			await vi.advanceTimersByTimeAsync(16_000)
+		})
+		expect(pc?.close).toHaveBeenCalledTimes(1)
+	})
 })

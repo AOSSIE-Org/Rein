@@ -80,8 +80,13 @@ export class WebRTCManager {
 		}
 	}
 
-	public broadcastError(errorType: string, message: string): void {
+	public broadcastError(
+		errorType: string,
+		message: string,
+		watchingOnly = false,
+	): void {
 		for (const session of this.clients.values()) {
+			if (watchingOnly && !session.watching) continue
 			pushSessionEvent(this.clients, session.sessionId, {
 				type: "error",
 				errorType,
@@ -159,13 +164,13 @@ export class WebRTCManager {
 
 		if (this.getHostDiagnostics) {
 			const diag = this.getHostDiagnostics()
-			if (diag.gstError) {
+			if (watching && diag.gstError) {
 				preInitErrors.push({
 					type: "error",
 					errorType: "GStreamer Capture Error",
 					message: diag.gstError,
 				})
-			} else if (!diag.gstRunning && diag.hostStatus === "error") {
+			} else if (watching && !diag.gstRunning && diag.hostStatus === "error") {
 				preInitErrors.push({
 					type: "error",
 					errorType: "Capture Engine Error",
@@ -449,6 +454,7 @@ export class WebRTCManager {
 		queryToken: string | null,
 		sessionId: string,
 		watching: boolean,
+		revision?: number,
 	): { ok: true } | { ok: false; status: number; error: string } {
 		if (!isAuthorized(remoteAddress, authHeader, queryToken)) {
 			return { ok: false, status: 401, error: "Unauthorized" }
@@ -456,6 +462,11 @@ export class WebRTCManager {
 		const session = this.clients.get(sessionId)
 		if (!session) {
 			return { ok: false, status: 404, error: "Session not found" }
+		}
+		// Reordered requests and retries must not overwrite a newer desired state.
+		if (revision !== undefined) {
+			if (revision <= (session.watchingRevision ?? 0)) return { ok: true }
+			session.watchingRevision = revision
 		}
 		if (session.watching !== watching) {
 			session.watching = watching

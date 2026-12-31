@@ -234,10 +234,19 @@ export function handleWatching(
 	const { remoteAddr, authHeader, queryToken } = requestMeta
 	const wm = deps.webrtcManager
 
-	parseJsonBody<{ sessionId?: string; watching?: boolean }>(req)
+	parseJsonBody<{ sessionId?: string; watching?: boolean; revision?: number }>(
+		req,
+	)
 		.then((body) => {
 			if (!body.sessionId || typeof body.watching !== "boolean") {
 				json(res, 400, { error: "Missing sessionId or watching flag" })
+				return
+			}
+			if (
+				body.revision !== undefined &&
+				(!Number.isSafeInteger(body.revision) || body.revision < 1)
+			) {
+				json(res, 400, { error: "Invalid watching revision" })
 				return
 			}
 			const result = wm.setSessionWatching(
@@ -246,6 +255,7 @@ export function handleWatching(
 				queryToken,
 				body.sessionId,
 				body.watching,
+				body.revision,
 			)
 			if (!result.ok) {
 				json(res, result.status, { error: result.error })

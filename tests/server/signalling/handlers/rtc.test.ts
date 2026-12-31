@@ -372,7 +372,7 @@ describe("RTC signaling HTTP handlers", () => {
 		handleWatching(
 			makeRequest(
 				"/api/rtc/watching",
-				JSON.stringify({ sessionId: "s1", watching: false }),
+				JSON.stringify({ sessionId: "s1", watching: false, revision: 2 }),
 			),
 			response as unknown as ServerResponse,
 			{ webrtcManager: asManager(manager) },
@@ -388,6 +388,24 @@ describe("RTC signaling HTTP handlers", () => {
 			null,
 			"s1",
 			false,
+			2,
 		)
+	})
+	it("rejects invalid watching revisions", async () => {
+		const manager = managerStub()
+		const response = new FakeResponse()
+		handleWatching(
+			makeRequest(
+				"/api/rtc/watching",
+				JSON.stringify({ sessionId: "s1", watching: false, revision: -1 }),
+			),
+			response as unknown as ServerResponse,
+			{ webrtcManager: asManager(manager) },
+		)
+		expect(await readResponse(response)).toEqual({
+			status: 400,
+			body: { error: "Invalid watching revision" },
+		})
+		expect(manager.setSessionWatching).not.toHaveBeenCalled()
 	})
 })
