@@ -16,6 +16,7 @@ import {
 	POINTER_FLAG_INRANGE,
 	POINTER_FLAG_INCONTACT,
 	POINTER_FLAG_PRIMARY,
+	POINTER_FLAG_CONFIDENCE,
 	POINTER_FLAG_DOWN,
 	POINTER_FLAG_UPDATE,
 	POINTER_FLAG_UP,
@@ -27,7 +28,8 @@ import {
 	TOUCHPAD_WIDTH_HIMETRIC,
 	TOUCHPAD_HEIGHT_HIMETRIC,
 } from "./constants.ts"
-import type { TouchContact } from "../../types.ts"
+import { DEFAULT_CONFIG } from "../../constants.ts"
+import type { InputConfig, TouchContact } from "../../types.ts"
 
 koffi.struct("ReinSYNTHETIC_DEVICE_CREATION_PARAMS", {
 	pointerType: "uint32",
@@ -74,18 +76,64 @@ function createSyntheticTouchpadDevice(): unknown {
 	return handle
 }
 
+function toHimetric(
+	value: number,
+	screenSize: number,
+	deviceSize: number,
+): number {
+	const safeScreenSize = Math.max(1, screenSize)
+	return Math.min(
+		deviceSize - 1,
+		Math.max(0, Math.round((value / safeScreenSize) * deviceSize)),
+	)
+}
+
 export class WindowsTouch {
 	private device: unknown = null
 	private contactIdMap = new Map<number, number>()
 	private freePointerIds: number[] = []
 	private primarySourceId: number | null = null
 	private currentFrameId = 1
+	private screenWidth: number
+	private screenHeight: number
+	private pendingConfig: Pick<
+		InputConfig,
+		"screenWidth" | "screenHeight"
+	> | null = null
 
-	constructor() {
+	constructor(
+		config: Pick<InputConfig, "screenWidth" | "screenHeight"> = DEFAULT_CONFIG,
+	) {
+		this.screenWidth = config.screenWidth
+		this.screenHeight = config.screenHeight
 		for (let i = TOUCHPAD_MAX_CONTACTS - 1; i >= 0; i--) {
 			this.freePointerIds.push(i)
 		}
 		this.initialize()
+	}
+
+	updateConfig(
+		config: Pick<InputConfig, "screenWidth" | "screenHeight">,
+	): void {
+		// Defer screen-dimension updates during active gestures so stationary
+		// contacts do not jump in HIMETRIC space mid-gesture.
+		if (this.contactIdMap.size > 0) {
+			this.pendingConfig = {
+				screenWidth: config.screenWidth,
+				screenHeight: config.screenHeight,
+			}
+			return
+		}
+		this.screenWidth = config.screenWidth
+		this.screenHeight = config.screenHeight
+		this.pendingConfig = null
+	}
+
+	private applyPendingConfig(): void {
+		if (!this.pendingConfig) return
+		this.screenWidth = this.pendingConfig.screenWidth
+		this.screenHeight = this.pendingConfig.screenHeight
+		this.pendingConfig = null
 	}
 
 	private initialize(): void {
@@ -115,79 +163,145 @@ export class WindowsTouch {
 	injectTouch(contacts: TouchContact[]): void {
 		if (!this.device || contacts.length === 0) return
 
+		const unmappedIds = new Set<number>()
+		for (const contact of contacts) {
+			if (!this.contactIdMap.has(contact.id)) {
+				unmappedIds.add(contact.id)
+			}
+		}
+
+		// When all pointer IDs are occupied and a frame mixes releases with new
+		// contacts, flush releases first so IDs are only reused after success.
+		if (unmappedIds.size > this.freePointerIds.length) {
+			const existingReleases = contacts.filter(
+				(c) => c.state === "up" && this.contactIdMap.has(c.id),
+			)
+			if (existingReleases.length > 0) {
+				const remaining = contacts.filter(
+					(c) => !(c.state === "up" && this.contactIdMap.has(c.id)),
+				)
+				if (!this.injectBatch(existingReleases)) return
+				if (remaining.length > 0) {
+					this.injectBatch(remaining)
+				}
+				return
+			}
+		}
+
+		this.injectBatch(contacts)
+	}
+
+	private injectBatch(contacts: TouchContact[]): boolean {
+		if (!this.device || contacts.length === 0) return false
+
+		const previousPrimarySourceId = this.primarySourceId
 		if (this.primarySourceId === null) {
 			const firstDown = contacts.find((c) => c.state === "down")
 			this.primarySourceId = firstDown ? firstDown.id : contacts[0].id
 		}
 
 		const releasedIds: number[] = []
+		const newlyAllocated: Array<[number, number]> = []
 		const frame: Array<{ type: number; touchInfo: Record<string, unknown> }> =
 			[]
 
-		for (const contact of contacts) {
-			const winId = this.getOrAllocPointerId(contact.id)
-			let flags = POINTER_FLAG_INRANGE | POINTER_FLAG_INCONTACT
-
-			switch (contact.state) {
-				case "down":
-					flags |= POINTER_FLAG_DOWN | POINTER_FLAG_NEW
-					break
-				case "move":
-					flags |= POINTER_FLAG_UPDATE
-					break
-				case "up":
-					flags = (flags | POINTER_FLAG_UP) & ~POINTER_FLAG_INCONTACT
-					releasedIds.push(contact.id)
-					break
+		const rollbackNewAllocations = (): void => {
+			for (const [sourceId, winId] of newlyAllocated) {
+				this.contactIdMap.delete(sourceId)
+				if (!this.freePointerIds.includes(winId)) {
+					this.freePointerIds.push(winId)
+				}
 			}
+			this.primarySourceId = previousPrimarySourceId
+		}
 
-			if (contact.id === this.primarySourceId) {
-				flags |= POINTER_FLAG_PRIMARY
+		try {
+			for (const contact of contacts) {
+				const hadMapping = this.contactIdMap.has(contact.id)
+				const winId = this.getOrAllocPointerId(contact.id)
+				if (!hadMapping) {
+					newlyAllocated.push([contact.id, winId])
+				}
+
+				let flags =
+					POINTER_FLAG_INRANGE |
+					POINTER_FLAG_INCONTACT |
+					POINTER_FLAG_CONFIDENCE
+
+				switch (contact.state) {
+					case "down":
+						flags |= POINTER_FLAG_DOWN | POINTER_FLAG_NEW
+						break
+					case "move":
+						flags |= POINTER_FLAG_UPDATE
+						break
+					case "up":
+						flags = (flags | POINTER_FLAG_UP) & ~POINTER_FLAG_INCONTACT
+						releasedIds.push(contact.id)
+						break
+				}
+
+				if (contact.id === this.primarySourceId) {
+					flags |= POINTER_FLAG_PRIMARY
+				}
+
+				const x = Math.round(contact.x)
+				const y = Math.round(contact.y)
+				const himetricX = toHimetric(
+					contact.x,
+					this.screenWidth,
+					TOUCHPAD_WIDTH_HIMETRIC,
+				)
+				const himetricY = toHimetric(
+					contact.y,
+					this.screenHeight,
+					TOUCHPAD_HEIGHT_HIMETRIC,
+				)
+				const contactSize = 2
+
+				frame.push({
+					type: PT_TOUCHPAD,
+					touchInfo: {
+						pointerInfo: {
+							pointerType: PT_TOUCHPAD,
+							pointerId: winId,
+							frameId: this.currentFrameId,
+							pointerFlags: flags,
+							sourceDevice: null,
+							hwndTarget: null,
+							ptPixelLocation: { x, y },
+							ptHimetricLocation: { x: himetricX, y: himetricY },
+							ptPixelLocationRaw: { x: 0, y: 0 },
+							ptHimetricLocationRaw: { x: himetricX, y: himetricY },
+							dwTime: 0,
+							historyCount: 0,
+							InputData: 0,
+							dwKeyStates: 0,
+							PerformanceCount: 0,
+							ButtonChangeType: 0,
+						},
+						touchFlags: 0,
+						touchMask: TOUCH_MASK_CONTACTAREA,
+						rcContact: {
+							left: x - contactSize,
+							top: y - contactSize,
+							right: x + contactSize,
+							bottom: y + contactSize,
+						},
+						rcContactRaw: {
+							left: x - contactSize,
+							top: y - contactSize,
+							right: x + contactSize,
+							bottom: y + contactSize,
+						},
+						orientation: 0,
+						pressure: 512,
+					},
+				})
 			}
-
-			const x = Math.round(contact.x)
-			const y = Math.round(contact.y)
-			const contactSize = 2
-
-			frame.push({
-				type: PT_TOUCHPAD,
-				touchInfo: {
-					pointerInfo: {
-						pointerType: PT_TOUCHPAD,
-						pointerId: winId,
-						frameId: this.currentFrameId,
-						pointerFlags: flags,
-						sourceDevice: null,
-						hwndTarget: null,
-						ptPixelLocation: { x, y },
-						ptHimetricLocation: { x, y },
-						ptPixelLocationRaw: { x: 0, y: 0 },
-						ptHimetricLocationRaw: { x, y },
-						dwTime: 0,
-						historyCount: 0,
-						InputData: 0,
-						dwKeyStates: 0,
-						PerformanceCount: 0,
-						ButtonChangeType: 0,
-					},
-					touchFlags: 0,
-					touchMask: TOUCH_MASK_CONTACTAREA,
-					rcContact: {
-						left: x - contactSize,
-						top: y - contactSize,
-						right: x + contactSize,
-						bottom: y + contactSize,
-					},
-					rcContactRaw: {
-						left: x - contactSize,
-						top: y - contactSize,
-						right: x + contactSize,
-						bottom: y + contactSize,
-					},
-					orientation: 0,
-					pressure: 512,
-				},
-			})
+		} catch (e) {
+			rollbackNewAllocations()
+			throw e
 		}
 
 		frame.sort(
@@ -198,13 +312,19 @@ export class WindowsTouch {
 					.pointerId,
 		)
 
+		let injected = false
 		try {
-			if (injectPointerInput(this.device, frame, frame.length)) {
-				this.currentFrameId = (this.currentFrameId % 0xffffffff) + 1
-			}
+			injected = Boolean(injectPointerInput(this.device, frame, frame.length))
 		} catch (e) {
 			console.error("[WindowsTouch] Error injecting pointer input:", e)
 		}
+
+		if (!injected) {
+			rollbackNewAllocations()
+			return false
+		}
+
+		this.currentFrameId = (this.currentFrameId % 0xffffffff) + 1
 
 		for (const id of releasedIds) {
 			const winId = this.contactIdMap.get(id)
@@ -218,7 +338,10 @@ export class WindowsTouch {
 
 		if (this.contactIdMap.size === 0) {
 			this.primarySourceId = null
+			this.applyPendingConfig()
 		}
+
+		return true
 	}
 
 	destroy(): void {
