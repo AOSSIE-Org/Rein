@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react"
+import { useCallback, useEffect, useRef, useState } from "react"
 import { TriangleAlert } from "lucide-react"
 import { APP_CONFIG } from "../../config"
 import { getAuthHeaders } from "../../utils/authHeaders"
@@ -24,6 +24,7 @@ export function ServerTab({ ip, setIp, authToken }: ServerTabProps) {
 	const [serverConfigSaving, setServerConfigSaving] = useState(false)
 	const [autoQuality, setAutoQuality] = useState(false)
 	const [autoQualitySaving, setAutoQualitySaving] = useState(false)
+	const autoQualityGen = useRef(0)
 	const [recommendedQuality, setRecommendedQuality] =
 		useState<StreamQuality | null>(null)
 
@@ -70,6 +71,7 @@ export function ServerTab({ ip, setIp, authToken }: ServerTabProps) {
 	}, [])
 
 	const refreshAutoQualityState = useCallback(async () => {
+		const generation = autoQualityGen.current
 		try {
 			const res = await fetch("/api/config", {
 				headers: getAuthHeaders(authToken),
@@ -79,6 +81,7 @@ export function ServerTab({ ip, setIp, authToken }: ServerTabProps) {
 				ok?: boolean
 				config?: { autoQuality?: boolean; recommendedQuality?: StreamQuality }
 			}
+			if (generation !== autoQualityGen.current) return
 			if (data.ok && data.config) {
 				if (typeof data.config.autoQuality === "boolean") {
 					setAutoQuality(data.config.autoQuality)
@@ -150,6 +153,7 @@ export function ServerTab({ ip, setIp, authToken }: ServerTabProps) {
 
 	const handleAutoQualityToggle = async (enabled: boolean) => {
 		if (autoQualitySaving) return
+		autoQualityGen.current += 1
 		setAutoQualitySaving(true)
 		setAutoQuality(enabled)
 		try {

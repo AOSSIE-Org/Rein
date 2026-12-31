@@ -74,12 +74,13 @@ export class AutoQualityController {
 	 * packet progress do not advance warmup or hold processing.
 	 */
 	public sample(input: QualitySample): QualityDecision | null {
-		const lost = Math.max(0, input.packetsLost)
-		const received = Math.max(0, input.packetsReceived)
+		const lost = input.packetsLost
+		const received = input.packetsReceived
 		if (!Number.isFinite(lost) || !Number.isFinite(received)) return null
 
-		if (!this.hasPrev || lost < this.prevLost || received < this.prevReceived) {
-			// First sample, or the RTP source / counters were reset: rebaseline.
+		if (!this.hasPrev || received < this.prevReceived) {
+			// First sample, or the RTP source / packetsReceived counter reset: rebaseline.
+			// A decrease in packetsLost alone is valid (RFC 3550 §6.4.1 late packets).
 			this.prevLost = lost
 			this.prevReceived = received
 			this.hasPrev = true
@@ -89,7 +90,7 @@ export class AutoQualityController {
 			return null
 		}
 
-		const deltaLost = lost - this.prevLost
+		const deltaLost = Math.max(0, lost - this.prevLost)
 		const deltaReceived = received - this.prevReceived
 		const deltaTotal = deltaLost + deltaReceived
 		this.prevLost = lost

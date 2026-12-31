@@ -97,20 +97,49 @@ class SseTransport extends winston.transports.Stream {
 
 logger.add(new SseTransport())
 
-const autoQualityControllers = new Map<string, AutoQualityController>()
+const AUTO_QUALITY_ENTRY_TTL_MS = 30 * 60 * 1000
+const QUALITY_ORDER: StreamQuality[] = [
+	"performance",
+	"intermediate",
+	"quality",
+]
+const autoQualityControllers = new Map<
+	string,
+	{ controller: AutoQualityController; lastSeen: number }
+>()
+
+function pruneAutoQualityControllers(now = Date.now()): void {
+	for (const [source, entry] of autoQualityControllers) {
+		if (now - entry.lastSeen > AUTO_QUALITY_ENTRY_TTL_MS) {
+			autoQualityControllers.delete(source)
+		}
+	}
+}
 
 function getAutoQualityController(source = "default"): AutoQualityController {
-	let controller = autoQualityControllers.get(source)
-	if (!controller) {
+	pruneAutoQualityControllers()
+	let entry = autoQualityControllers.get(source)
+	if (!entry) {
 		const cfg = loadServerConfig()
 		const initial: StreamQuality =
 			cfg.streamQuality === "intermediate" || cfg.streamQuality === "quality"
 				? cfg.streamQuality
 				: "performance"
-		controller = new AutoQualityController({ initial })
-		autoQualityControllers.set(source, controller)
+		entry = { controller: new AutoQualityController({ initial }), lastSeen: 0 }
+		autoQualityControllers.set(source, entry)
 	}
-	return controller
+	entry.lastSeen = Date.now()
+	return entry.controller
+}
+
+function getAggregatedRecommendation(): StreamQuality {
+	pruneAutoQualityControllers()
+	let lowestIndex = QUALITY_ORDER.length - 1
+	for (const { controller } of autoQualityControllers.values()) {
+		const idx = QUALITY_ORDER.indexOf(controller.current())
+		if (idx < lowestIndex) lowestIndex = idx
+	}
+	return QUALITY_ORDER[lowestIndex]
 }
 
 function resetAutoQualityControllers(): void {
@@ -119,7 +148,7 @@ function resetAutoQualityControllers(): void {
 		cfg.streamQuality === "intermediate" || cfg.streamQuality === "quality"
 			? cfg.streamQuality
 			: "performance"
-	for (const controller of autoQualityControllers.values()) {
+	for (const { controller } of autoQualityControllers.values()) {
 		controller.reset(initial)
 	}
 }
@@ -129,7 +158,7 @@ function getHostDiagnostics() {
 		gstRunning: gstManager?.isRunning() ?? false,
 		gstError: gstManager?.getLastError() ?? null,
 		autoQuality: loadServerConfig().autoQuality ?? false,
-		recommendedQuality: getAutoQualityController().current(),
+		recommendedQuality: getAggregatedRecommendation(),
 		inputError: probeInputInjector().error ?? null,
 		hostStatus: getEffectiveHostStatus(),
 	}
@@ -450,7 +479,7 @@ export function attachSignalingRoutes(server: any): void {
 						framerate: framerate ?? null,
 						streamQuality: streamQuality ?? "performance",
 						autoQuality: autoQuality ?? false,
-						recommendedQuality: getAutoQualityController().current(),
+						recommendedQuality: getAggregatedRecommendation(),
 						frontendPort: frontendPort ?? null,
 						uploadDir: uploadDir ?? null,
 					},
@@ -466,15 +495,10 @@ export function attachSignalingRoutes(server: any): void {
 					sessionId?: unknown
 				}>(req)
 					.then((body) => {
-						const source =
-							typeof body.sessionId === "string" && body.sessionId
-								? `session:${body.sessionId}`
-								: "default"
-						const controller = getAutoQualityController(source)
 						if (!loadServerConfig().autoQuality) {
 							json(res, 200, {
 								ok: true,
-								quality: controller.current(),
+								quality: getAggregatedRecommendation(),
 								enabled: false,
 							})
 							return
@@ -488,12 +512,16 @@ export function attachSignalingRoutes(server: any): void {
 						if (
 							!Number.isFinite(packetsLost) ||
 							!Number.isFinite(packetsReceived) ||
-							packetsLost < 0 ||
 							packetsReceived < 0
 						) {
 							json(res, 400, { ok: false, error: "Invalid quality stats" })
 							return
 						}
+						const source =
+							typeof body.sessionId === "string" && body.sessionId
+								? `session:${body.sessionId}`
+								: "default"
+						const controller = getAutoQualityController(source)
 						const decision = controller.sample({
 							packetsLost,
 							packetsReceived,
@@ -720,6 +748,7 @@ export function attachSignalingRoutes(server: any): void {
 
 export async function stopServer() {
 	signalingAttached = false
+	autoQualityControllers.clear()
 	if (webrtcManager) await webrtcManager.shutdown()
 	if (gstManager) await gstManager.stop()
 }

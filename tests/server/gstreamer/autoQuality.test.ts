@@ -96,6 +96,19 @@ describe("AutoQualityController", () => {
 		expect(results[4]?.quality).toBe("intermediate")
 	})
 
+	it("treats late-packet loss decreases and negative loss as valid progress", () => {
+		const controller = new AutoQualityController({ initial: "performance" })
+		const results = feed(controller, [
+			[0, 1000, 0], // baseline
+			[0, 2000, 1000], // 0% loss, warmup
+			[-5, 10_000, 20_000], // negative cumulative loss, 0% delta -> candidate upgrade
+			[-12, 20_000, 40_000], // packetsLost decreased again; hold must continue
+			[-12, 30_000, 51_000], // hold elapsed
+		])
+		expect(results[3]).toBeNull()
+		expect(results[4]?.quality).toBe("intermediate")
+	})
+
 	it("resets counters and candidate state", () => {
 		const controller = new AutoQualityController({ initial: "quality" })
 		feed(controller, [
