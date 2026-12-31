@@ -201,7 +201,7 @@ describe("POST /api/config", () => {
 			{ acceleration: "no" },
 			{ acceleration: null },
 			{ accelerationStrength: "high" },
-			{ accelerationStrength: 0 },
+			{ accelerationStrength: -0.1 },
 			{ accelerationStrength: 1.5 },
 			{ accelerationStrength: null },
 			{ sensitivity: "fast", frontendPort: 3005 },

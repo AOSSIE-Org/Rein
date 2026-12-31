@@ -1,7 +1,7 @@
 import { getAuthHeaders } from "./authHeaders"
 import { getLocalStorageItem } from "./safeLocalStorage"
 
-export const MIN_ACCELERATION_STRENGTH = 0.1
+export const MIN_ACCELERATION_STRENGTH = 0
 export const MAX_ACCELERATION_STRENGTH = 1.0
 export const DEFAULT_ACCELERATION_STRENGTH = 0.5
 

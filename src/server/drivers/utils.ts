@@ -2,6 +2,7 @@ import { SHIFTED_CHARS } from "./keyMap.ts"
 import type { InputConfig } from "../types.ts"
 import {
 	ACCEL_THRESHOLD,
+	ACCEL_FACTOR,
 	ACCEL_EXPONENT_SCALE,
 	MIN_ACCELERATION_STRENGTH,
 	MAX_ACCELERATION_STRENGTH,
@@ -25,7 +26,8 @@ export function applyMotion(
 		Math.max(MIN_ACCELERATION_STRENGTH, config.accelerationStrength),
 	)
 	const exponent = 1 + strength * ACCEL_EXPONENT_SCALE
-	const ratio = (mag / ACCEL_THRESHOLD) ** (exponent - 1)
+	// ACCEL_FACTOR (0.8) sets the 0.8x lower bound for slow above-threshold moves.
+	const ratio = ACCEL_FACTOR * (mag / ACCEL_THRESHOLD) ** (exponent - 1)
 	return { ax: sdx * ratio, ay: sdy * ratio }
 }
 

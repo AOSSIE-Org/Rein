@@ -46,7 +46,7 @@ describe("readClientInputConfig", () => {
 		expect(readClientInputConfig().sensitivity).toBe(1.0)
 	})
 
-	it.each(["strong", "0", "-1", "1.5"])(
+	it.each(["strong", "-0.1", "-1", "1.5"])(
 		"falls back to default strength when saved acceleration strength is invalid: %j",
 		(value) => {
 			store.set("rein_acceleration_strength", value)

@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest"
 import {
+	ACCEL_FACTOR,
 	ACCEL_THRESHOLD,
 	DEFAULT_CONFIG,
 	MAX_ACCELERATION_STRENGTH,
@@ -28,25 +29,25 @@ describe("applyMotion", () => {
 		expect(res).toEqual({ ax: 0.5, ay: 0.5 })
 	})
 
-	it("does not slow down movement at ACCEL_THRESHOLD", () => {
+	it("scales slow movement at ACCEL_THRESHOLD down to the 0.8x lower limit", () => {
 		const res = applyMotion(ACCEL_THRESHOLD, 0, {
 			...DEFAULT_CONFIG,
 			sensitivity: 1,
 			acceleration: true,
 			accelerationStrength: 0.5,
 		})
-		expect(res.ax).toBeCloseTo(ACCEL_THRESHOLD, 6)
+		expect(res.ax).toBeCloseTo(ACCEL_THRESHOLD * ACCEL_FACTOR, 6)
 		expect(res.ay).toBeCloseTo(0, 6)
 	})
 
-	it("matches exponent 1.2 at default strength (0.5)", () => {
+	it("matches the original 0.8 * mag^1.2 curve at default strength (0.5)", () => {
 		const res = applyMotion(10, 0, {
 			...DEFAULT_CONFIG,
 			sensitivity: 1,
 			acceleration: true,
 			accelerationStrength: 0.5,
 		})
-		expect(res.ax).toBeCloseTo(10 ** 1.2, 6)
+		expect(res.ax).toBeCloseTo(10 ** 1.2 * ACCEL_FACTOR, 6)
 		expect(res.ay).toBeCloseTo(0, 6)
 	})
 
@@ -71,9 +72,25 @@ describe("applyMotion", () => {
 		})
 
 		const mag = (p: { ax: number; ay: number }) => Math.hypot(p.ax, p.ay)
-		expect(mag(low)).toBeGreaterThan(Math.hypot(10, 10))
+		expect(mag(low)).toBeCloseTo(ACCEL_FACTOR * Math.hypot(10, 10), 6)
 		expect(mag(mid)).toBeGreaterThan(mag(low))
 		expect(mag(high)).toBeGreaterThan(mag(mid))
+	})
+
+	it("preserves signs and vector direction while increasing magnitude for signed unequal deltas", () => {
+		const dx = -10
+		const dy = 5
+		const res = applyMotion(dx, dy, {
+			...DEFAULT_CONFIG,
+			sensitivity: 1,
+			acceleration: true,
+			accelerationStrength: 0.5,
+		})
+
+		expect(res.ax).toBeLessThan(0)
+		expect(res.ay).toBeGreaterThan(0)
+		expect(res.ax / res.ay).toBeCloseTo(dx / dy, 6)
+		expect(Math.hypot(res.ax, res.ay)).toBeGreaterThan(Math.hypot(dx, dy))
 	})
 
 	it("clamps out-of-range accelerationStrength to configured bounds", () => {

@@ -288,10 +288,14 @@ export function ClientTab({ authToken }: ClientTabProps) {
 							className="range range-primary range-sm w-full"
 						/>
 
-						<div className="mt-2 flex w-full justify-between px-2 text-xs opacity-50">
-							<span>{t("clientTab", "accelerationLow")}</span>
-							<span>{t("clientTab", "default")}</span>
-							<span>{t("clientTab", "accelerationHigh")}</span>
+						<div className="mt-2 grid w-full grid-cols-3 px-1 text-xs opacity-50">
+							<span className="text-left">
+								{t("clientTab", "accelerationLow")}
+							</span>
+							<span className="text-center">{t("clientTab", "default")}</span>
+							<span className="text-right">
+								{t("clientTab", "accelerationHigh")}
+							</span>
 						</div>
 					</div>
 				</div>

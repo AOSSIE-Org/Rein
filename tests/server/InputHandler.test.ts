@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { InputHandler } from "@/server/InputHandler.ts"
-import { DEFAULT_CONFIG, MAX_COORD } from "@/server/constants.ts"
+import { ACCEL_FACTOR, DEFAULT_CONFIG, MAX_COORD } from "@/server/constants.ts"
 import type { InputConfig, PlatformInjector } from "@/server/types.ts"
 
 // Force the stub injector so these tests never touch real input devices.
@@ -361,8 +361,8 @@ describe("InputHandler mouse acceleration", () => {
 		await handler.handleMessage({ type: "move", dx: 10, dy: 0 })
 
 		expect(moveCalls).toHaveLength(2)
-		expect(moveCalls[0].dx).toBeCloseTo(10 ** 1.04, 6)
-		expect(moveCalls[1].dx).toBeCloseTo(10 ** 1.4, 6)
+		expect(moveCalls[0].dx).toBeCloseTo(ACCEL_FACTOR * 10 ** 1.04, 6)
+		expect(moveCalls[1].dx).toBeCloseTo(ACCEL_FACTOR * 10 ** 1.4, 6)
 		expect(moveCalls[1].dx).toBeGreaterThan(moveCalls[0].dx)
 	})
 })

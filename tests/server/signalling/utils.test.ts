@@ -618,7 +618,6 @@ describe("parseInputConfig", () => {
 	it.each([
 		"high",
 		null,
-		0,
 		-0.5,
 		MIN_ACCELERATION_STRENGTH - 0.01,
 		MAX_ACCELERATION_STRENGTH + 0.01,
