@@ -250,6 +250,11 @@ describe("signaling shutdown handlers", () => {
 })
 
 describe("host diagnostics for new sessions", () => {
+	beforeEach(() => {
+		// Drop the callback an earlier test's manager left, so a stale one can't pass.
+		hostDiagnostics.get = null
+	})
+
 	it("do not run the input check; only startup does", async () => {
 		vi.resetModules()
 		probeInputInjector.mockClear()

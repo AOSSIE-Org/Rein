@@ -249,7 +249,7 @@ describe("WebRTCManager input errors for a new session", () => {
 		vi.useRealTimers()
 	})
 
-	it("sends the session's own input driver error to the phone exactly once", async () => {
+	it("forwards the session's own input driver error to the new session", async () => {
 		inputInit.error = "Input injector initialization failed: no driver"
 
 		const { sessionId } = await openSession(manager)
