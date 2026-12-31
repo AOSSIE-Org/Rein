@@ -22,19 +22,25 @@ vi.mock("@/components/ThemePicker/ThemePicker", () => ({
 }))
 
 const { ClientTab } = await import("@/components/Settings/ClientTab")
+const { readClientInputConfig } = await import("@/utils/clientConfig")
 
 describe("ClientTab mouse acceleration settings", () => {
 	const store = new Map<string, string>()
+	let rejectStorageWrites = false
 
 	beforeEach(() => {
 		vi.useFakeTimers()
 		store.clear()
+		rejectStorageWrites = false
 		sendClientInputConfigMock.mockClear()
 		Object.defineProperty(globalThis, "localStorage", {
 			configurable: true,
 			value: {
 				getItem: (k: string) => store.get(k) ?? null,
-				setItem: (k: string, v: string) => store.set(k, v),
+				setItem: (k: string, v: string) => {
+					if (rejectStorageWrites) throw new Error("Storage write rejected")
+					store.set(k, v)
+				},
 			},
 		})
 	})
@@ -84,6 +90,25 @@ describe("ClientTab mouse acceleration settings", () => {
 		vi.advanceTimersByTime(300)
 
 		expect(sendClientInputConfigMock).not.toHaveBeenCalled()
+	})
+
+	it("keeps the displayed acceleration settings unchanged when storage writes fail", () => {
+		render(<ClientTab authToken="tok" />)
+
+		rejectStorageWrites = true
+		const toggle = screen.getByLabelText(/Mouse Acceleration/i)
+		const slider = screen.getByLabelText(/Acceleration Strength/i)
+
+		fireEvent.click(toggle)
+		fireEvent.change(slider, { target: { value: "0.9" } })
+
+		expect((toggle as HTMLInputElement).checked).toBe(true)
+		expect((slider as HTMLInputElement).value).toBe("0.5")
+		expect(screen.getByText("50%")).toBeTruthy()
+		expect(readClientInputConfig()).toMatchObject({
+			acceleration: true,
+			accelerationStrength: 0.5,
+		})
 	})
 
 	it("preserves customized strength when toggling acceleration off and back on without broadcasting", () => {

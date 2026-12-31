@@ -135,13 +135,15 @@ export function ClientTab({ authToken }: ClientTabProps) {
 	}
 
 	const handleAccelerationChange = (val: boolean) => {
-		setAcceleration(val)
-		setLocalStorageItem("rein_acceleration", JSON.stringify(val))
+		if (setLocalStorageItem("rein_acceleration", JSON.stringify(val))) {
+			setAcceleration(val)
+		}
 	}
 
 	const handleAccelerationStrengthChange = (val: number) => {
-		setAccelerationStrength(val)
-		setLocalStorageItem("rein_acceleration_strength", String(val))
+		if (setLocalStorageItem("rein_acceleration_strength", String(val))) {
+			setAccelerationStrength(val)
+		}
 	}
 
 	useEffect(() => {
