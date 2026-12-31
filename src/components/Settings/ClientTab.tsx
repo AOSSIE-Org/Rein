@@ -1,7 +1,6 @@
 import { useEffect, useRef, useState } from "react"
 import { APP_CONFIG } from "../../config"
 import {
-	type ClientInputConfig,
 	MAX_ACCELERATION_STRENGTH,
 	MIN_ACCELERATION_STRENGTH,
 	readClientInputConfig,
@@ -117,21 +116,32 @@ export function ClientTab({ authToken }: ClientTabProps) {
 
 	const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
 
-	const setClientConfig = (next: ClientInputConfig) => {
-		setLocalStorageItem("rein_sensitivity", String(next.sensitivity))
-		setLocalStorageItem("rein_invert", JSON.stringify(next.invertScroll))
-		setLocalStorageItem("rein_acceleration", JSON.stringify(next.acceleration))
-		setLocalStorageItem(
-			"rein_acceleration_strength",
-			String(next.accelerationStrength),
-		)
+	const setClientConfig = (
+		sensitivityVal: number,
+		invertedScrollVal: boolean,
+	) => {
+		setLocalStorageItem("rein_sensitivity", String(sensitivityVal))
+		setLocalStorageItem("rein_invert", JSON.stringify(invertedScrollVal))
 
 		if (timerRef.current) clearTimeout(timerRef.current)
 		timerRef.current = setTimeout(() => {
-			sendClientInputConfig(authToken, next).catch((err) =>
-				console.error("Error updating config:", err),
-			)
+			// Omit device-local acceleration settings here because Settings has no sessionId
+			// and broadcasting would overwrite other connected devices.
+			sendClientInputConfig(authToken, {
+				sensitivity: sensitivityVal,
+				invertScroll: invertedScrollVal,
+			}).catch((err) => console.error("Error updating config:", err))
 		}, 300)
+	}
+
+	const handleAccelerationChange = (val: boolean) => {
+		setAcceleration(val)
+		setLocalStorageItem("rein_acceleration", JSON.stringify(val))
+	}
+
+	const handleAccelerationStrengthChange = (val: number) => {
+		setAccelerationStrength(val)
+		setLocalStorageItem("rein_acceleration_strength", String(val))
 	}
 
 	useEffect(() => {
@@ -189,12 +199,7 @@ export function ClientTab({ authToken }: ClientTabProps) {
 					onChange={(e) => {
 						const val = Number.parseFloat(e.target.value) || 1.0
 						setSensitivity(val)
-						setClientConfig({
-							sensitivity: val,
-							invertScroll,
-							acceleration,
-							accelerationStrength,
-						})
+						setClientConfig(val, invertScroll)
 					}}
 					className="range range-primary range-sm w-full"
 				/>
@@ -220,12 +225,7 @@ export function ClientTab({ authToken }: ClientTabProps) {
 					checked={invertScroll}
 					onChange={(val) => {
 						setInvertScroll(val)
-						setClientConfig({
-							sensitivity,
-							invertScroll: val,
-							acceleration,
-							accelerationStrength,
-						})
+						setClientConfig(sensitivity, val)
 					}}
 				/>
 
@@ -240,15 +240,7 @@ export function ClientTab({ authToken }: ClientTabProps) {
 								: t("clientTab", "mouseAccelerationOffDesc")
 						}
 						checked={acceleration}
-						onChange={(val) => {
-							setAcceleration(val)
-							setClientConfig({
-								sensitivity,
-								invertScroll,
-								acceleration: val,
-								accelerationStrength,
-							})
-						}}
+						onChange={handleAccelerationChange}
 					/>
 
 					<div
@@ -277,13 +269,7 @@ export function ClientTab({ authToken }: ClientTabProps) {
 							onChange={(e) => {
 								const val = Number.parseFloat(e.target.value)
 								if (!Number.isFinite(val)) return
-								setAccelerationStrength(val)
-								setClientConfig({
-									sensitivity,
-									invertScroll,
-									acceleration,
-									accelerationStrength: val,
-								})
+								handleAccelerationStrengthChange(val)
 							}}
 							className="range range-primary range-sm w-full"
 						/>

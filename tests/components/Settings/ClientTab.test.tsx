@@ -72,7 +72,7 @@ describe("ClientTab mouse acceleration settings", () => {
 		expect(screen.getByText("Linear 1:1 cursor movement")).toBeTruthy()
 	})
 
-	it("persists slider changes and sends debounced config updates", () => {
+	it("persists slider changes locally without broadcasting to other sessions", () => {
 		render(<ClientTab authToken="tok" />)
 
 		const slider = screen.getByLabelText(/Acceleration Strength/i)
@@ -80,20 +80,13 @@ describe("ClientTab mouse acceleration settings", () => {
 
 		expect(store.get("rein_acceleration_strength")).toBe("0.9")
 		expect(screen.getByText("90%")).toBeTruthy()
-		expect(sendClientInputConfigMock).not.toHaveBeenCalled()
 
 		vi.advanceTimersByTime(300)
 
-		expect(sendClientInputConfigMock).toHaveBeenCalledTimes(1)
-		expect(sendClientInputConfigMock).toHaveBeenCalledWith("tok", {
-			sensitivity: 1,
-			invertScroll: false,
-			acceleration: true,
-			accelerationStrength: 0.9,
-		})
+		expect(sendClientInputConfigMock).not.toHaveBeenCalled()
 	})
 
-	it("preserves customized strength when toggling acceleration off and back on", () => {
+	it("preserves customized strength when toggling acceleration off and back on without broadcasting", () => {
 		render(<ClientTab authToken="tok" />)
 
 		const toggle = screen.getByLabelText(/Mouse Acceleration/i)
@@ -114,12 +107,24 @@ describe("ClientTab mouse acceleration settings", () => {
 
 		vi.advanceTimersByTime(300)
 
+		expect(sendClientInputConfigMock).not.toHaveBeenCalled()
+	})
+
+	it("omits device-local acceleration settings when sending sensitivity or invert scroll", () => {
+		store.set("rein_acceleration", "false")
+		store.set("rein_acceleration_strength", "0.9")
+
+		render(<ClientTab authToken="tok" />)
+
+		const sensitivitySlider = screen.getByLabelText(/Mouse Sensitivity/i)
+		fireEvent.change(sensitivitySlider, { target: { value: "2.5" } })
+
+		vi.advanceTimersByTime(300)
+
 		expect(sendClientInputConfigMock).toHaveBeenCalledTimes(1)
 		expect(sendClientInputConfigMock).toHaveBeenCalledWith("tok", {
-			sensitivity: 1,
+			sensitivity: 2.5,
 			invertScroll: false,
-			acceleration: true,
-			accelerationStrength: 0.8,
 		})
 	})
 })

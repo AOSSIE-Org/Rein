@@ -37,7 +37,7 @@ export function readClientInputConfig(): ClientInputConfig {
 /** Without a sessionId the server applies the settings to every session. */
 export async function sendClientInputConfig(
 	authToken: string | null | undefined,
-	config: ClientInputConfig,
+	config: Partial<ClientInputConfig>,
 	sessionId?: string,
 ): Promise<void> {
 	const res = await fetch("/api/config", {

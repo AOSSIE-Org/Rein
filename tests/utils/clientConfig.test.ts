@@ -87,6 +87,23 @@ describe("sendClientInputConfig", () => {
 		})
 	})
 
+	it("allows sending partial sensitivity and invert-scroll updates", async () => {
+		const fetchMock = vi
+			.fn()
+			.mockResolvedValue(Response.json({ ok: true }, { status: 200 }))
+		vi.stubGlobal("fetch", fetchMock)
+
+		await sendClientInputConfig("tok", {
+			sensitivity: 2.0,
+			invertScroll: true,
+		})
+
+		expect(JSON.parse(fetchMock.mock.calls[0][1].body)).toEqual({
+			sensitivity: 2.0,
+			invertScroll: true,
+		})
+	})
+
 	it("includes the sessionId when one is given", async () => {
 		const fetchMock = vi
 			.fn()
