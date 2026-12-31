@@ -214,6 +214,38 @@ describe("GstManager.stop", () => {
 		expect(manager.isRunning()).toBe(false)
 	})
 
+	it("invalidates a pending start without spawning, and permits a fresh start afterwards", async () => {
+		const { createCaptureProvider } = await import(
+			"@/server/gstreamer/captureProvider.ts"
+		)
+		let resolveInit!: () => void
+		const dispose = vi.fn(async () => {})
+		vi.mocked(createCaptureProvider).mockReturnValueOnce({
+			initialize: vi.fn(
+				() =>
+					new Promise<void>((resolve) => {
+						resolveInit = resolve
+					}),
+			),
+			getGStreamerSource: vi.fn(async () => ["videotestsrc"]),
+			dispose,
+		})
+		const manager = new GstManager()
+		const start = manager.start()
+		await vi.waitFor(() => expect(resolveInit).toBeTypeOf("function"))
+		manager.cancelPendingStart()
+		resolveInit()
+		await start
+		expect(spawn).not.toHaveBeenCalled()
+		expect(dispose).toHaveBeenCalledTimes(1)
+		expect(manager.isRunning()).toBe(false)
+		const proc = new FakeChild()
+		vi.mocked(spawn).mockReturnValue(proc as unknown as ChildProcess)
+		await manager.start()
+		expect(spawn).toHaveBeenCalledTimes(1)
+		expect(manager.isRunning()).toBe(true)
+	})
+
 	it("coalesces concurrent start() calls into a single pipeline startup", async () => {
 		const proc = new FakeChild()
 		vi.mocked(spawn).mockReturnValue(proc as unknown as ChildProcess)

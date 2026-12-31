@@ -11,8 +11,8 @@ interface UseWebRtcStreamOptions {
 
 const MAX_RETRIES = 5
 // The Wayland portal can wait 30 s before capture starts. Allow another
-// normal freeze interval for the first video packet after resuming.
-const CAPTURE_RESUME_GRACE_MS = 45_000
+// normal freeze interval for the first video packet on startup or resume.
+const CAPTURE_START_GRACE_MS = 45_000
 const WATCHING_RETRY_MS = 1000
 
 // ---------------------------------------------------------------------------
@@ -147,7 +147,7 @@ export function useWebRtcStream({
 		mirrorPausedRef.current = mirrorPaused
 		if (wasPaused && !mirrorPaused) {
 			lastBytesTimeRef.current = Date.now()
-			captureGraceUntilRef.current = Date.now() + CAPTURE_RESUME_GRACE_MS
+			captureGraceUntilRef.current = Date.now() + CAPTURE_START_GRACE_MS
 			resumeBaselinePendingRef.current = true
 		}
 		if (!activeSessionId || !token) return
@@ -606,7 +606,7 @@ export function useWebRtcStream({
 
 		let lastBytesReceived = 0
 		lastBytesTimeRef.current = Date.now()
-		captureGraceUntilRef.current = 0
+		captureGraceUntilRef.current = Date.now() + CAPTURE_START_GRACE_MS
 		resumeBaselinePendingRef.current = false
 
 		const isWatchdogActive = () =>

@@ -2,9 +2,17 @@ import type { IncomingMessage, ServerResponse } from "node:http"
 import { PassThrough } from "node:stream"
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest"
 
-const { saveServerConfig, updateConfig } = vi.hoisted(() => ({
+const { saveServerConfig, updateConfig, capture } = vi.hoisted(() => ({
 	saveServerConfig: vi.fn(),
 	updateConfig: vi.fn(),
+	capture: {
+		count: 0,
+		change: undefined as ((count: number) => void) | undefined,
+		running: false,
+		start: vi.fn<() => Promise<void>>(),
+		stop: vi.fn<() => Promise<void>>(),
+		cancel: vi.fn(),
+	},
 }))
 
 vi.mock("@/utils/logger.ts", () => ({
@@ -32,10 +40,14 @@ vi.mock("@/server/tokenStore.ts", () => ({
 vi.mock("@/server/gstreamer/gstManager.ts", () => ({
 	GstManager: class {
 		setOnError = vi.fn()
-		start = vi.fn(() => Promise.resolve())
-		stop = vi.fn(() => Promise.resolve())
+		start = capture.start
+		stop = capture.stop
+		cancelPendingStart = capture.cancel
+		isStartingOrRunning() {
+			return capture.running
+		}
 		isRunning() {
-			return true
+			return capture.running
 		}
 		getLastError() {
 			return null
@@ -46,6 +58,12 @@ vi.mock("@/server/gstreamer/gstManager.ts", () => ({
 
 vi.mock("@/server/signalling/webRTC.ts", () => ({
 	WebRTCManager: class {
+		constructor(_diagnostics: unknown, onChange: (count: number) => void) {
+			capture.change = onChange
+		}
+		getWatchingCount() {
+			return capture.count
+		}
 		updateConfig = updateConfig
 		hasError() {
 			return false
@@ -236,6 +254,56 @@ describe("signaling shutdown handlers", () => {
 			attachSignalingRoutes({ middlewares })
 			expect(middlewares.use).toHaveBeenCalledTimes(2)
 			expect(shutdownSignals()).toEqual(["SIGINT", "SIGTERM"])
+		} finally {
+			once.mockRestore()
+		}
+	})
+})
+
+describe("watcher-driven capture lifecycle", () => {
+	it("cancels startup immediately at zero watchers and rechecks demand after cleanup", async () => {
+		vi.resetModules()
+		const once = vi.spyOn(process, "once").mockReturnValue(process)
+		capture.count = 0
+		capture.running = false
+		capture.start.mockReset()
+		capture.stop.mockReset()
+		capture.cancel.mockClear()
+		let finishFirstStart!: () => void
+		capture.start.mockImplementationOnce(
+			() =>
+				new Promise<void>((resolve) => {
+					finishFirstStart = resolve
+				}),
+		)
+		capture.start.mockImplementation(async () => {
+			capture.running = true
+		})
+		capture.stop.mockImplementation(async () => {
+			capture.running = false
+		})
+		try {
+			const { attachSignalingRoutes } = await import(
+				"@/server/signalling/server.ts"
+			)
+			attachSignalingRoutes({ middlewares: { use: vi.fn() } })
+			const change = (count: number) => {
+				capture.count = count
+				capture.change?.(count)
+			}
+			change(1)
+			await vi.waitFor(() => expect(capture.start).toHaveBeenCalledTimes(1))
+			change(0)
+			expect(capture.cancel).toHaveBeenCalledTimes(1)
+			expect(capture.stop).not.toHaveBeenCalled()
+			change(1)
+			expect(capture.start).toHaveBeenCalledTimes(1)
+			finishFirstStart()
+			await vi.waitFor(() => expect(capture.start).toHaveBeenCalledTimes(2))
+			expect(capture.running).toBe(true)
+			change(0)
+			await vi.waitFor(() => expect(capture.stop).toHaveBeenCalledTimes(1))
+			expect(capture.running).toBe(false)
 		} finally {
 			once.mockRestore()
 		}

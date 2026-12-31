@@ -126,7 +126,11 @@ function createGstManager(): GstManager {
 	return mgr
 }
 
-function syncCaptureToWatchers(): void {
+function syncCaptureToWatchers(watchingCount: number): void {
+	// Do not queue cancellation behind the startup it needs to invalidate.
+	// The pending start will dispose its provider before the serialized queue proceeds.
+	if (watchingCount === 0) gstManager?.cancelPendingStart()
+
 	lifecyclePromise = lifecyclePromise
 		.then(async () => {
 			const hasWatchers = (webrtcManager?.getWatchingCount() ?? 0) > 0
@@ -135,8 +139,14 @@ function syncCaptureToWatchers(): void {
 				if (!gstManager.isStartingOrRunning()) {
 					hostStatus = "starting"
 					await gstManager.start()
-					hostStatus = "running"
-					logger.info("GStreamer capture engine started for watching client(s)")
+					if (gstManager.isRunning()) {
+						hostStatus = "running"
+						logger.info(
+							"GStreamer capture engine started for watching client(s)",
+						)
+					} else if (!gstManager.getLastError()) {
+						hostStatus = "stopped"
+					}
 				}
 			} else if (gstManager) {
 				logger.info("No clients watching — stopping GStreamer capture engine")

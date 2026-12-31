@@ -382,6 +382,13 @@ export class GstManager {
 		})
 	}
 
+	/** Invalidate a pending start immediately; its own promise performs cleanup. */
+	public cancelPendingStart(): void {
+		if (this.startPromise && !this.process) {
+			this.startGeneration++
+		}
+	}
+
 	public async stop(): Promise<void> {
 		this.stopping = true
 		this.startGeneration++

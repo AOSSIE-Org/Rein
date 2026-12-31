@@ -398,18 +398,71 @@ describe("useWebRtcStream cleanup lifecycle", () => {
 		expect(requests).toHaveLength(3)
 	})
 
-	it("allows a slow capture resume, then restores the normal video freeze watchdog", async () => {
+	it.each([10_000, 32_000])(
+		"allows capture resume after %i ms, then restores the normal video freeze watchdog",
+		async (resumeDelay) => {
+			vi.useFakeTimers()
+			const { rerender } = renderHook(
+				({ paused }) =>
+					useWebRtcStream({ token: "test-token", mirrorPaused: paused }),
+				{ initialProps: { paused: false } },
+			)
+			await act(async () => {
+				await vi.advanceTimersByTimeAsync(0)
+			})
+			const pc = lastCreatedPc
+			let bytes = 1000
+			pc?.getStats.mockImplementation(
+				async () =>
+					new Map([
+						[
+							"inbound-video",
+							{ type: "inbound-rtp", kind: "video", bytesReceived: bytes },
+						],
+					]),
+			)
+			await act(async () => {
+				const ontrack = pc?.ontrack as (ev: unknown) => void
+				ontrack?.({
+					track: { id: "video-1", kind: "video" },
+					streams: [new MockMediaStream()],
+				})
+			})
+			await act(async () => {
+				await vi.advanceTimersByTimeAsync(2000)
+			})
+			bytes += 20 // Bytes from just before pause must not end resume grace.
+			await act(async () => {
+				rerender({ paused: true })
+			})
+			await act(async () => {
+				await vi.advanceTimersByTimeAsync(20_000)
+			})
+			await act(async () => {
+				rerender({ paused: false })
+			})
+			await act(async () => {
+				await vi.advanceTimersByTimeAsync(resumeDelay)
+			})
+			expect(pc?.close).not.toHaveBeenCalled()
+			bytes += 100
+			await act(async () => {
+				await vi.advanceTimersByTimeAsync(2000)
+			})
+			await act(async () => {
+				await vi.advanceTimersByTimeAsync(16_000)
+			})
+			expect(pc?.close).toHaveBeenCalledTimes(1)
+		},
+	)
+	it("allows a slow initial capture startup before recovering a frozen stream", async () => {
 		vi.useFakeTimers()
-		const { rerender } = renderHook(
-			({ paused }) =>
-				useWebRtcStream({ token: "test-token", mirrorPaused: paused }),
-			{ initialProps: { paused: false } },
-		)
+		renderHook(() => useWebRtcStream({ token: "test-token" }))
 		await act(async () => {
 			await vi.advanceTimersByTimeAsync(0)
 		})
 		const pc = lastCreatedPc
-		let bytes = 1000
+		let bytes = 0
 		pc?.getStats.mockImplementation(
 			async () =>
 				new Map([
@@ -427,23 +480,10 @@ describe("useWebRtcStream cleanup lifecycle", () => {
 			})
 		})
 		await act(async () => {
-			await vi.advanceTimersByTimeAsync(2000)
-		})
-		bytes += 20 // Bytes from just before pause must not end resume grace.
-		await act(async () => {
-			rerender({ paused: true })
-		})
-		await act(async () => {
-			await vi.advanceTimersByTimeAsync(20_000)
-		})
-		await act(async () => {
-			rerender({ paused: false })
-		})
-		await act(async () => {
 			await vi.advanceTimersByTimeAsync(32_000)
 		})
 		expect(pc?.close).not.toHaveBeenCalled()
-		bytes += 100
+		bytes = 1000
 		await act(async () => {
 			await vi.advanceTimersByTimeAsync(2000)
 		})

@@ -206,40 +206,57 @@ describe("UdpSocketManager RTP forwarding", () => {
 		const client = makeSession("connected", "connected")
 		manager = new UdpSocketManager(new Map([["viewer", client]]))
 		await vi.waitFor(() => expect(sockets).toHaveLength(2))
-		const [videoSocket] = sockets
-		const send = (seq: number, ssrc: number) => {
+		const [videoSocket, audioSocket] = sockets
+		const send = (socket: FakeUdpSocket, seq: number, ssrc: number) => {
 			const packet = Buffer.from([
 				0x80, 0x60, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0xaa,
 			])
 			packet.writeUInt16BE(seq, 2)
 			packet.writeUInt32BE(ssrc, 8)
-			videoSocket.emit("message", packet)
+			socket.emit("message", packet)
 		}
-		send(100, 1)
+		send(videoSocket, 100, 1)
+		send(audioSocket, 100, 3)
+		expect(client.videoTrack.notifySourceChanged).not.toHaveBeenCalled()
+		expect(client.audioTrack.notifySourceChanged).not.toHaveBeenCalled()
+
 		client.watching = false
-		send(200, 1)
+		send(videoSocket, 200, 1)
+		send(audioSocket, 200, 3)
 		client.watching = true
 		client.videoSourceChanged = true
-		send(500, 1)
-		send(501, 1)
-		send(10, 2)
-		const notify = vi.mocked(client.videoTrack.notifySourceChanged)
-		const write = vi.mocked(client.videoTrack.writeRtp)
-		expect(notify).toHaveBeenCalledTimes(2)
-		expect(notify).toHaveBeenNthCalledWith(
-			1,
-			expect.objectContaining({ sequenceNumber: 500 }),
-		)
-		expect(notify).toHaveBeenNthCalledWith(
-			2,
-			expect.objectContaining({ sequenceNumber: 10 }),
-		)
-		expect(write).toHaveBeenCalledTimes(4)
-		expect(notify.mock.invocationCallOrder[0]).toBeLessThan(
-			write.mock.invocationCallOrder[1],
-		)
-		expect(notify.mock.invocationCallOrder[1]).toBeLessThan(
-			write.mock.invocationCallOrder[3],
-		)
+		client.audioSourceChanged = true
+		send(videoSocket, 500, 1)
+		expect(client.videoSourceChanged).toBe(false)
+		expect(client.audioSourceChanged).toBe(true)
+		send(audioSocket, 500, 3)
+		expect(client.audioSourceChanged).toBe(false)
+		send(videoSocket, 501, 1)
+		send(audioSocket, 501, 3)
+		expect(client.videoTrack.notifySourceChanged).toHaveBeenCalledTimes(1)
+		expect(client.audioTrack.notifySourceChanged).toHaveBeenCalledTimes(1)
+		send(videoSocket, 10, 2)
+		send(audioSocket, 10, 4)
+
+		for (const track of [client.videoTrack, client.audioTrack]) {
+			const notify = vi.mocked(track.notifySourceChanged)
+			const write = vi.mocked(track.writeRtp)
+			expect(notify).toHaveBeenCalledTimes(2)
+			expect(notify).toHaveBeenNthCalledWith(
+				1,
+				expect.objectContaining({ sequenceNumber: 500 }),
+			)
+			expect(notify).toHaveBeenNthCalledWith(
+				2,
+				expect.objectContaining({ sequenceNumber: 10 }),
+			)
+			expect(write).toHaveBeenCalledTimes(4)
+			expect(notify.mock.invocationCallOrder[0]).toBeLessThan(
+				write.mock.invocationCallOrder[1],
+			)
+			expect(notify.mock.invocationCallOrder[1]).toBeLessThan(
+				write.mock.invocationCallOrder[3],
+			)
+		}
 	})
 })
