@@ -177,4 +177,53 @@ describe("sessionStore lifecycle and SSE delivery", () => {
 			snapshotSessions(new Map([["session-1", client]]))[0].hasSseConnection,
 		).toBe(false)
 	})
+	it("closes an existing open SSE stream and clears its keep-alive timer when reattaching", () => {
+		const client = makeSession()
+		const firstRes = new FakeResponse()
+		const secondRes = new FakeResponse()
+
+		attachSessionSse(client, firstRes as unknown as ServerResponse)
+		expect(client.sessionSseRes).toBe(firstRes)
+		expect(vi.getTimerCount()).toBe(1)
+
+		attachSessionSse(client, secondRes as unknown as ServerResponse)
+		expect(firstRes.writableEnded).toBe(true)
+		expect(client.sessionSseRes).toBe(secondRes)
+		expect(vi.getTimerCount()).toBe(1)
+
+		secondRes.emit("close")
+		expect(vi.getTimerCount()).toBe(0)
+	})
+
+	it("preserves unflushed pendingEvents and does not attach if write throws during initial flush", () => {
+		const client = makeSession()
+		const event1 = {
+			type: "ice" as const,
+			candidate: { candidate: "candidate:1" },
+		}
+		const event2 = {
+			type: "error" as const,
+			errorType: "ice",
+			message: "disconnected",
+		}
+		client.pendingEvents.push(event1, event2)
+
+		const brokenRes = new FakeResponse()
+		let callCount = 0
+		vi.spyOn(brokenRes, "write").mockImplementation((chunk: string) => {
+			callCount++
+			// 1st write is ": connected\n\n", 2nd is event1, 3rd (event2) throws
+			if (callCount >= 3) {
+				throw new Error("socket hang up")
+			}
+			brokenRes.writes.push(chunk)
+			return true
+		})
+
+		attachSessionSse(client, brokenRes as unknown as ServerResponse)
+
+		expect(client.pendingEvents).toEqual([event2])
+		expect(client.sessionSseRes).toBeNull()
+		expect(vi.getTimerCount()).toBe(0)
+	})
 })

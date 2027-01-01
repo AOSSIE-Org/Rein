@@ -71,6 +71,16 @@ export function attachSessionSse(
 	session: ClientSession,
 	res: ServerResponse,
 ): void {
+	if (
+		session.sessionSseRes &&
+		session.sessionSseRes !== res &&
+		!session.sessionSseRes.writableEnded
+	) {
+		try {
+			session.sessionSseRes.end()
+		} catch {}
+	}
+
 	res.writeHead(200, {
 		"Content-Type": "text/event-stream",
 		"Cache-Control": "no-cache",
@@ -80,11 +90,14 @@ export function attachSessionSse(
 	res.write(": connected\n\n")
 
 	// Flush events that arrived before the SSE connection opened
+	let flushed = 0
 	for (const event of session.pendingEvents) {
 		try {
 			res.write(`data: ${JSON.stringify(event)}\n\n`)
+			flushed++
 		} catch {
-			break
+			session.pendingEvents = session.pendingEvents.slice(flushed)
+			return
 		}
 	}
 	session.pendingEvents = []
