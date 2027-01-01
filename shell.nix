@@ -38,7 +38,7 @@ pkgs.mkShell {
     # git clone https://github.com/AOSSIE-Org/Rein .
     npm i
     npm run dist
-    appimage-run ./dist/Rein-1.0.0.AppImage
+    appimage-run "./dist/Rein-$(node -p "require('./package.json').version").AppImage"
     # npm run electron-dev
   '';
 }
