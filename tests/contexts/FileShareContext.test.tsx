@@ -574,4 +574,50 @@ describe("FileShareContext", () => {
 			"Delete failed: File not found",
 		)
 	})
+
+	it("refreshes directoryItems and clears selectedItem on file-deleted SSE when overlay is open", async () => {
+		const fetchMock = vi.fn<typeof fetch>()
+		vi.stubGlobal("fetch", fetchMock)
+
+		const item: DirectoryItem = {
+			name: "gone.txt",
+			path: "/uploads/uuid-1/gone.txt",
+			isDir: false,
+			size: 5,
+			mimeType: "text/plain",
+			modifiedAt: 1000,
+		}
+		fetchMock
+			.mockResolvedValueOnce(makeResponse("/uploads", [item]))
+			.mockResolvedValueOnce(makeResponse("/uploads", []))
+
+		const { result } = renderHook(() => useFileShare(), {
+			wrapper: createWrapper(),
+		})
+
+		await act(async () => {
+			result.current.setOverlayOpen(true)
+			await Promise.resolve()
+		})
+		expect(result.current.directoryItems).toEqual([item])
+
+		act(() => {
+			result.current.setSelectedItem(item)
+		})
+		expect(result.current.selectedItem).toEqual(item)
+
+		const es = MockEventSource.instances.at(-1)
+		expect(es).toBeDefined()
+		await act(async () => {
+			es?.onmessage?.(
+				new MessageEvent("message", {
+					data: JSON.stringify({ type: "file-deleted", fileId: "uuid-1" }),
+				}),
+			)
+			await Promise.resolve()
+		})
+
+		expect(result.current.directoryItems).toEqual([])
+		expect(result.current.selectedItem).toBeNull()
+	})
 })
