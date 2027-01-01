@@ -28,6 +28,7 @@ export class WindowsTouch {
 	private contactIdMap = new Map<number, number>()
 	private freePointerIds: number[] = []
 	private primarySourceId: number | null = null
+	private primaryReleased = false
 	private currentFrameId = 1
 
 	constructor() {
@@ -52,14 +53,14 @@ export class WindowsTouch {
 		}
 	}
 
-	private getOrAllocPointerId(sourceId: number): number {
+	private getOrAllocPointerId(sourceId: number): number | null {
 		const existing = this.contactIdMap.get(sourceId)
 		if (existing !== undefined) return existing
 
 		const id = this.freePointerIds.pop()
 		if (id === undefined) {
 			console.warn("[WindowsTouch] Max contacts reached")
-			throw new Error("Cannot allocate pointer ID: max contacts reached")
+			return null
 		}
 		this.contactIdMap.set(sourceId, id)
 		return id
@@ -68,17 +69,81 @@ export class WindowsTouch {
 	injectTouch(contacts: TouchContact[]): void {
 		if (!this.device || contacts.length === 0) return
 
-		if (this.primarySourceId === null) {
-			const firstDown = contacts.find((c) => c.state === "down")
-			this.primarySourceId = firstDown ? firstDown.id : contacts[0].id
+		const coalesced = new Map<number, TouchContact>()
+		for (const contact of contacts) {
+			if (contact.state === "up") {
+				const existing = coalesced.get(contact.id)
+				if (
+					existing &&
+					(existing.state === "down" ||
+						(existing.state === "move" && !this.contactIdMap.has(contact.id)))
+				) {
+					// Emit pending DOWN (or unmapped MOVE promoted to DOWN) before its UP in separate frames
+					this.injectFrame(coalesced.values())
+					coalesced.clear()
+				}
+				if (!this.contactIdMap.has(contact.id)) {
+					continue
+				}
+				coalesced.set(contact.id, contact)
+				continue
+			}
+
+			const existing = coalesced.get(contact.id)
+			if (existing?.state === "up") {
+				// Flush the release before starting the restarted contact in a new frame
+				this.injectFrame(coalesced.values())
+				coalesced.clear()
+				coalesced.set(contact.id, contact)
+				continue
+			}
+			coalesced.set(
+				contact.id,
+				existing?.state === "down" ? { ...contact, state: "down" } : contact,
+			)
 		}
 
+		if (coalesced.size > 0) {
+			this.injectFrame(coalesced.values())
+		}
+	}
+
+	private injectFrame(contacts: Iterable<TouchContact>): void {
+		if (!this.device) return
+
 		const releasedIds: number[] = []
+		const admitted: Array<{ contact: TouchContact; winId: number }> = []
+		for (const contact of contacts) {
+			if (contact.state === "up") {
+				const winId = this.contactIdMap.get(contact.id)
+				if (winId === undefined) continue
+				releasedIds.push(contact.id)
+				admitted.push({ contact, winId })
+				continue
+			}
+
+			const wasMapped = this.contactIdMap.has(contact.id)
+			const winId = this.getOrAllocPointerId(contact.id)
+			if (winId === null) continue
+			admitted.push({
+				contact: wasMapped ? contact : { ...contact, state: "down" },
+				winId,
+			})
+		}
+
+		if (this.primarySourceId === null && !this.primaryReleased) {
+			const firstDown = admitted.find((entry) => entry.contact.state === "down")
+			const firstActive =
+				firstDown ?? admitted.find((entry) => entry.contact.state !== "up")
+			if (firstActive) {
+				this.primarySourceId = firstActive.contact.id
+			}
+		}
+
 		const frame: Array<{ type: number; touchInfo: Record<string, unknown> }> =
 			[]
 
-		for (const contact of contacts) {
-			const winId = this.getOrAllocPointerId(contact.id)
+		for (const { contact, winId } of admitted) {
 			let flags = POINTER_FLAG_INRANGE | POINTER_FLAG_INCONTACT
 
 			switch (contact.state) {
@@ -90,7 +155,6 @@ export class WindowsTouch {
 					break
 				case "up":
 					flags = (flags | POINTER_FLAG_UP) & ~POINTER_FLAG_INCONTACT
-					releasedIds.push(contact.id)
 					break
 			}
 
@@ -143,6 +207,8 @@ export class WindowsTouch {
 			})
 		}
 
+		if (frame.length === 0) return
+
 		frame.sort(
 			(a, b) =>
 				(a.touchInfo as { pointerInfo: { pointerId: number } }).pointerInfo
@@ -160,6 +226,10 @@ export class WindowsTouch {
 		}
 
 		for (const id of releasedIds) {
+			if (id === this.primarySourceId) {
+				this.primarySourceId = null
+				this.primaryReleased = true
+			}
 			const winId = this.contactIdMap.get(id)
 			if (winId !== undefined) {
 				this.contactIdMap.delete(id)
@@ -171,6 +241,7 @@ export class WindowsTouch {
 
 		if (this.contactIdMap.size === 0) {
 			this.primarySourceId = null
+			this.primaryReleased = false
 		}
 	}
 
@@ -197,6 +268,7 @@ export class WindowsTouch {
 				this.freePointerIds.push(i)
 			}
 			this.primarySourceId = null
+			this.primaryReleased = false
 		}
 	}
 }

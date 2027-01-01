@@ -19,7 +19,7 @@ import {
 } from "lucide-react"
 
 interface ExtraKeysProps {
-	sendKey: (key: string) => void
+	sendKey: (key: string, pos?: "HOLD" | "RELEASE") => void
 	onInputFocus: () => void
 	orientation?: "horizontal" | "vertical"
 }
@@ -204,17 +204,17 @@ export const ExtraKeys: React.FC<ExtraKeysProps> = ({
 	const getBtnClass = (type?: string) => {
 		switch (type) {
 			case "arrow":
-				return "btn-primary"
+				return "bg-(--os-pink) text-(--os-pink-fg)"
 			case "mod":
-				return "btn-secondary font-bold"
+				return "bg-(--os-lavender) text-(--os-lavender-fg) font-semibold"
 			case "fn":
-				return "btn-neutral btn-outline text-xs"
+				return "bg-(--os-surface-2) text-(--os-muted) hover:text-(--os-text) text-xs font-medium"
 			case "media":
-				return "btn-accent"
+				return "bg-(--os-orange) text-(--os-orange-fg)"
 			case "action":
-				return "btn-neutral"
+				return "bg-(--os-surface-2) text-(--os-text)"
 			default:
-				return "btn-neutral"
+				return "bg-(--os-surface-2) text-(--os-text)"
 		}
 	}
 
@@ -230,28 +230,48 @@ export const ExtraKeys: React.FC<ExtraKeysProps> = ({
 			else if (k.key) sendKey(k.key)
 		}
 
+		// Arrow keys hold while pressed so games get a sustained key-down, not a tap.
+		const holdOpts =
+			k.type === "arrow" && k.key
+				? {
+						onHold: () => sendKey(k.key, "HOLD"),
+						onRelease: () => sendKey(k.key, "RELEASE"),
+					}
+				: undefined
+
 		return (
 			<button
 				type="button"
 				key={k.key}
-				className={`btn btn-xs h-10 min-h-0 w-full rounded-md shadow-sm ${getBtnClass(k.type)} flex items-center justify-center p-0`}
-				{...activationHandlers(trigger)}
+				className={`${orientation === "horizontal" ? "h-9 sm:h-10" : "h-10"} w-full rounded-xl ${getBtnClass(k.type)} flex items-center justify-center p-0 text-xs font-semibold hover:brightness-110 active:scale-95 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--os-pink) transition-all duration-100 cursor-pointer`}
+				{...activationHandlers(trigger, holdOpts)}
 				aria-label={k.label || k.key}
 			>
 				{k.icon || k.label || k.key}
 			</button>
 		)
 	}
+	const verticalGroupLabels = [
+		t("extraKeys", "groupMedia"),
+		t("extraKeys", "groupKeys"),
+		t("extraKeys", "groupNavigation"),
+		t("extraKeys", "groupFunction"),
+	]
 	if (orientation === "vertical") {
 		return (
-			<div className="flex flex-col gap-4 w-full">
+			<div className="flex flex-col gap-3.5 w-full">
 				{keyGroupsVertical.map((group, _i) => (
 					<div
 						// biome-ignore lint/suspicious/noArrayIndexKey: vertical key groups are stateless layout wrappers
 						key={_i}
-						className="grid grid-cols-3 gap-1.5 w-full"
+						className="flex flex-col gap-1.5 w-full"
 					>
-						{group.map((k) => renderKey(k))}
+						<span className="text-[10px] font-semibold uppercase tracking-wider text-(--os-muted) px-0.5">
+							{verticalGroupLabels[_i]}
+						</span>
+						<div className="grid grid-cols-3 gap-1.5 w-full">
+							{group.map((k) => renderKey(k))}
+						</div>
 					</div>
 				))}
 			</div>
@@ -259,7 +279,7 @@ export const ExtraKeys: React.FC<ExtraKeysProps> = ({
 	}
 	const keys = keyGroups.flat()
 	return (
-		<div className="grid grid-cols-6 grid-rows-6 gap-1 p-1 w-full bg-base-100">
+		<div className="grid grid-cols-6 grid-rows-6 gap-1 p-1 w-full bg-(--os-panel)">
 			{keys.map((k) => renderKey(k))}
 		</div>
 	)

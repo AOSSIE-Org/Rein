@@ -83,8 +83,14 @@ export class WebRTCManager {
 		remoteAddress: string | undefined,
 		authHeader: string | undefined,
 		queryToken: string | null,
+		initialMediaPaused = false,
 	): Promise<
-		| { ok: true; sessionId: string; offer: RTCSessionDescriptionInit }
+		| {
+				ok: true
+				sessionId: string
+				offer: RTCSessionDescriptionInit
+				supportsMediaPause?: boolean
+		  }
 		| { ok: false; status: number; error: string }
 	> {
 		if (!isAuthorized(remoteAddress, authHeader, queryToken)) {
@@ -198,6 +204,15 @@ export class WebRTCManager {
 					if (dc.readyState === "open") dc.send(pong)
 					return
 				}
+				if (parsed.type === "media" && typeof parsed.paused === "boolean") {
+					if (session && session.mediaPaused !== parsed.paused) {
+						session.mediaPaused = parsed.paused
+						logger.info(
+							`Media ${parsed.paused ? "paused" : "resumed"} for session: ${sessionId}`,
+						)
+					}
+					return
+				}
 				inputHandler.handleMessage(parsed as InputMessage).catch((err) => {
 					logger.error(`Input handler error [${sessionId}]: ${String(err)}`)
 				})
@@ -224,6 +239,7 @@ export class WebRTCManager {
 			sessionSseRes: null,
 			pendingEvents: [],
 			createdAt: Date.now(),
+			mediaPaused: initialMediaPaused === true,
 		}
 		this.clients.set(sessionId, session)
 
@@ -312,7 +328,12 @@ export class WebRTCManager {
 			const offer = await pc.createOffer()
 			await pc.setLocalDescription(offer)
 			logger.info(`Session created, offer sent: ${sessionId}`)
-			return { ok: true, sessionId, offer: offer as RTCSessionDescriptionInit }
+			return {
+				ok: true,
+				sessionId,
+				offer: offer as RTCSessionDescriptionInit,
+				supportsMediaPause: true,
+			}
 		} catch (err) {
 			logger.error(`Failed to create offer [${sessionId}]: ${String(err)}`)
 			if (handshakeTimer) {
