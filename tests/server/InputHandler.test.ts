@@ -361,7 +361,7 @@ describe("InputHandler mouse acceleration", () => {
 		await handler.handleMessage({ type: "move", dx: 10, dy: 0 })
 
 		expect(moveCalls).toHaveLength(2)
-		expect(moveCalls[0].dx).toBeCloseTo(ACCEL_FACTOR * 10 ** 1.04, 6)
+		expect(moveCalls[0].dx).toBeCloseTo(0.96 * 10 ** 1.04, 6)
 		expect(moveCalls[1].dx).toBeCloseTo(ACCEL_FACTOR * 10 ** 1.4, 6)
 		expect(moveCalls[1].dx).toBeGreaterThan(moveCalls[0].dx)
 	})

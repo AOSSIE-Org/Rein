@@ -29,6 +29,42 @@ describe("applyMotion", () => {
 		expect(res).toEqual({ ax: 0.5, ay: 0.5 })
 	})
 
+	it("matches acceleration off exactly at 0% strength", () => {
+		const inputs: Array<[number, number]> = [
+			[0.5, 0.5],
+			[ACCEL_THRESHOLD, 0],
+			[10, -5],
+			[50, 20],
+		]
+		for (const [dx, dy] of inputs) {
+			const off = applyMotion(dx, dy, {
+				...DEFAULT_CONFIG,
+				sensitivity: 1,
+				acceleration: false,
+				accelerationStrength: 0,
+			})
+			const zero = applyMotion(dx, dy, {
+				...DEFAULT_CONFIG,
+				sensitivity: 1,
+				acceleration: true,
+				accelerationStrength: 0,
+			})
+			expect(zero.ax).toBeCloseTo(off.ax, 6)
+			expect(zero.ay).toBeCloseTo(off.ay, 6)
+		}
+	})
+
+	it("blends the slowdown factor smoothly from 1.0 at 0% to 0.8 at 50%", () => {
+		const res = applyMotion(ACCEL_THRESHOLD, 0, {
+			...DEFAULT_CONFIG,
+			sensitivity: 1,
+			acceleration: true,
+			accelerationStrength: 0.25,
+		})
+		expect(res.ax).toBeCloseTo(0.9, 6)
+		expect(res.ay).toBeCloseTo(0, 6)
+	})
+
 	it("scales slow movement at ACCEL_THRESHOLD down to the 0.8x lower limit", () => {
 		const res = applyMotion(ACCEL_THRESHOLD, 0, {
 			...DEFAULT_CONFIG,
@@ -72,7 +108,7 @@ describe("applyMotion", () => {
 		})
 
 		const mag = (p: { ax: number; ay: number }) => Math.hypot(p.ax, p.ay)
-		expect(mag(low)).toBeCloseTo(ACCEL_FACTOR * Math.hypot(10, 10), 6)
+		expect(mag(low)).toBeCloseTo(Math.hypot(10, 10), 6)
 		expect(mag(mid)).toBeGreaterThan(mag(low))
 		expect(mag(high)).toBeGreaterThan(mag(mid))
 	})

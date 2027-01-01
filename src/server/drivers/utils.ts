@@ -4,6 +4,7 @@ import {
 	ACCEL_THRESHOLD,
 	ACCEL_FACTOR,
 	ACCEL_EXPONENT_SCALE,
+	DEFAULT_ACCELERATION_STRENGTH,
 	MIN_ACCELERATION_STRENGTH,
 	MAX_ACCELERATION_STRENGTH,
 } from "../constants.ts"
@@ -25,9 +26,13 @@ export function applyMotion(
 		MAX_ACCELERATION_STRENGTH,
 		Math.max(MIN_ACCELERATION_STRENGTH, config.accelerationStrength),
 	)
+	const factor =
+		strength < DEFAULT_ACCELERATION_STRENGTH
+			? 1 - (1 - ACCEL_FACTOR) * (strength / DEFAULT_ACCELERATION_STRENGTH)
+			: ACCEL_FACTOR
 	const exponent = 1 + strength * ACCEL_EXPONENT_SCALE
-	// ACCEL_FACTOR (0.8) sets the 0.8x lower bound for slow above-threshold moves.
-	const ratio = ACCEL_FACTOR * (mag / ACCEL_THRESHOLD) ** (exponent - 1)
+	// Blend from 1.0 at 0% (matches acceleration off) to ACCEL_FACTOR (0.8) at default strength (50%).
+	const ratio = factor * (mag / ACCEL_THRESHOLD) ** (exponent - 1)
 	return { ax: sdx * ratio, ay: sdy * ratio }
 }
 
