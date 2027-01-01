@@ -1,9 +1,9 @@
 
 # Rein
 
-Rein is a **cross-platform remote desktop tool** with a browser-based client for both **touchscreen** and non-touch devices. The desktop server runs on supported host platforms, while clients connect through a web browser over your local network without installing separate client applications.
+Access and control your Windows or Linux desktop from any compatible browser. Use your phone as a wireless trackpad, keyboard or gamepad, with screen sharing, audio and file transfer over your local network.
 
-Rein provides screen mirroring, mouse and keyboard control, touch gestures, a virtual gamepad, clipboard copy and paste, and file sharing through a browser-based interface.
+No separate client application is needed. Rein also supports touch gestures and clipboard sharing.
 
 ## Showcase :
 
