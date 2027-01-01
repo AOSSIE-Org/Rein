@@ -243,7 +243,7 @@ export const ExtraKeys: React.FC<ExtraKeysProps> = ({
 			<button
 				type="button"
 				key={k.key}
-				className={`h-10 w-full rounded-xl ${getBtnClass(k.type)} flex items-center justify-center p-0 text-xs font-semibold hover:brightness-110 active:scale-95 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--os-pink) transition-all duration-100 cursor-pointer`}
+				className={`${orientation === "horizontal" ? "h-9 sm:h-10" : "h-10"} w-full rounded-xl ${getBtnClass(k.type)} flex items-center justify-center p-0 text-xs font-semibold hover:brightness-110 active:scale-95 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--os-pink) transition-all duration-100 cursor-pointer`}
 				{...activationHandlers(trigger, holdOpts)}
 				aria-label={k.label || k.key}
 			>
@@ -279,7 +279,7 @@ export const ExtraKeys: React.FC<ExtraKeysProps> = ({
 	}
 	const keys = keyGroups.flat()
 	return (
-		<div className="grid grid-cols-6 grid-rows-6 gap-1.5 p-1.5 w-full bg-(--os-panel)">
+		<div className="grid grid-cols-6 grid-rows-6 gap-1 p-1 w-full bg-(--os-panel)">
 			{keys.map((k) => renderKey(k))}
 		</div>
 	)
