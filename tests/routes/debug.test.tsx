@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, render } from "@testing-library/react"
+import { act, cleanup, fireEvent, render } from "@testing-library/react"
 import type React from "react"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { DebugProvider } from "@/contexts/DebugContext"
@@ -92,5 +92,72 @@ describe("DebugScreen auth", () => {
 		unmount()
 
 		expect(sse?.close).toHaveBeenCalledTimes(1)
+	})
+})
+
+describe("DebugScreen throughput", () => {
+	beforeEach(() => {
+		vi.useFakeTimers()
+	})
+	afterEach(() => {
+		vi.useRealTimers()
+	})
+
+	async function advance(ms: number) {
+		await act(async () => {
+			await vi.advanceTimersByTimeAsync(ms)
+		})
+	}
+
+	async function setupSessions() {
+		const sessions = ["device-A", "device-B"].map((id, i) => ({
+			id,
+			createdAt: Date.now(),
+			state: "connected",
+			hasSseConnection: true,
+			hasInputConnection: true,
+			bytesRecv: (i + 1) * 1024,
+			bytesSent: (i + 1) * 10 * 1024 * 1024,
+		}))
+		fetchMock.mockResolvedValue({
+			ok: true,
+			json: async () => ({
+				hostStatus: "running",
+				sessionCount: sessions.length,
+				inputConnectionCount: sessions.length,
+				sessions: sessions.map((session) => ({ ...session })),
+				latencyMs: 10,
+			}),
+		})
+		const page = renderPage()
+		await advance(0)
+		// Switch halfway between polls so the next response precedes the chart tick.
+		await advance(500)
+		return { page, sessions }
+	}
+
+	it("keeps idle rates and peaks at zero across session changes and deselection", async () => {
+		const { page } = await setupSessions()
+		for (const id of ["device-A", "device-B", "device-B"]) {
+			fireEvent.click(page.getByTitle(id))
+			await advance(1000)
+			expect(page.getAllByText("0 KB/s")).toHaveLength(2)
+			expect(page.getAllByText("peak 0.0 KB/s")).toHaveLength(2)
+		}
+	})
+
+	it("counts new traffic during the first interval after selection", async () => {
+		const { page, sessions } = await setupSessions()
+		fireEvent.click(page.getByTitle("device-A"))
+		sessions[0].bytesRecv += 2048
+		sessions[0].bytesSent += 4096
+		sessions[1].bytesSent += 8192
+		await advance(500)
+		await advance(500)
+		expect(page.getByText("2 KB/s")).toBeTruthy()
+		expect(page.getByText("4 KB/s")).toBeTruthy()
+		await advance(1000)
+		expect(page.getAllByText("0 KB/s")).toHaveLength(2)
+		expect(page.getByText("peak 4.0 KB/s")).toBeTruthy()
 	})
 })

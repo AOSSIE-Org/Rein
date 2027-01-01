@@ -132,32 +132,36 @@ function DebugScreen() {
 	const [telemetryHistory, setTelemetryHistory] = useState<TelemetryPoint[]>(
 		() => [{ t: nowLabel(), recvKBps: 0, sentKBps: 0, latencyMs: 0 }],
 	)
-	const prevBytesRef = useRef({ recv: 0, sent: 0 })
-	// biome-ignore lint/correctness/useExhaustiveDependencies: selectedSessionId is a change-trigger, not read inside — intentional reset-on-change pattern
-	useEffect(() => {
-		prevBytesRef.current = { recv: 0, sent: 0 }
-		setTelemetryHistory([
-			{ t: nowLabel(), recvKBps: 0, sentKBps: 0, latencyMs: 0 },
-		])
-	}, [selectedSessionId])
 	const serverStateRef = useRef(serverState)
 	useEffect(() => {
 		serverStateRef.current = serverState
 	}, [serverState])
 
 	useEffect(() => {
+		const readTotals = (sessions: SessionInfo[]) => {
+			const src = selectedSessionId
+				? sessions.filter((s) => s.id === selectedSessionId)
+				: sessions
+			if (!src.length) return null
+			return {
+				recv: src.reduce((sum, s) => sum + (s.bytesRecv ?? 0), 0),
+				sent: src.reduce((sum, s) => sum + (s.bytesSent ?? 0), 0),
+			}
+		}
+
+		// Start each view at its current counters so historical bytes never become a rate.
+		let previous = readTotals(serverStateRef.current.sessions)
+		setTelemetryHistory([
+			{ t: nowLabel(), recvKBps: 0, sentKBps: 0, latencyMs: 0 },
+		])
 		const id = setInterval(() => {
 			const current = serverStateRef.current
-			const src = selectedSessionId
-				? current.sessions.filter((s) => s.id === selectedSessionId)
-				: current.sessions
-			const totalRecv = src.reduce((sum, s) => sum + (s.bytesRecv ?? 0), 0)
-			const totalSent = src.reduce((sum, s) => sum + (s.bytesSent ?? 0), 0)
+			const totals = readTotals(current.sessions)
 			const deltaRecv =
-				Math.max(0, totalRecv - prevBytesRef.current.recv) / 1024
+				totals && previous ? Math.max(0, totals.recv - previous.recv) / 1024 : 0
 			const deltaSent =
-				Math.max(0, totalSent - prevBytesRef.current.sent) / 1024
-			prevBytesRef.current = { recv: totalRecv, sent: totalSent }
+				totals && previous ? Math.max(0, totals.sent - previous.sent) / 1024 : 0
+			previous = totals
 
 			setTelemetryHistory((prev) => {
 				const next = [
