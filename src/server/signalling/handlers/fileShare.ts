@@ -5,6 +5,7 @@ import path from "node:path"
 import { json, parseRequestUrl, requireAuth } from "../utils.ts"
 import logger from "../../../utils/logger.ts"
 import { getUploadDir } from "../../../utils/configHelper.ts"
+import { isLoopbackAddress } from "../../../utils/net.ts"
 
 // ---------------------------------------------------------------------------
 // In-memory file store & directory browser types
@@ -396,12 +397,26 @@ function receiveUpload(
 				.subarray(headerStart, headerEnd)
 				.toString("binary")
 			const nameMatch = headerBlock.match(/filename="([^"]+)"/)
-			const name = nameMatch ? nameMatch[1] : "file"
+			// headerBlock holds one character per byte; browsers send the name as
+			// raw UTF-8 bytes, so decode it as UTF-8 (fixes "rÃ©sumÃ©.pdf").
+			const name = nameMatch
+				? Buffer.from(nameMatch[1], "binary").toString("utf8")
+				: "file"
 			const ctMatch = headerBlock.match(/Content-Type:\s*([^\r\n]+)/i)
 			const mimeType = ctMatch ? ctMatch[1].trim() : "application/octet-stream"
 
 			// Normalize Windows slashes and extract safe basename
-			const safeName = path.basename(name.replace(/\\/g, "/"))
+			let normalizedName = name.replace(/\\/g, "/")
+			if (process.platform === "win32") {
+				// Windows can't store these; it saves "10:30.txt" as an empty file "10".
+				normalizedName = normalizedName.replace(/[<>:"|?*]/g, "_")
+			}
+			let safeName = path.basename(normalizedName)
+			if (process.platform === "win32") {
+				// Windows programs can't open names that end in a dot or space.
+				// The lookbehind keeps this fast for names with long runs of dots.
+				safeName = safeName.replace(/(?<![. ])[. ]+$/, "")
+			}
 			if (
 				!safeName ||
 				safeName === "." ||
@@ -470,6 +485,31 @@ function receiveUpload(
 // ---------------------------------------------------------------------------
 // Public route handlers
 // ---------------------------------------------------------------------------
+
+/**
+ * True for any 127.0.0.0/8 address (also in ::ffff: mapped form) and ::1.
+ */
+function isLoopbackUploader(remoteAddress?: string | null): boolean {
+	if (!remoteAddress) return false
+	if (isLoopbackAddress(remoteAddress)) return true
+	const ipv4 = remoteAddress.startsWith("::ffff:")
+		? remoteAddress.slice("::ffff:".length)
+		: remoteAddress
+	const parts = ipv4.split(".")
+	if (parts.length !== 4) return false
+	if (parts.some((p) => !/^\d{1,3}$/.test(p) || Number(p) > 255)) return false
+	return parts[0] === "127"
+}
+
+/**
+ * Label for whoever sent an upload: the host itself when the request came
+ * from loopback, otherwise the remote client.
+ */
+export function uploaderLabel(
+	remoteAddress?: string | null,
+): "host" | "remote" {
+	return isLoopbackUploader(remoteAddress) ? "host" : "remote"
+}
 
 /** POST /api/files/upload  — upload a file to host upload folder & broadcast notification */
 export async function handleFileUpload(
@@ -738,6 +778,26 @@ export function handleFileDelete(
 	}
 }
 
+const notifyClientCleanups = new WeakMap<ServerResponse, () => void>()
+
+export function closeFileShareEventClients(): void {
+	for (const res of [...notifyClients]) {
+		const cleanup = notifyClientCleanups.get(res)
+		if (cleanup) {
+			cleanup()
+		} else {
+			notifyClients.delete(res)
+		}
+		if (!res.writableEnded) {
+			try {
+				res.end()
+			} catch {
+				/* client gone already */
+			}
+		}
+	}
+}
+
 /** GET /api/files/events  — SSE stream for file share notifications */
 export function handleFileEvents(
 	req: IncomingMessage,
@@ -778,15 +838,16 @@ export function handleFileEvents(
 		try {
 			res.write(": keep-alive\n\n")
 		} catch {
-			clearInterval(keepAlive)
-			notifyClients.delete(res)
+			cleanup()
 		}
 	}, 15_000)
 
 	const cleanup = () => {
 		clearInterval(keepAlive)
 		notifyClients.delete(res)
+		notifyClientCleanups.delete(res)
 	}
+	notifyClientCleanups.set(res, cleanup)
 	res.on("close", cleanup)
 	res.on("error", cleanup)
 }
