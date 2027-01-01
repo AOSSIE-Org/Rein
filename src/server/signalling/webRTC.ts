@@ -96,6 +96,8 @@ export class WebRTCManager {
 		const pc = new RTCPeerConnection({
 			iceServers: [{ urls: "stun:stun.l.google.com:19302" }],
 			icePortRange: [ICE_PORT_MIN, ICE_PORT_MAX],
+			// Without this, werift leaks the unused audio/data sockets on close.
+			bundlePolicy: "max-bundle",
 			codecs: {
 				video: [
 					new RTCRtpCodecParameters({
