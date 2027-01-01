@@ -7,6 +7,7 @@ import {
 	Copy,
 	ClipboardPaste,
 	Keyboard,
+	Presentation,
 	X,
 } from "lucide-react"
 import { t } from "@/utils/i18n"
@@ -26,6 +27,8 @@ interface ControlBarProps {
 	keyboardOpen: boolean
 	extraKeysVisible: boolean
 	onExtraKeysToggle: () => void
+	presentationMode?: boolean
+	onTogglePresentation?: () => void
 	orientation?: "horizontal" | "vertical"
 }
 
@@ -40,6 +43,8 @@ export const ControlBar: React.FC<ControlBarProps> = ({
 	onKeyboardToggle,
 	onModifierToggle,
 	buffer,
+	presentationMode = false,
+	onTogglePresentation,
 	orientation = "horizontal",
 }) => {
 	const getModifierLabel = () => {
@@ -120,6 +125,22 @@ export const ControlBar: React.FC<ControlBarProps> = ({
 				>
 					<Keyboard size={20} />
 				</button>
+
+				{onTogglePresentation && (
+					<button
+						type="button"
+						className={`flex-1 flex items-center justify-center h-10.5 rounded-xl transition-all duration-150 active:scale-95 ${
+							presentationMode
+								? "bg-(--os-pink) text-(--os-pink-fg)"
+								: "bg-(--os-btn) text-(--os-text) hover:brightness-110"
+						}`}
+						{...activationHandlers(onTogglePresentation)}
+						aria-label={t("controlBar", "presentationMode")}
+						aria-pressed={presentationMode}
+					>
+						<Presentation size={19} />
+					</button>
+				)}
 
 				{/* Modifier button keeps its fixed width in horizontal mode */}
 				<button
@@ -236,6 +257,25 @@ export const ControlBar: React.FC<ControlBarProps> = ({
 						<span className="text-xs font-bold tracking-wide">{modLabel}</span>
 					)}
 				</button>
+
+				{onTogglePresentation && (
+					<button
+						type="button"
+						className={`col-span-3 h-10 w-full rounded-xl flex items-center justify-center gap-1.5 p-0 active:scale-95 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--os-pink) transition-all duration-100 cursor-pointer ${
+							presentationMode
+								? "bg-(--os-pink) text-(--os-pink-fg)"
+								: "bg-(--os-surface-2) hover:brightness-110 text-(--os-text)"
+						}`}
+						{...activationHandlers(onTogglePresentation)}
+						aria-label={t("controlBar", "presentationMode")}
+						aria-pressed={presentationMode}
+					>
+						<Presentation size={16} />
+						<span className="text-xs font-bold tracking-wide">
+							{t("controlBar", "presentationMode")}
+						</span>
+					</button>
+				)}
 			</div>
 		</div>
 	)

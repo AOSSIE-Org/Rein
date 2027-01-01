@@ -1,5 +1,5 @@
 import { getLocalStorageItem } from "@/utils/safeLocalStorage"
-import { useEffect, useRef, useState } from "react"
+import { useCallback, useEffect, useRef, useState } from "react"
 
 interface TrackedTouch {
 	identifier: number
@@ -32,6 +32,8 @@ export const useTrackpadGesture = (
 		() => getLocalStorageItem("rein_mouse_mode") === "true",
 	)
 	// Refs for tracking state (avoids re-renders during rapid movement)
+	const sendRef = useRef(send)
+	sendRef.current = send
 	const ongoingTouches = useRef<Map<number, TrackedTouch>>(new Map())
 	const moved = useRef(false)
 	const startTimeStamp = useRef(0)
@@ -320,6 +322,30 @@ export const useTrackpadGesture = (
 		}
 	}
 
+	const cancelGesture = useCallback(() => {
+		ongoingTouches.current.clear()
+		moved.current = false
+		releasedCount.current = 0
+		lastPinchDist.current = null
+		pinching.current = false
+
+		// Release the left button even when cancelled during the post-tap drag
+		// timeout, because press:true was already sent to the host.
+		const hadPendingDragTimeout = draggingTimeout.current !== null
+		if (draggingTimeout.current) {
+			clearTimeout(draggingTimeout.current)
+			draggingTimeout.current = null
+		}
+
+		const wasDragging = dragging.current
+		dragging.current = false
+
+		setIsTracking(false)
+		if (wasDragging || hadPendingDragTimeout) {
+			sendRef.current({ type: "click", button: "left", press: false })
+		}
+	}, [])
+
 	const handleTouchCancel = (e: React.TouchEvent) => {
 		const touches = e.changedTouches
 
@@ -330,28 +356,14 @@ export const useTrackpadGesture = (
 
 		// If no touches remain, fully reset the gesture state
 		if (ongoingTouches.current.size === 0) {
-			setIsTracking(false)
-			moved.current = false
-			releasedCount.current = 0
-			lastPinchDist.current = null
-			pinching.current = false
-
-			if (dragging.current) {
-				dragging.current = false
-				send({ type: "click", button: "left", press: false })
-			}
-
-			if (draggingTimeout.current) {
-				clearTimeout(draggingTimeout.current)
-				draggingTimeout.current = null
-			}
+			cancelGesture()
 		} else if (ongoingTouches.current.size < 2) {
 			lastPinchDist.current = null
 			pinching.current = false
 		}
 	}
 
-	// Cleanup: clear any pending drag timeout on unmount
+	// Cleanup: release any active drag or pending drag timeout on unmount
 	useEffect(() => {
 		const onStorage = (e: StorageEvent) => {
 			if (e.key === "rein_mouse_mode") {
@@ -361,15 +373,13 @@ export const useTrackpadGesture = (
 		window.addEventListener("storage", onStorage)
 		return () => {
 			window.removeEventListener("storage", onStorage)
-			if (draggingTimeout.current) {
-				clearTimeout(draggingTimeout.current)
-				draggingTimeout.current = null
-			}
+			cancelGesture()
 		}
-	}, [])
+	}, [cancelGesture])
 
 	return {
 		isTracking,
+		cancelGesture,
 		handlers: {
 			onTouchStart: handleTouchStart,
 			onTouchMove: handleTouchMove,
