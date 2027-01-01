@@ -207,7 +207,11 @@ function parseMultipart(
 
 				// Extract filename from Content-Disposition
 				const nameMatch = headerBlock.match(/filename="([^"]+)"/)
-				const name = nameMatch ? nameMatch[1] : "file"
+				// bodyStr holds one character per byte; browsers send the name as
+				// raw UTF-8 bytes, so decode it as UTF-8 (fixes "rÃ©sumÃ©.pdf").
+				const name = nameMatch
+					? Buffer.from(nameMatch[1], "binary").toString("utf8")
+					: "file"
 
 				// Extract Content-Type
 				const ctMatch = headerBlock.match(/Content-Type:\s*([^\r\n]+)/i)
@@ -273,8 +277,17 @@ export async function handleFileUpload(
 
 		const uploadDir = getUploadDir()
 		// Normalize Windows slashes and extract safe basename
-		const normalizedName = name.replace(/\\/g, "/")
-		const safeName = path.basename(normalizedName)
+		let normalizedName = name.replace(/\\/g, "/")
+		if (process.platform === "win32") {
+			// Windows can't store these; it saves "10:30.txt" as an empty file "10".
+			normalizedName = normalizedName.replace(/[<>:"|?*]/g, "_")
+		}
+		let safeName = path.basename(normalizedName)
+		if (process.platform === "win32") {
+			// Windows programs can't open names that end in a dot or space.
+			// The lookbehind keeps this fast for names with long runs of dots.
+			safeName = safeName.replace(/(?<![. ])[. ]+$/, "")
+		}
 		if (!safeName || safeName === "." || safeName === "..") {
 			json(res, 400, { ok: false, error: "Invalid file name" })
 			return
@@ -538,6 +551,26 @@ export function handleFileDelete(
 	}
 }
 
+const notifyClientCleanups = new WeakMap<ServerResponse, () => void>()
+
+export function closeFileShareEventClients(): void {
+	for (const res of [...notifyClients]) {
+		const cleanup = notifyClientCleanups.get(res)
+		if (cleanup) {
+			cleanup()
+		} else {
+			notifyClients.delete(res)
+		}
+		if (!res.writableEnded) {
+			try {
+				res.end()
+			} catch {
+				/* client gone already */
+			}
+		}
+	}
+}
+
 /** GET /api/files/events  — SSE stream for file share notifications */
 export function handleFileEvents(
 	req: IncomingMessage,
@@ -578,15 +611,16 @@ export function handleFileEvents(
 		try {
 			res.write(": keep-alive\n\n")
 		} catch {
-			clearInterval(keepAlive)
-			notifyClients.delete(res)
+			cleanup()
 		}
 	}, 15_000)
 
 	const cleanup = () => {
 		clearInterval(keepAlive)
 		notifyClients.delete(res)
+		notifyClientCleanups.delete(res)
 	}
+	notifyClientCleanups.set(res, cleanup)
 	res.on("close", cleanup)
 	res.on("error", cleanup)
 }
