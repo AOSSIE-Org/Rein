@@ -53,6 +53,7 @@ describe("logger", () => {
 		expect(fileTransports).toHaveLength(1)
 
 		const [transport] = fileTransports
+		expect(mod.default.transports).toEqual([transport])
 		expect(transport.maxsize).toBe(mod.LOG_FILE_MAX_SIZE)
 		expect(transport.maxFiles).toBe(mod.LOG_FILE_MAX_FILES)
 		expect(transport.tailable).toBe(true)
