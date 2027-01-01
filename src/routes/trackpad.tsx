@@ -162,6 +162,8 @@ function TrackpadPage() {
 		reconnect,
 		activeSessionId,
 		mediaPauseSupported,
+		retryAttempt,
+		nextRetryAt,
 	} = useWebRtcStream({
 		token,
 		mediaPaused: presentationMode,
@@ -576,6 +578,9 @@ function TrackpadPage() {
 									showLockHint={showLockHint}
 									paused={mirrorPaused}
 									muted={audioMuted}
+									retryAttempt={retryAttempt}
+									nextRetryAt={nextRetryAt}
+									onRetryNow={reconnect}
 								/>
 								{scrollMode && (
 									<div className="absolute top-4 right-4 z-40 px-3 py-1 rounded-full bg-(--os-pink) text-(--os-pink-fg) text-xs font-semibold tracking-wide pointer-events-none select-none">

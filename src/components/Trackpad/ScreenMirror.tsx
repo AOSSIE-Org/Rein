@@ -2,7 +2,7 @@
 
 import type React from "react"
 import { useEffect, useRef, useState } from "react"
-import { Lock, Maximize, Minimize } from "lucide-react"
+import { Lock, Maximize, Minimize, RefreshCw } from "lucide-react"
 import { MirrorStatusOverlay } from "./MirrorStatusOverlay"
 
 import { t } from "../../utils/i18n"
@@ -32,7 +32,12 @@ interface ScreenMirrorProps {
 	disableFullscreen?: boolean
 	paused?: boolean
 	muted?: boolean
+	retryAttempt?: number
+	nextRetryAt?: number | null
+	onRetryNow?: () => void
 }
+
+const RETRY_FEEDBACK_MS = 450
 
 const TEXTS = {
 	get AUTOMATIC() {
@@ -55,11 +60,73 @@ export const ScreenMirror = ({
 	disableFullscreen = false,
 	paused = false,
 	muted: audioMuted = false,
+	retryAttempt = 0,
+	nextRetryAt = null,
+	onRetryNow,
 }: ScreenMirrorProps) => {
 	const videoElementRef = useRef<HTMLVideoElement | null>(null)
 	const [isFullscreen, setIsFullscreen] = useState(false)
+	const [, setTick] = useState(0)
+	const [isRetryingNow, setIsRetryingNow] = useState(false)
+	const [manualRetryPending, setManualRetryPending] = useState(false)
+	const retryFeedbackTimerRef = useRef<ReturnType<typeof setTimeout> | null>(
+		null,
+	)
+	const prevRetryAttemptRef = useRef<number>(retryAttempt)
 	const pointerTypeRef = useRef<string>("mouse")
 	const pausedRef = useRef(paused)
+
+	useEffect(() => {
+		if (!nextRetryAt) return
+		const id = setInterval(() => setTick((n) => n + 1), 250)
+		return () => clearInterval(id)
+	}, [nextRetryAt])
+
+	useEffect(() => {
+		const prevRetryAttempt = prevRetryAttemptRef.current
+		prevRetryAttemptRef.current = retryAttempt
+
+		if (
+			manualRetryPending &&
+			(trackActive ||
+				!connecting ||
+				(prevRetryAttempt === 0 && retryAttempt > 0))
+		) {
+			setManualRetryPending(false)
+		}
+	}, [connecting, manualRetryPending, retryAttempt, trackActive])
+
+	useEffect(() => {
+		return () => {
+			if (retryFeedbackTimerRef.current) {
+				clearTimeout(retryFeedbackTimerRef.current)
+			}
+		}
+	}, [])
+
+	// Compute from Date.now() on render so attempt changes never flash a stale countdown.
+	const retryInSeconds = nextRetryAt
+		? Math.max(0, Math.ceil((nextRetryAt - Date.now()) / 1000))
+		: 0
+	const showRetryStatus =
+		retryAttempt > 0 || isRetryingNow || manualRetryPending
+	const isReconnecting =
+		isRetryingNow || manualRetryPending || !nextRetryAt || retryInSeconds <= 0
+
+	const handleRetryNow = (e: React.MouseEvent) => {
+		e.stopPropagation()
+		if (!onRetryNow || isRetryingNow) return
+		setIsRetryingNow(true)
+		setManualRetryPending(true)
+		if (retryFeedbackTimerRef.current) {
+			clearTimeout(retryFeedbackTimerRef.current)
+		}
+		retryFeedbackTimerRef.current = setTimeout(() => {
+			retryFeedbackTimerRef.current = null
+			setIsRetryingNow(false)
+		}, RETRY_FEEDBACK_MS)
+		onRetryNow()
+	}
 
 	useEffect(() => {
 		pausedRef.current = paused
@@ -260,7 +327,41 @@ export const ScreenMirror = ({
 					variant="loading"
 					heading={getWaitingText()}
 					subtext={getSubText()}
-				/>
+				>
+					{showRetryStatus && (
+						// Keep the button above the z-10 gesture overlay so taps reach it.
+						<div className="relative z-20 pointer-events-auto flex flex-col items-center gap-2.5 mt-1">
+							{onRetryNow && (
+								<button
+									type="button"
+									disabled={isReconnecting}
+									className="inline-flex items-center justify-center gap-1.5 h-8 px-3 rounded-xl bg-(--os-pink) text-(--os-pink-fg) text-xs font-semibold hover:brightness-105 active:scale-95 transition-all duration-150 disabled:opacity-80 disabled:cursor-not-allowed cursor-pointer"
+									onPointerDown={(e) => e.stopPropagation()}
+									onTouchStart={(e) => e.stopPropagation()}
+									onKeyDown={(e) => e.stopPropagation()}
+									onClick={handleRetryNow}
+								>
+									<RefreshCw
+										size={14}
+										className={
+											isReconnecting ? "motion-safe:animate-spin" : undefined
+										}
+									/>
+									{t("screenMirror", "retryNow")}
+								</button>
+							)}
+							<p
+								className="min-h-5 min-w-[14ch] text-center text-sm text-(--os-pink) font-medium tabular-nums"
+								aria-live="polite"
+							>
+								{!isReconnecting &&
+									t("screenMirror", "retryCountdown", {
+										seconds: retryInSeconds,
+									})}
+							</p>
+						</div>
+					)}
+				</MirrorStatusOverlay>
 			)}
 			{paused && trackActive && (
 				<MirrorStatusOverlay
