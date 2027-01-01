@@ -25,20 +25,17 @@ export interface RtpClientSession {
 		ClientSession["audioTrack"],
 		"writeRtp" | "notifySourceChanged"
 	>
-	wantsMedia: boolean
 	bytesSent: number
+	mediaPaused?: boolean
 }
 
 /**
  * Verifies whether a client session is actively ready to receive and process RTP media packets.
  *
- * Excludes sessions that have hidden the mirror.
  * Excludes sessions before DTLS/SRTP handshake completion ('new', 'connecting') and terminal states ('failed', 'closed').
  * Accurately handles Werift's ICE reconnection semantics where iceConnectionState recovers to 'connected'/'completed'.
  */
 export function isClientReadyForMedia(client: RtpClientSession): boolean {
-	if (!client.wantsMedia) return false
-
 	const connectionState = client.pc?.connectionState
 	const iceConnectionState = client.pc?.iceConnectionState
 
@@ -53,12 +50,17 @@ export function isClientReadyForMedia(client: RtpClientSession): boolean {
 export class UdpSocketManager {
 	private videoSocket: dgram.Socket | null = null
 	private audioSocket: dgram.Socket | null = null
+	private videoListening = false
+	private audioListening = false
 	private isBound = false
 	private hasError = false
 	private isShutdown = false
+	private shutdownGeneration = 0
 	private rebindTimer: NodeJS.Timeout | null = null
 	private rebindBackoffMs = 500
 	private readonly maxBackoffMs = 10_000
+	private setupPromise: { promise: Promise<void>; startGen: number } | null =
+		null
 
 	constructor(private readonly clients: ReadonlyMap<string, RtpClientSession>) {
 		this.setup()
@@ -70,6 +72,10 @@ export class UdpSocketManager {
 
 	public async shutdown(): Promise<void> {
 		this.isShutdown = true
+		this.shutdownGeneration++
+		this.videoListening = false
+		this.audioListening = false
+		this.isBound = false
 		if (this.rebindTimer) {
 			clearTimeout(this.rebindTimer)
 			this.rebindTimer = null
@@ -86,28 +92,46 @@ export class UdpSocketManager {
 	// Private
 	// -------------------------------------------------------------------------
 
-	private async setup(): Promise<void> {
-		if (this.isShutdown) return
-
-		if (this.rebindTimer) {
-			clearTimeout(this.rebindTimer)
-			this.rebindTimer = null
+	private setup(): Promise<void> {
+		if (this.setupPromise) {
+			const { promise, startGen } = this.setupPromise
+			return promise.then(() => {
+				// Do not reuse a setup run invalidated by shutdown() before or after its body completed
+				if (this.shutdownGeneration !== startGen && !this.isShutdown) {
+					return this.setup()
+				}
+			})
 		}
+		const startGen = this.shutdownGeneration
+		const run = (async () => {
+			if (this.isShutdown || this.shutdownGeneration !== startGen) return
 
-		await this.closeSockets()
-		if (this.isShutdown) return
+			if (this.rebindTimer) {
+				clearTimeout(this.rebindTimer)
+				this.rebindTimer = null
+			}
 
-		try {
-			this.videoSocket = this.createRtpSocket(RTP_PORT, "video")
-			this.audioSocket = this.createRtpSocket(RTP_PORT_AUDIO, "audio")
+			this.videoListening = false
+			this.audioListening = false
+			this.isBound = false
 
-			this.isBound = true
-			this.hasError = false
-			this.rebindBackoffMs = 500
-		} catch (err) {
-			logger.error(`Failed to create/bind UDP sockets: ${String(err)}`)
-			this.onFailure()
-		}
+			await this.closeSockets()
+			if (this.isShutdown || this.shutdownGeneration !== startGen) return
+
+			try {
+				this.createRtpSocket(RTP_PORT, "video")
+				this.createRtpSocket(RTP_PORT_AUDIO, "audio")
+			} catch (err) {
+				logger.error(`Failed to create/bind UDP sockets: ${String(err)}`)
+				this.onFailure()
+			}
+		})().finally(() => {
+			if (this.setupPromise?.promise === run) {
+				this.setupPromise = null
+			}
+		})
+		this.setupPromise = { promise: run, startGen }
+		return run
 	}
 
 	private static readonly RCVBUF_VIDEO = 4 * 1024 * 1024
@@ -141,6 +165,11 @@ export class UdpSocketManager {
 		})
 
 		const isVideo = trackKind === "video"
+		if (isVideo) {
+			this.videoSocket = socket
+		} else {
+			this.audioSocket = socket
+		}
 		let lastSsrc: number | null = null
 
 		socket.on("message", (msg) => {
@@ -160,7 +189,7 @@ export class UdpSocketManager {
 			}
 
 			for (const client of this.clients.values()) {
-				if (!isClientReadyForMedia(client)) {
+				if (!isClientReadyForMedia(client) || client.mediaPaused) {
 					continue
 				}
 
@@ -178,6 +207,20 @@ export class UdpSocketManager {
 			// unref so the socket does not prevent the process from exiting cleanly,
 			// which ensures the OS port is released promptly on restart.
 			socket.unref()
+			if (this.isShutdown) return
+			const activeSocket = isVideo ? this.videoSocket : this.audioSocket
+			if (socket !== activeSocket) return
+
+			if (isVideo) {
+				this.videoListening = true
+			} else {
+				this.audioListening = true
+			}
+			if (this.videoListening && this.audioListening) {
+				this.isBound = true
+				this.hasError = false
+				this.rebindBackoffMs = 500
+			}
 			logger.info(
 				`UDP socket listening for ${trackKind} RTP packets on ${RTP_HOST}:${port}`,
 			)
@@ -188,6 +231,8 @@ export class UdpSocketManager {
 
 	private onFailure(): void {
 		if (this.isShutdown) return
+		this.videoListening = false
+		this.audioListening = false
 		this.isBound = false
 		this.hasError = true
 		// Close sockets first; rebind timer fires after the close completes
@@ -203,6 +248,7 @@ export class UdpSocketManager {
 						this.setup()
 					}
 				}, delay)
+				this.rebindTimer.unref?.()
 
 				this.rebindBackoffMs = Math.min(
 					this.rebindBackoffMs * 2,

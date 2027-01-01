@@ -31,35 +31,35 @@ export function handleOffer(
 	const remoteAddr = req.socket.remoteAddress
 	const authHeader = req.headers.authorization
 	const queryToken = url.searchParams.get("token")
-	const wm = deps.webrtcManager
 
-	parseJsonBody<{ wantsMedia?: unknown }>(req)
-		.then(
-			async (body) => {
-				// Only an explicit false opts out, so an older open tab still gets video.
-				const wantsMedia = body.wantsMedia !== false
-				const result = await wm.handleOffer(
-					remoteAddr,
-					authHeader,
-					queryToken,
-					wantsMedia,
-				)
-				if (!result.ok) {
-					json(res, result.status, { error: result.error })
-				} else {
-					json(res, 200, {
-						sessionId: result.sessionId,
-						offer: result.offer,
-					})
-				}
-			},
-			(err) => {
-				if (respondIfPayloadTooLarge(res, err)) return
-				logger.error(`/api/rtc/offer body error: ${String(err)}`)
-				json(res, 400, { error: "Invalid request body" })
-			},
+	const wm = deps.webrtcManager
+	const hasBody =
+		req.headers["transfer-encoding"] !== undefined ||
+		(req.headers["content-length"] !== undefined &&
+			req.headers["content-length"] !== "0")
+	const bodyPromise = hasBody
+		? parseJsonBody<{ mediaPaused?: unknown }>(req)
+		: Promise.resolve<{ mediaPaused?: unknown }>({})
+
+	bodyPromise
+		.then((body) =>
+			body.mediaPaused === true
+				? wm.handleOffer(remoteAddr, authHeader, queryToken, true)
+				: wm.handleOffer(remoteAddr, authHeader, queryToken),
 		)
+		.then((result) => {
+			if (!result.ok) {
+				json(res, result.status, { error: result.error })
+			} else {
+				json(res, 200, {
+					sessionId: result.sessionId,
+					offer: result.offer,
+					...(result.supportsMediaPause ? { supportsMediaPause: true } : {}),
+				})
+			}
+		})
 		.catch((err) => {
+			if (respondIfPayloadTooLarge(res, err)) return
 			logger.error(`/api/rtc/offer error: ${String(err)}`)
 			json(res, 500, { error: "Internal server error" })
 		})

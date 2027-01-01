@@ -62,7 +62,7 @@ export class WebRTCManager {
 
 	public hasMediaDemand(): boolean {
 		for (const session of this.clients.values()) {
-			if (session.wantsMedia) return true
+			if (!session.mediaPaused) return true
 		}
 		return false
 	}
@@ -70,7 +70,7 @@ export class WebRTCManager {
 	/** Clients drop their session on an error, so input-only ones are skipped. */
 	public broadcastCaptureError(errorType: string, message: string): void {
 		for (const session of this.clients.values()) {
-			if (!session.wantsMedia) continue
+			if (session.mediaPaused) continue
 			pushSessionEvent(this.clients, session.sessionId, {
 				type: "error",
 				errorType,
@@ -97,9 +97,14 @@ export class WebRTCManager {
 		remoteAddress: string | undefined,
 		authHeader: string | undefined,
 		queryToken: string | null,
-		wantsMedia = true,
+		initialMediaPaused = false,
 	): Promise<
-		| { ok: true; sessionId: string; offer: RTCSessionDescriptionInit }
+		| {
+				ok: true
+				sessionId: string
+				offer: RTCSessionDescriptionInit
+				supportsMediaPause?: boolean
+		  }
 		| { ok: false; status: number; error: string }
 	> {
 		if (!isAuthorized(remoteAddress, authHeader, queryToken)) {
@@ -148,7 +153,9 @@ export class WebRTCManager {
 
 		if (this.getHostDiagnostics) {
 			const diag = this.getHostDiagnostics()
-			const captureError = wantsMedia ? this.getCaptureError(diag) : null
+			const captureError = initialMediaPaused
+				? null
+				: this.getCaptureError(diag)
 			if (captureError) preInitErrors.push(captureError)
 			if (diag.inputError) {
 				preInitErrors.push({
@@ -202,10 +209,9 @@ export class WebRTCManager {
 					if (dc.readyState === "open") dc.send(pong)
 					return
 				}
-				if (parsed.type === "media-demand") {
-					// Only the ordered channel keeps an old answer from replacing a new one.
-					if (dc === dcOrdered && typeof parsed.wantsMedia === "boolean") {
-						this.setWantsMedia(sessionId, parsed.wantsMedia)
+				if (parsed.type === "media" && typeof parsed.paused === "boolean") {
+					if (session && session.mediaPaused !== parsed.paused) {
+						this.setMediaPaused(session, parsed.paused)
 					}
 					return
 				}
@@ -228,7 +234,6 @@ export class WebRTCManager {
 			audioTrack,
 			inputHandler,
 			sessionId,
-			wantsMedia,
 			bytesRecv: 0,
 			bytesSent: 0,
 			dcUnordered,
@@ -236,6 +241,7 @@ export class WebRTCManager {
 			sessionSseRes: null,
 			pendingEvents: [],
 			createdAt: Date.now(),
+			mediaPaused: initialMediaPaused === true,
 		}
 		this.clients.set(sessionId, session)
 
@@ -325,7 +331,12 @@ export class WebRTCManager {
 			const offer = await pc.createOffer()
 			await pc.setLocalDescription(offer)
 			logger.info(`Session created, offer sent: ${sessionId}`)
-			return { ok: true, sessionId, offer: offer as RTCSessionDescriptionInit }
+			return {
+				ok: true,
+				sessionId,
+				offer: offer as RTCSessionDescriptionInit,
+				supportsMediaPause: true,
+			}
 		} catch (err) {
 			logger.error(`Failed to create offer [${sessionId}]: ${String(err)}`)
 			if (handshakeTimer) {
@@ -455,13 +466,14 @@ export class WebRTCManager {
 		this.onDemandChange?.()
 	}
 
-	private setWantsMedia(sessionId: string, wantsMedia: boolean): void {
-		const session = this.clients.get(sessionId)
-		if (!session || session.wantsMedia === wantsMedia) return
-		session.wantsMedia = wantsMedia
+	private setMediaPaused(session: ClientSession, paused: boolean): void {
+		session.mediaPaused = paused
+		logger.info(
+			`Media ${paused ? "paused" : "resumed"} for session: ${session.sessionId}`,
+		)
 
-		if (wantsMedia) {
-			// Packets were skipped while hidden, so the numbering has a gap. werift
+		if (!paused) {
+			// Packets were skipped while paused, so the numbering has a gap. werift
 			// closes it from the next packet it sends and ignores this header.
 			const header = { sequenceNumber: 0, timestamp: 0 }
 			session.videoTrack.notifySourceChanged(header)
@@ -469,7 +481,9 @@ export class WebRTCManager {
 
 			const diag = this.getHostDiagnostics?.()
 			const captureError = diag ? this.getCaptureError(diag) : null
-			if (captureError) pushSessionEvent(this.clients, sessionId, captureError)
+			if (captureError) {
+				pushSessionEvent(this.clients, session.sessionId, captureError)
+			}
 		}
 		this.onDemandChange?.()
 	}

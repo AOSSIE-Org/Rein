@@ -9,10 +9,10 @@ import {
 const sockets = vi.hoisted(() => [] as FakeUdpSocket[])
 
 class FakeUdpSocket extends EventEmitter {
-	bind = vi.fn((_port: number, _host: string, callback?: () => void): this => {
+	bind(_port: number, _host: string, callback?: () => void): this {
 		callback?.()
 		return this
-	})
+	}
 	unref = vi.fn((): this => this)
 	setRecvBufferSize = vi.fn()
 	close = vi.fn((callback?: () => void): this => {
@@ -54,7 +54,6 @@ function makeSession(
 			writeRtp: vi.fn(),
 			notifySourceChanged: vi.fn(),
 		},
-		wantsMedia: true,
 		bytesSent: 0,
 	}
 }
@@ -88,12 +87,6 @@ describe("isClientReadyForMedia helper", () => {
 	it("rejects failed or closed sessions", () => {
 		expect(isClientReadyForMedia(makeSession("failed", "failed"))).toBe(false)
 		expect(isClientReadyForMedia(makeSession("closed", "closed"))).toBe(false)
-	})
-
-	it("rejects connected clients that hide the mirror", () => {
-		const hidden = makeSession("connected", "connected")
-		hidden.wantsMedia = false
-		expect(isClientReadyForMedia(hidden)).toBe(false)
 	})
 
 	it("handles Werift ICE recovery semantics", () => {
@@ -204,28 +197,6 @@ describe("UdpSocketManager RTP forwarding", () => {
 		expect(throwingClient.bytesSent).toBe(0)
 	})
 
-	it("sends no media to a client that hides the mirror", async () => {
-		const watching = makeSession("connected", "connected")
-		const hidden = makeSession("connected", "connected")
-		hidden.wantsMedia = false
-		manager = new UdpSocketManager(
-			new Map([
-				["watching-1", watching],
-				["hidden-1", hidden],
-			]),
-		)
-		await vi.waitFor(() => expect(sockets).toHaveLength(2))
-
-		const [videoSocket, audioSocket] = sockets
-		videoSocket.emit("message", makePacket(1))
-		audioSocket.emit("message", makePacket(2))
-
-		expect(watching.videoTrack.writeRtp).toHaveBeenCalledTimes(1)
-		expect(hidden.videoTrack.writeRtp).not.toHaveBeenCalled()
-		expect(hidden.audioTrack.writeRtp).not.toHaveBeenCalled()
-		expect(hidden.bytesSent).toBe(0)
-	})
-
 	it("reports a new source once per SSRC, before its first packet", async () => {
 		const client = makeSession("connected", "connected")
 		const { notifySourceChanged, writeRtp } = client.videoTrack
@@ -273,5 +244,186 @@ describe("UdpSocketManager RTP forwarding", () => {
 		sockets[0].emit("message", Buffer.alloc(11))
 
 		expect(client.videoTrack.writeRtp).not.toHaveBeenCalled()
+	})
+
+	it("skips RTP forwarding for mediaPaused sessions without affecting unpaused peers", async () => {
+		const pausedClient = makeSession("connected", "connected")
+		pausedClient.mediaPaused = true
+		const activeClient = makeSession("connected", "connected")
+
+		const clients = new Map<string, RtpClientSession>([
+			["paused-1", pausedClient],
+			["active-1", activeClient],
+		])
+
+		manager = new UdpSocketManager(clients)
+		await vi.waitFor(() => expect(sockets).toHaveLength(2))
+
+		const [videoSocket, audioSocket] = sockets
+		const videoPacket = makePacket(1)
+		const audioPacket = makePacket(2)
+
+		videoSocket.emit("message", videoPacket)
+		audioSocket.emit("message", audioPacket)
+
+		expect(pausedClient.videoTrack.writeRtp).not.toHaveBeenCalled()
+		expect(pausedClient.audioTrack.writeRtp).not.toHaveBeenCalled()
+		expect(pausedClient.bytesSent).toBe(0)
+
+		expect(activeClient.videoTrack.writeRtp).toHaveBeenCalledTimes(1)
+		expect(activeClient.audioTrack.writeRtp).toHaveBeenCalledTimes(1)
+		expect(activeClient.bytesSent).toBe(videoPacket.length + audioPacket.length)
+
+		pausedClient.mediaPaused = false
+		videoSocket.emit("message", videoPacket)
+		expect(pausedClient.videoTrack.writeRtp).toHaveBeenCalledTimes(1)
+		expect(pausedClient.bytesSent).toBe(videoPacket.length)
+	})
+})
+
+describe("UdpSocketManager bind lifecycle and backoff", () => {
+	let manager: UdpSocketManager | null = null
+
+	beforeEach(() => {
+		sockets.length = 0
+		vi.useFakeTimers()
+	})
+
+	afterEach(async () => {
+		vi.useRealTimers()
+		if (manager) {
+			await manager.shutdown()
+			manager = null
+		}
+		vi.restoreAllMocks()
+		vi.clearAllMocks()
+	})
+
+	it("reports healthy() only after both video and audio sockets finish binding", async () => {
+		const bindCallbacks: Array<() => void> = []
+		vi.spyOn(FakeUdpSocket.prototype, "bind").mockImplementation(function (
+			this: FakeUdpSocket,
+			_port: number,
+			_host: string,
+			callback?: () => void,
+		) {
+			if (callback) bindCallbacks.push(callback)
+			return this
+		})
+
+		manager = new UdpSocketManager(new Map())
+		await vi.waitFor(() => expect(sockets).toHaveLength(2))
+
+		expect(manager.healthy()).toBe(false)
+
+		// Video binds first; audio still pending
+		bindCallbacks[0]?.()
+		expect(manager.healthy()).toBe(false)
+
+		// Audio binds; now both sockets are listening
+		bindCallbacks[1]?.()
+		expect(manager.healthy()).toBe(true)
+	})
+
+	it("preserves exponential backoff across repeated async bind failures and resets after recovery", async () => {
+		const bindCallbacks: Array<() => void> = []
+		vi.spyOn(FakeUdpSocket.prototype, "bind").mockImplementation(function (
+			this: FakeUdpSocket,
+			_port: number,
+			_host: string,
+			callback?: () => void,
+		) {
+			if (callback) bindCallbacks.push(callback)
+			return this
+		})
+
+		manager = new UdpSocketManager(new Map())
+		await vi.waitFor(() => expect(sockets).toHaveLength(2))
+
+		// Attempt 1 fails with EADDRINUSE -> schedules rebind in 500ms
+		sockets[0].emit("error", new Error("EADDRINUSE"))
+		await vi.advanceTimersByTimeAsync(0)
+		expect(manager.healthy()).toBe(false)
+		expect(sockets).toHaveLength(2)
+
+		// After 499ms, rebind has not fired yet
+		await vi.advanceTimersByTimeAsync(499)
+		expect(sockets).toHaveLength(2)
+
+		// At 500ms, Attempt 2 starts
+		await vi.advanceTimersByTimeAsync(1)
+		await vi.waitFor(() => expect(sockets).toHaveLength(4))
+
+		// Attempt 2 also fails -> backoff must double to 1000ms (not reset to 500ms)
+		sockets[2].emit("error", new Error("EADDRINUSE"))
+		await vi.advanceTimersByTimeAsync(0)
+
+		await vi.advanceTimersByTimeAsync(500)
+		expect(sockets).toHaveLength(4)
+
+		await vi.advanceTimersByTimeAsync(500)
+		await vi.waitFor(() => expect(sockets).toHaveLength(6))
+
+		// Attempt 3 succeeds on both sockets -> healthy() becomes true and backoff resets to 500ms
+		bindCallbacks.slice(-2).forEach((cb) => {
+			cb()
+		})
+		expect(manager.healthy()).toBe(true)
+
+		// Subsequent failure should start from 500ms again
+		sockets[4].emit("error", new Error("EADDRINUSE"))
+		await vi.advanceTimersByTimeAsync(0)
+		await vi.advanceTimersByTimeAsync(500)
+		await vi.waitFor(() => expect(sockets).toHaveLength(8))
+	})
+
+	it("serializes concurrent recreateSockets calls without leaking extra sockets", async () => {
+		manager = new UdpSocketManager(new Map())
+		await vi.waitFor(() => expect(sockets).toHaveLength(2))
+
+		const p1 = manager.recreateSockets()
+		const p2 = manager.recreateSockets()
+		await Promise.all([p1, p2])
+
+		// Initial 2 + one serialized recreate (2) = 4 sockets total
+		expect(sockets).toHaveLength(4)
+		expect(manager.healthy()).toBe(true)
+	})
+
+	it("starts fresh setup in recreateSockets when prior setup was aborted by unawaited shutdown", async () => {
+		manager = new UdpSocketManager(new Map())
+
+		// Abort in-flight initial setup without awaiting shutdown
+		void manager.shutdown()
+		await Promise.resolve()
+		await Promise.resolve()
+		await Promise.resolve()
+
+		// Now recreateSockets clears isShutdown and must not join the aborted setup
+		await manager.recreateSockets()
+
+		expect(sockets).toHaveLength(2)
+		expect(manager.healthy()).toBe(true)
+	})
+
+	it("starts fresh setup in recreateSockets when shutdown invalidates a setup whose body just completed", async () => {
+		manager = new UdpSocketManager(new Map())
+
+		// Let initial setup run through closeSockets() and create its 2 sockets,
+		// before its .finally() clears setupPromise.
+		await Promise.resolve()
+		await Promise.resolve()
+		await Promise.resolve()
+		expect(sockets).toHaveLength(2)
+
+		// Unawaited shutdown closes those sockets and increments shutdownGeneration
+		void manager.shutdown()
+		expect(manager.healthy()).toBe(false)
+
+		// Recreation before finally runs must detect invalidation and create 2 fresh sockets
+		await manager.recreateSockets()
+
+		expect(sockets).toHaveLength(4)
+		expect(manager.healthy()).toBe(true)
 	})
 })

@@ -26,12 +26,14 @@ interface MockDataChannel {
 }
 
 let lastCreatedPc: MockRTCPeerConnection | null = null
+let lastCreatedEs: MockEventSource | null = null
 
 class MockRTCPeerConnection {
 	ontrack: unknown = null
 	ondatachannel: ((event: { channel: MockDataChannel }) => void) | null = null
 	onicecandidate: unknown = null
-	onconnectionstatechange: unknown = null
+	connectionState = "new"
+	onconnectionstatechange: (() => void) | null = null
 	close = vi.fn()
 	setRemoteDescription = vi.fn().mockResolvedValue(undefined)
 	createAnswer = vi.fn().mockResolvedValue({ type: "answer", sdp: "" })
@@ -44,15 +46,14 @@ class MockRTCPeerConnection {
 	}
 }
 
-let lastEventSource: MockEventSource | null = null
-
 class MockEventSource {
-	constructor() {
-		lastEventSource = this
-	}
 	onmessage: ((event: { data: string }) => Promise<void>) | null = null
 	onerror: unknown = null
 	close = vi.fn()
+
+	constructor() {
+		lastCreatedEs = this
+	}
 }
 
 class MockMediaStream {
@@ -60,34 +61,35 @@ class MockMediaStream {
 	addTrack = vi.fn()
 }
 
-describe("useWebRtcStream cleanup lifecycle", () => {
-	beforeEach(() => {
-		lastCreatedPc = null
-		vi.clearAllMocks()
-		vi.spyOn(console, "log").mockImplementation(() => {})
-		vi.spyOn(console, "warn").mockImplementation(() => {})
-		vi.stubGlobal("RTCPeerConnection", MockRTCPeerConnection)
-		vi.stubGlobal("EventSource", MockEventSource)
-		vi.stubGlobal("MediaStream", MockMediaStream)
-		vi.stubGlobal(
-			"fetch",
-			vi.fn().mockResolvedValue({
-				ok: true,
-				json: async () => ({
-					sessionId: "mock-session",
-					offer: { type: "offer", sdp: "mock-sdp" },
-				}),
+beforeEach(() => {
+	lastCreatedPc = null
+	lastCreatedEs = null
+	vi.clearAllMocks()
+	vi.spyOn(console, "log").mockImplementation(() => {})
+	vi.spyOn(console, "warn").mockImplementation(() => {})
+	vi.stubGlobal("RTCPeerConnection", MockRTCPeerConnection)
+	vi.stubGlobal("EventSource", MockEventSource)
+	vi.stubGlobal("MediaStream", MockMediaStream)
+	vi.stubGlobal(
+		"fetch",
+		vi.fn().mockResolvedValue({
+			ok: true,
+			json: async () => ({
+				sessionId: "mock-session",
+				offer: { type: "offer", sdp: "mock-sdp" },
 			}),
-		)
-	})
+		}),
+	)
+})
 
-	afterEach(() => {
-		cleanup()
-		vi.useRealTimers()
-		vi.unstubAllGlobals()
-		vi.restoreAllMocks()
-	})
+afterEach(() => {
+	cleanup()
+	vi.useRealTimers()
+	vi.unstubAllGlobals()
+	vi.restoreAllMocks()
+})
 
+describe("useWebRtcStream cleanup lifecycle", () => {
 	it("calls unregisterDataChannels when the hook unmounts immediately (cancellation)", () => {
 		const { unmount } = renderHook(() =>
 			useWebRtcStream({ token: "test-token" }),
@@ -360,38 +362,6 @@ describe("useWebRtcStream cleanup lifecycle", () => {
 		expect(lastCreatedPc).not.toBe(pc1)
 	})
 
-	it("sends the first media answer in the connect request", async () => {
-		renderHook(() =>
-			useWebRtcStream({ token: "test-token", wantsMedia: false }),
-		)
-		await act(async () => {})
-
-		expect(fetch).toHaveBeenCalledWith(
-			"/api/rtc/offer",
-			expect.objectContaining({ body: JSON.stringify({ wantsMedia: false }) }),
-		)
-	})
-
-	it("sends one message when the answer changes, without reconnecting", async () => {
-		const { rerender } = renderHook(
-			({ wantsMedia }) => useWebRtcStream({ token: "test-token", wantsMedia }),
-			{ initialProps: { wantsMedia: true } },
-		)
-		await act(async () => {})
-		const pc = lastCreatedPc
-		mockSend.mockClear()
-
-		rerender({ wantsMedia: false })
-
-		expect(mockSend).toHaveBeenCalledTimes(1)
-		expect(mockSend).toHaveBeenCalledWith({
-			type: "media-demand",
-			wantsMedia: false,
-		})
-		expect(lastCreatedPc).toBe(pc)
-		expect(pc?.close).not.toHaveBeenCalled()
-	})
-
 	it.each([
 		{ errorType: "GStreamer Pipeline Error", closes: 0 },
 		{ errorType: "Input Driver Error", closes: 1 },
@@ -400,16 +370,16 @@ describe("useWebRtcStream cleanup lifecycle", () => {
 		async ({ errorType, closes }) => {
 			vi.spyOn(console, "error").mockImplementation(() => {})
 			const { rerender } = renderHook(
-				({ wantsMedia }) =>
-					useWebRtcStream({ token: "test-token", wantsMedia }),
-				{ initialProps: { wantsMedia: true } },
+				({ mediaPaused }) =>
+					useWebRtcStream({ token: "test-token", mediaPaused }),
+				{ initialProps: { mediaPaused: false } },
 			)
 			await act(async () => {})
 			const pc = lastCreatedPc
 
-			rerender({ wantsMedia: false })
+			rerender({ mediaPaused: true })
 			await act(async () => {
-				await lastEventSource?.onmessage?.({
+				await lastCreatedEs?.onmessage?.({
 					data: JSON.stringify({ type: "error", errorType, message: "failed" }),
 				})
 			})
@@ -421,8 +391,9 @@ describe("useWebRtcStream cleanup lifecycle", () => {
 	it("does not reconnect when video is hidden during a freeze check", async () => {
 		vi.useFakeTimers()
 		const { rerender } = renderHook(
-			({ wantsMedia }) => useWebRtcStream({ token: "test-token", wantsMedia }),
-			{ initialProps: { wantsMedia: true } },
+			({ mediaPaused }) =>
+				useWebRtcStream({ token: "test-token", mediaPaused }),
+			{ initialProps: { mediaPaused: false } },
 		)
 		await act(async () => {
 			await vi.advanceTimersByTimeAsync(0)
@@ -456,9 +427,9 @@ describe("useWebRtcStream cleanup lifecycle", () => {
 			await vi.advanceTimersByTimeAsync(2000)
 		})
 
-		rerender({ wantsMedia: false })
+		rerender({ mediaPaused: true })
 		await act(async () => finishStats(stats))
-		rerender({ wantsMedia: true })
+		rerender({ mediaPaused: false })
 		await act(async () => {
 			await vi.advanceTimersByTimeAsync(2000)
 		})
@@ -469,8 +440,9 @@ describe("useWebRtcStream cleanup lifecycle", () => {
 	it("keeps the freeze watchdog quiet while hidden and restarts its clock after", async () => {
 		vi.useFakeTimers()
 		const { rerender } = renderHook(
-			({ wantsMedia }) => useWebRtcStream({ token: "test-token", wantsMedia }),
-			{ initialProps: { wantsMedia: true } },
+			({ mediaPaused }) =>
+				useWebRtcStream({ token: "test-token", mediaPaused }),
+			{ initialProps: { mediaPaused: false } },
 		)
 		await act(async () => {
 			await vi.advanceTimersByTimeAsync(0)
@@ -495,13 +467,13 @@ describe("useWebRtcStream cleanup lifecycle", () => {
 			await vi.advanceTimersByTimeAsync(2000)
 		})
 
-		rerender({ wantsMedia: false })
+		rerender({ mediaPaused: true })
 		await act(async () => {
 			await vi.advanceTimersByTimeAsync(60_000)
 		})
 		expect(pc?.close).not.toHaveBeenCalled()
 
-		rerender({ wantsMedia: true })
+		rerender({ mediaPaused: false })
 		await act(async () => {
 			await vi.advanceTimersByTimeAsync(14_000)
 		})
@@ -511,5 +483,220 @@ describe("useWebRtcStream cleanup lifecycle", () => {
 			await vi.advanceTimersByTimeAsync(4000)
 		})
 		expect(pc?.close).toHaveBeenCalledTimes(1)
+	})
+
+	it("reports mediaPauseSupported based on offer response and resets on reconnect", async () => {
+		let offerCalls = 0
+		const fetchMock = vi.fn().mockImplementation(async (path: string) => {
+			if (path === "/api/rtc/offer") {
+				offerCalls += 1
+				return Response.json(
+					offerCalls === 1
+						? {
+								sessionId: "s-new",
+								offer: { type: "offer", sdp: "mock-sdp" },
+								supportsMediaPause: true,
+							}
+						: {
+								sessionId: "s-old",
+								offer: { type: "offer", sdp: "mock-sdp" },
+							},
+				)
+			}
+			return Response.json({ ok: true })
+		})
+		vi.stubGlobal("fetch", fetchMock)
+
+		const { result } = renderHook(() =>
+			useWebRtcStream({ token: "test-token", mediaPaused: true }),
+		)
+
+		expect(result.current.mediaPauseSupported).toBeNull()
+
+		await vi.waitFor(() => {
+			expect(result.current.mediaPauseSupported).toBe(true)
+		})
+		expect(fetchMock).toHaveBeenCalledWith(
+			"/api/rtc/offer",
+			expect.objectContaining({
+				body: JSON.stringify({ mediaPaused: true }),
+			}),
+		)
+
+		act(() => {
+			result.current.reconnect()
+		})
+		expect(result.current.mediaPauseSupported).toBeNull()
+
+		await vi.waitFor(() => {
+			expect(result.current.mediaPauseSupported).toBe(false)
+		})
+	})
+
+	it("cleans up resources, resets state on MAX_RETRIES exhaustion, and recovers on manual reconnect", async () => {
+		vi.useFakeTimers()
+		const { result } = renderHook(() =>
+			useWebRtcStream({ token: "test-token" }),
+		)
+
+		const backoffDelays = [2000, 4000, 8000, 16_000, 30_000]
+
+		for (const delay of backoffDelays) {
+			await act(async () => {
+				await vi.advanceTimersByTimeAsync(0)
+			})
+			await act(async () => {
+				const es = lastCreatedEs
+				;(es?.onerror as (() => void) | null)?.()
+			})
+			await act(async () => {
+				await vi.advanceTimersByTimeAsync(delay)
+			})
+		}
+
+		// 6th failure reaches MAX_RETRIES (5)
+		await act(async () => {
+			await vi.advanceTimersByTimeAsync(0)
+		})
+
+		const finalPc = lastCreatedPc
+		const finalEs = lastCreatedEs
+		expect(finalPc).not.toBeNull()
+		expect(finalEs).not.toBeNull()
+
+		mockUnregisterDataChannels.mockClear()
+		// Audio track: a video track would reset retryCountRef and block exhaustion.
+		await act(async () => {
+			;(lastCreatedPc?.ontrack as ((event: unknown) => void) | null)?.({
+				track: { kind: "audio", id: "audio-track" },
+				streams: [],
+			})
+		})
+		expect(result.current.videoStream).not.toBeNull()
+
+		await act(async () => {
+			;(finalEs?.onerror as (() => void) | null)?.()
+			await vi.advanceTimersByTimeAsync(0)
+		})
+
+		expect(finalPc?.close).toHaveBeenCalledTimes(1)
+		expect(finalEs?.close).toHaveBeenCalledTimes(1)
+		expect(mockUnregisterDataChannels).toHaveBeenCalled()
+		expect(result.current.activeSessionId).toBeNull()
+		expect(result.current.trackActive).toBe(false)
+		expect(result.current.videoStream).toBeNull()
+		expect(result.current.errorHandle).toBe("connectionFailedTitle")
+		expect(result.current.error).toBe("connectionFailedBody")
+
+		// Manual reconnect should recover cleanly
+		await act(async () => {
+			result.current.reconnect()
+			await vi.advanceTimersByTimeAsync(0)
+		})
+
+		expect(lastCreatedPc).not.toBe(finalPc)
+		expect(lastCreatedEs).not.toBe(finalEs)
+		expect(result.current.error).toBeNull()
+		const reconnectEs = lastCreatedEs
+		const reconnectPc = lastCreatedPc
+
+		await act(async () => {
+			;(reconnectEs?.onerror as (() => void) | null)?.()
+			await vi.advanceTimersByTimeAsync(2000)
+		})
+
+		expect(lastCreatedEs).not.toBe(reconnectEs)
+		expect(lastCreatedPc).not.toBe(reconnectPc)
+		expect(result.current.error).toBeNull()
+	})
+})
+
+describe("retry visibility", () => {
+	function failCurrentConnection() {
+		const pc = lastCreatedPc
+		expect(pc).not.toBeNull()
+		act(() => {
+			if (!pc) return
+			pc.connectionState = "failed"
+			pc.onconnectionstatechange?.()
+		})
+	}
+
+	beforeEach(() => {
+		vi.useFakeTimers()
+	})
+
+	it("exposes attempt and countdown, then clears nextRetryAt when backoff fires", async () => {
+		const { result } = renderHook(() =>
+			useWebRtcStream({ token: "test-token" }),
+		)
+		const pc1 = lastCreatedPc
+		const before = Date.now()
+
+		failCurrentConnection()
+		expect(result.current.retryAttempt).toBe(1)
+		expect(result.current.nextRetryAt).toBeGreaterThan(before)
+
+		await act(async () => {
+			await vi.advanceTimersByTimeAsync(2000)
+		})
+		expect(result.current.nextRetryAt).toBeNull()
+		expect(lastCreatedPc).not.toBe(pc1)
+	})
+
+	it("clears retry state and sets final error once retries are exhausted", async () => {
+		const { result } = renderHook(() =>
+			useWebRtcStream({ token: "test-token" }),
+		)
+
+		for (const delay of [2000, 4000, 8000, 16_000, 30_000]) {
+			failCurrentConnection()
+			await act(async () => {
+				await vi.advanceTimersByTimeAsync(delay)
+			})
+		}
+
+		failCurrentConnection()
+		expect(result.current.retryAttempt).toBe(0)
+		expect(result.current.nextRetryAt).toBeNull()
+		expect(result.current.errorHandle).toBe("connectionFailedTitle")
+		expect(result.current.error).toBe("connectionFailedBody")
+	})
+
+	it("clears retry state on manual reconnect", () => {
+		const { result } = renderHook(() =>
+			useWebRtcStream({ token: "test-token" }),
+		)
+		const pc1 = lastCreatedPc
+
+		failCurrentConnection()
+		expect(result.current.retryAttempt).toBe(1)
+		expect(result.current.nextRetryAt).not.toBeNull()
+
+		act(() => {
+			result.current.reconnect()
+		})
+		expect(result.current.retryAttempt).toBe(0)
+		expect(result.current.nextRetryAt).toBeNull()
+		expect(lastCreatedPc).not.toBe(pc1)
+	})
+
+	it("cancels pending retry timer when token changes", async () => {
+		const { result, rerender } = renderHook(
+			({ token }) => useWebRtcStream({ token }),
+			{ initialProps: { token: "token-1" } },
+		)
+
+		failCurrentConnection()
+		rerender({ token: "token-2" })
+		const pc2 = lastCreatedPc
+
+		expect(result.current.retryAttempt).toBe(0)
+		expect(result.current.nextRetryAt).toBeNull()
+
+		await act(async () => {
+			await vi.advanceTimersByTimeAsync(2500)
+		})
+		expect(lastCreatedPc).toBe(pc2)
 	})
 })

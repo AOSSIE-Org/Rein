@@ -13,6 +13,7 @@ import {
 	setLocalStorageItem,
 } from "../utils/safeLocalStorage"
 import { t } from "../utils/i18n"
+import { KeepAwake } from "../components/KeepAwake"
 
 export const Route = createFileRoute("/gamepad")({
 	component: GamepadPage,
@@ -45,7 +46,16 @@ function GamepadPage() {
 		errorHandle,
 		connecting,
 		reconnect,
-	} = useWebRtcStream({ token, wantsMedia: !mirrorPaused })
+		mediaPauseSupported,
+		retryAttempt,
+		nextRetryAt,
+	} = useWebRtcStream({ token, mediaPaused: mirrorPaused })
+
+	// Lets the host stop capturing when nobody is watching.
+	useEffect(() => {
+		if (status !== "connected" || mediaPauseSupported !== true) return
+		send({ type: "media", paused: mirrorPaused })
+	}, [mirrorPaused, status, mediaPauseSupported, send])
 
 	const [audioMuted, setAudioMuted] = useState<boolean>(
 		() => getLocalStorageItem("rein_audio_muted") === "true",
@@ -160,9 +170,10 @@ function GamepadPage() {
 		// Full-width horizontal layout — gamepad is always used landscape
 		<div
 			ref={containerRef}
-			className="flex h-full min-h-0 w-full bg-black overflow-hidden relative"
+			className="flex h-full min-h-0 w-full bg-(--os-bg) overflow-hidden relative"
 		>
-			<div className="relative flex-1 min-w-0 min-h-0">
+			<KeepAwake active={Boolean(token) && !error} />
+			<div className="relative flex-1 min-w-0 min-h-0 sm:m-2.5 sm:rounded-3xl overflow-hidden bg-(--os-surface)">
 				{error && errorHandle ? (
 					<ErrorComponent
 						error={error}
@@ -181,6 +192,9 @@ function GamepadPage() {
 						disableFullscreen={true}
 						paused={mirrorPaused}
 						muted={audioMuted}
+						retryAttempt={retryAttempt}
+						nextRetryAt={nextRetryAt}
+						onRetryNow={reconnect}
 					/>
 				)}
 
@@ -200,7 +214,7 @@ function GamepadPage() {
 					onClick={handleFullscreenToggle}
 					onPointerDown={(e) => e.stopPropagation()}
 					onTouchStart={(e) => e.stopPropagation()}
-					className="absolute bottom-4 right-4 z-30 flex items-center justify-center w-10 h-10 bg-base-100/80 hover:bg-base-100 active:scale-95 text-base-content backdrop-blur-md border border-base-300 shadow-xl rounded-full transition-all duration-200"
+					className="absolute bottom-4 right-4 z-30 flex items-center justify-center w-10 h-10 bg-(--os-btn) hover:brightness-110 active:scale-95 text-(--os-text) border border-(--os-divider) rounded-full transition-all duration-150"
 					aria-label={
 						isFullscreen
 							? t("screenMirror", "exitFullscreen")

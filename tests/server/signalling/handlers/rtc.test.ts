@@ -149,70 +149,64 @@ describe("RTC signaling HTTP handlers", () => {
 	it("forwards offer credentials and returns a session description", async () => {
 		const manager = managerStub()
 		const offer = { type: "offer", sdp: "v=0" }
-		manager.handleOffer.mockResolvedValue({ ok: true, sessionId: "s1", offer })
+		manager.handleOffer.mockResolvedValue({
+			ok: true,
+			sessionId: "s1",
+			offer,
+			supportsMediaPause: true,
+		})
 		const response = new FakeResponse()
 
 		handleOffer(
-			makeRequest("/api/rtc/offer?token=from-query", "{}"),
+			makeRequest("/api/rtc/offer?token=from-query"),
 			response as unknown as ServerResponse,
 			{ webrtcManager: asManager(manager) },
 		)
 
 		expect(await readResponse(response)).toEqual({
 			status: 200,
-			body: { sessionId: "s1", offer },
+			body: { sessionId: "s1", offer, supportsMediaPause: true },
 		})
 		expect(manager.handleOffer).toHaveBeenCalledWith(
 			"192.0.2.10",
 			"Bearer access-token",
 			"from-query",
-			true,
 		)
 	})
 
-	it.each([
-		{ body: { wantsMedia: false }, wantsMedia: false },
-		{ body: { wantsMedia: true }, wantsMedia: true },
-		{ body: { wantsMedia: "false" }, wantsMedia: true },
-		{ body: { wantsMedia: null }, wantsMedia: true },
-	])(
-		"reads $body in an offer as wantsMedia $wantsMedia",
-		async ({ body, wantsMedia }) => {
-			const manager = managerStub()
-			manager.handleOffer.mockResolvedValue({ ok: true, sessionId: "s1" })
-			const response = new FakeResponse()
-
-			handleOffer(
-				makeRequest("/api/rtc/offer", JSON.stringify(body)),
-				response as unknown as ServerResponse,
-				{ webrtcManager: asManager(manager) },
-			)
-
-			expect((await readResponse(response)).status).toBe(200)
-			expect(manager.handleOffer).toHaveBeenCalledWith(
-				"192.0.2.10",
-				"Bearer access-token",
-				null,
-				wantsMedia,
-			)
-		},
-	)
-
-	it("rejects malformed JSON instead of creating an offer", async () => {
+	it("forwards mediaPaused from the offer request body", async () => {
 		const manager = managerStub()
+		const offer = { type: "offer", sdp: "v=0" }
+		manager.handleOffer.mockResolvedValue({
+			ok: true,
+			sessionId: "s2",
+			offer,
+			supportsMediaPause: true,
+		})
+		const body = JSON.stringify({ mediaPaused: true })
+		const req = Object.assign(makeRequest("/api/rtc/offer", body), {
+			headers: {
+				host: "localhost",
+				authorization: "Bearer access-token",
+				"content-length": String(Buffer.byteLength(body)),
+			},
+		})
 		const response = new FakeResponse()
 
-		handleOffer(
-			makeRequest("/api/rtc/offer", "{not-valid-json"),
-			response as unknown as ServerResponse,
-			{ webrtcManager: asManager(manager) },
-		)
+		handleOffer(req, response as unknown as ServerResponse, {
+			webrtcManager: asManager(manager),
+		})
 
 		expect(await readResponse(response)).toEqual({
-			status: 400,
-			body: { error: "Invalid request body" },
+			status: 200,
+			body: { sessionId: "s2", offer, supportsMediaPause: true },
 		})
-		expect(manager.handleOffer).not.toHaveBeenCalled()
+		expect(manager.handleOffer).toHaveBeenCalledWith(
+			"192.0.2.10",
+			"Bearer access-token",
+			null,
+			true,
+		)
 	})
 
 	it("returns 500 when an offer handler unexpectedly rejects", async () => {
@@ -221,7 +215,7 @@ describe("RTC signaling HTTP handlers", () => {
 		const response = new FakeResponse()
 
 		handleOffer(
-			makeRequest("/api/rtc/offer", "{}"),
+			makeRequest("/api/rtc/offer"),
 			response as unknown as ServerResponse,
 			{
 				webrtcManager: asManager(manager),

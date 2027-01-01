@@ -14,7 +14,6 @@ export interface ClientSession {
 	audioTrack: MediaStreamTrack
 	inputHandler: InputHandler
 	sessionId: string
-	wantsMedia: boolean
 	bytesRecv: number
 	bytesSent: number
 	dcUnordered: RTCDataChannel
@@ -23,6 +22,8 @@ export interface ClientSession {
 	pendingEvents: SessionSseEvent[]
 	disconnectTimer?: ReturnType<typeof setTimeout> | null
 	createdAt: number
+	/** When true, RTP audio/video packets are skipped for this session only. */
+	mediaPaused?: boolean
 }
 
 export interface SessionSnapshot {
