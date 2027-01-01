@@ -168,6 +168,12 @@ export class GstManager {
 			"leaky=downstream",
 			"!",
 			"videoconvert",
+			// x264enc cannot start on an odd width or height, which a shared window
+			// or region can have, so round down to even. Even sizes pass through.
+			"!",
+			"videoscale",
+			"!",
+			"video/x-raw,width=[2,32766,2],height=[2,32766,2]",
 		)
 
 		if (framerate !== null) {
