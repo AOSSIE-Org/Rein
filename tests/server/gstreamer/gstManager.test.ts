@@ -211,7 +211,7 @@ describe("GstManager.stop", () => {
 	 * `ChildProcess` surface.
 	 */
 	async function startedManager(proc: FakeChild): Promise<GstManager> {
-		vi.mocked(spawn).mockReturnValue(proc as unknown as ChildProcess)
+		vi.mocked(spawn).mockReturnValueOnce(proc as unknown as ChildProcess)
 		const manager = new GstManager()
 		await manager.start()
 		return manager
