@@ -4,11 +4,15 @@ import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
 import winston from "winston"
+import { loadServerConfig } from "./configHelper.ts"
 
 // dynamic log path (similar to logPath() requirement)
 const HOMEDIR = os.homedir()
 const LOG_DIR = path.join(HOMEDIR, ".rein")
 const LOG_FILE = path.join(LOG_DIR, "log.txt")
+export const LOG_FILE_MAX_SIZE = 5 * 1024 * 1024 // 5 MB per file
+export const LOG_FILE_MAX_FILES = 5 // Keep at most ~25 MB across rotated logs
+
 // Ensure the log directory exists before Winston tries to open the file
 try {
 	fs.mkdirSync(LOG_DIR, { recursive: true })
@@ -19,11 +23,32 @@ try {
 	)
 }
 
-import { loadServerConfig } from "./configHelper.ts"
-
 // Read verboseLogs flag from server-config.json (defaults to false if missing/unreadable)
 const serverConfig = loadServerConfig()
 const verboseLogs = serverConfig.verboseLogs === true
+
+/**
+ * Creates a size-rotated Winston file transport that also captures uncaught
+ * exceptions and unhandled rejections on a single write stream.
+ */
+export function createFileLogTransport(
+	filename = LOG_FILE,
+	maxsize = LOG_FILE_MAX_SIZE,
+	maxFiles = LOG_FILE_MAX_FILES,
+): winston.transports.FileTransportInstance {
+	return new winston.transports.File({
+		filename,
+		maxsize,
+		maxFiles,
+		tailable: true,
+		handleExceptions: true,
+		handleRejections: true,
+	})
+}
+
+// Share one File transport instance so normal logs, exceptions, and rejections
+// never race across three separate write streams on the same file.
+const fileTransport = createFileLogTransport()
 
 // Ensure the logger handles uncaught exceptions and rejections
 const logger = winston.createLogger({
@@ -37,12 +62,7 @@ const logger = winston.createLogger({
 		winston.format.json(),
 	),
 	defaultMeta: { service: "rein-server" },
-	transports: [
-		// Write all logs with level `info` and below to `log.txt`
-		new winston.transports.File({ filename: LOG_FILE }),
-	],
-	exceptionHandlers: [new winston.transports.File({ filename: LOG_FILE })],
-	rejectionHandlers: [new winston.transports.File({ filename: LOG_FILE })],
+	transports: [fileTransport],
 })
 
 // Only print to terminal when verboseLogs is explicitly enabled in server-config.json
