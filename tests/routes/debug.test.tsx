@@ -10,18 +10,46 @@ vi.mock("@tanstack/react-router", () => ({
 	createFileRoute: () => (options: unknown) => ({ options }),
 }))
 
-// Charts are not under test, and ResponsiveContainer needs ResizeObserver.
+interface CapturedComposedChartProps {
+	margin?: { top?: number; right?: number; bottom?: number; left?: number }
+	children?: React.ReactNode
+}
+
+interface CapturedYAxisProps {
+	domain?: [number, number]
+	tickCount?: number
+	width?: number
+	tickFormatter?: (value: number) => string
+}
+
+const capturedChartProps: {
+	composedChart: CapturedComposedChartProps | null
+	yAxis: CapturedYAxisProps | null
+} = {
+	composedChart: null,
+	yAxis: null,
+}
+
+// ResponsiveContainer needs ResizeObserver in jsdom; capture chart/axis props for assertions.
 vi.mock("recharts", () => {
 	const Stub = () => null
 	return {
-		ComposedChart: Stub,
+		ComposedChart: (props: CapturedComposedChartProps) => {
+			capturedChartProps.composedChart = props
+			return <svg aria-hidden="true">{props.children}</svg>
+		},
 		Area: Stub,
 		Line: Stub,
 		XAxis: Stub,
-		YAxis: Stub,
+		YAxis: (props: CapturedYAxisProps) => {
+			capturedChartProps.yAxis = props
+			return null
+		},
 		CartesianGrid: Stub,
 		Tooltip: Stub,
-		ResponsiveContainer: Stub,
+		ResponsiveContainer: ({ children }: { children?: React.ReactNode }) => (
+			<>{children}</>
+		),
 	}
 })
 
@@ -56,6 +84,8 @@ function renderPage() {
 beforeEach(() => {
 	fetchMock.mockResolvedValue({ ok: false } as Response)
 	FakeEventSource.instances = []
+	capturedChartProps.composedChart = null
+	capturedChartProps.yAxis = null
 })
 
 afterEach(() => {
@@ -92,5 +122,26 @@ describe("DebugScreen auth", () => {
 		unmount()
 
 		expect(sse?.close).toHaveBeenCalledTimes(1)
+	})
+})
+
+describe("DebugScreen network chart Y-axis", () => {
+	it("uses a non-negative left margin so Y-axis tick labels are not clipped", () => {
+		renderPage()
+
+		expect(
+			capturedChartProps.composedChart?.margin?.left,
+		).toBeGreaterThanOrEqual(0)
+	})
+
+	it("formats normalised 0-100 Y-axis ticks with percentage signs", () => {
+		renderPage()
+
+		const yAxis = capturedChartProps.yAxis
+		expect(yAxis?.domain).toEqual([0, 100])
+		expect(yAxis?.width).toBeGreaterThanOrEqual(40)
+		expect(yAxis?.tickFormatter?.(0)).toBe("0%")
+		expect(yAxis?.tickFormatter?.(50)).toBe("50%")
+		expect(yAxis?.tickFormatter?.(100)).toBe("100%")
 	})
 })

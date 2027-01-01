@@ -377,7 +377,7 @@ function DebugScreen() {
 							<ResponsiveContainer width="100%" height="100%">
 								<ComposedChart
 									data={chartData}
-									margin={{ top: 4, right: 8, left: -24, bottom: 0 }}
+									margin={{ top: 4, right: 8, left: 0, bottom: 0 }}
 								>
 									<defs>
 										<linearGradient id="gRecv" x1="0" y1="0" x2="0" y2="1">
@@ -408,7 +408,8 @@ function DebugScreen() {
 										color="white"
 										domain={[0, 100]}
 										tickCount={5}
-										width={38}
+										tickFormatter={(value: number) => `${value}%`}
+										width={44}
 									/>
 									<Tooltip
 										contentStyle={{
