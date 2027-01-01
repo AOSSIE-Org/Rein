@@ -407,6 +407,8 @@ describe("useWebRtcStream cleanup lifecycle", () => {
 		await vi.waitFor(() => {
 			expect(result.current.mediaPauseSupported).toBe(false)
 		})
+	})
+
 	it("cleans up resources, resets state on MAX_RETRIES exhaustion, and recovers on manual reconnect", async () => {
 		vi.useFakeTimers()
 		const { result } = renderHook(() =>

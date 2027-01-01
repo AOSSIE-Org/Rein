@@ -91,9 +91,6 @@ function TrackpadPage() {
 	const [audioMuted, setAudioMuted] = useState<boolean>(
 		() => getLocalStorageItem("rein_audio_muted") === "true",
 	)
-	const [keepAwake, setKeepAwake] = useState<boolean>(
-		() => getLocalStorageItem("rein_keep_awake") !== "false",
-	)
 	const [presentationVibration, setPresentationVibration] = useState<boolean>(
 		() => getLocalStorageItem("rein_presentation_vibration") !== "false",
 	)
@@ -127,9 +124,6 @@ function TrackpadPage() {
 			}
 			if (e.key === "rein_audio_muted") {
 				setAudioMuted(e.newValue === "true")
-			}
-			if (e.key === "rein_keep_awake") {
-				setKeepAwake(e.newValue !== "false")
 			}
 			if (e.key === "rein_presentation_vibration") {
 				setPresentationVibration(e.newValue !== "false")
