@@ -7,6 +7,7 @@ import {
 import { EventEmitter } from "node:events"
 import os from "node:os"
 import { beforeEach, describe, expect, it, vi } from "vitest"
+import { createCaptureProvider } from "@/server/gstreamer/captureProvider.ts"
 import {
 	clearGstreamerProbeCache,
 	GstManager,
@@ -291,5 +292,273 @@ describe("GstManager - Audio source detection on Linux", () => {
 			audioSource: "customaudiosrc device=hw:0",
 		})
 		expect(blocks).toEqual(["customaudiosrc", "device=hw:0"])
+	})
+})
+
+describe("GstManager.start / stop async races", () => {
+	function deferred<T = void>() {
+		let resolve!: (value: T) => void
+		let reject!: (reason?: unknown) => void
+		const promise = new Promise<T>((res, rej) => {
+			resolve = res
+			reject = rej
+		})
+		return { promise, resolve, reject }
+	}
+
+	beforeEach(() => {
+		vi.clearAllMocks()
+	})
+
+	it("aborts cleanly and does not spawn when stop() is called during provider.initialize()", async () => {
+		const initDeferred = deferred()
+		const dispose = vi.fn(async () => {})
+		const getGStreamerSource = vi.fn(async () => ["videotestsrc"])
+		vi.mocked(createCaptureProvider).mockReturnValueOnce({
+			initialize: vi.fn(() => initDeferred.promise),
+			getGStreamerSource,
+			dispose,
+		})
+
+		const manager = new GstManager()
+		const onError = vi.fn()
+		manager.setOnError(onError)
+
+		const startPromise = manager.start()
+		await manager.stop()
+
+		initDeferred.resolve()
+		await expect(startPromise).resolves.toBeUndefined()
+
+		expect(dispose).toHaveBeenCalledTimes(2)
+		expect(getGStreamerSource).not.toHaveBeenCalled()
+		expect(spawn).not.toHaveBeenCalled()
+		expect(onError).not.toHaveBeenCalled()
+		expect(manager.isRunning()).toBe(false)
+	})
+
+	it("aborts cleanly and does not spawn when stop() is called during getGStreamerSource()", async () => {
+		const sourceDeferred = deferred<string[]>()
+		const dispose = vi.fn(async () => {})
+		vi.mocked(createCaptureProvider).mockReturnValueOnce({
+			initialize: vi.fn(async () => {}),
+			getGStreamerSource: vi.fn(() => sourceDeferred.promise),
+			dispose,
+		})
+
+		const manager = new GstManager()
+		const onError = vi.fn()
+		manager.setOnError(onError)
+
+		const startPromise = manager.start()
+		// Let initialize() resolve so start() is awaiting getGStreamerSource()
+		await Promise.resolve()
+		await manager.stop()
+
+		sourceDeferred.resolve(["videotestsrc"])
+		await expect(startPromise).resolves.toBeUndefined()
+
+		expect(dispose).toHaveBeenCalledTimes(2)
+		expect(spawn).not.toHaveBeenCalled()
+		expect(onError).not.toHaveBeenCalled()
+		expect(manager.isRunning()).toBe(false)
+	})
+
+	it("coalesces concurrent start() calls and allows restarting after an aborted start", async () => {
+		const initDeferred = deferred()
+		const dispose1 = vi.fn(async () => {})
+		const disposeReplacement = vi.fn(async () => {})
+		const fakeProc = Object.assign(new EventEmitter(), {
+			pid: 9999,
+			exitCode: null as number | null,
+			signalCode: null,
+			kill: vi.fn(() => {
+				fakeProc.exitCode = 0
+				fakeProc.emit("close", 0)
+				return true
+			}),
+			stdout: new EventEmitter(),
+			stderr: new EventEmitter(),
+		})
+		vi.mocked(spawn).mockReturnValue(fakeProc as unknown as ChildProcess)
+
+		vi.mocked(createCaptureProvider)
+			.mockReturnValueOnce({
+				initialize: vi.fn(() => initDeferred.promise),
+				getGStreamerSource: vi.fn(async () => ["videotestsrc"]),
+				dispose: dispose1,
+			})
+			.mockReturnValueOnce({
+				initialize: vi.fn(async () => {}),
+				getGStreamerSource: vi.fn(async () => ["videotestsrc"]),
+				dispose: disposeReplacement,
+			})
+
+		const manager = new GstManager()
+		const p1 = manager.start()
+		const p2 = manager.start()
+		expect(p1).toBe(p2)
+		expect(createCaptureProvider).toHaveBeenCalledTimes(1)
+
+		await manager.stop()
+		expect(spawn).not.toHaveBeenCalled()
+
+		// Starting again after stop() succeeds even before the original init settles
+		await manager.start()
+		expect(createCaptureProvider).toHaveBeenCalledTimes(2)
+		expect(spawn).toHaveBeenCalledTimes(1)
+		expect(manager.isRunning()).toBe(true)
+
+		// Settling the invalidated original initialization disposes it without clobbering the new pipeline
+		initDeferred.resolve()
+		await Promise.all([p1, p2])
+		expect(dispose1).toHaveBeenCalledTimes(2)
+		expect(manager.isRunning()).toBe(true)
+
+		// Stopping afterwards still disposes the replacement provider
+		await manager.stop()
+		expect(disposeReplacement).toHaveBeenCalledTimes(1)
+	})
+
+	it("coalesces overlapping stop() calls so a newer provider is not dropped", async () => {
+		const dispose1Deferred = deferred()
+		const dispose2 = vi.fn(async () => {})
+		const fakeProc = Object.assign(new EventEmitter(), {
+			pid: 1234,
+			exitCode: null as number | null,
+			signalCode: null,
+			kill: vi.fn(() => {
+				fakeProc.exitCode = 0
+				fakeProc.emit("close", 0)
+				return true
+			}),
+			stdout: new EventEmitter(),
+			stderr: new EventEmitter(),
+		})
+		vi.mocked(spawn).mockReturnValue(fakeProc as unknown as ChildProcess)
+
+		vi.mocked(createCaptureProvider)
+			.mockReturnValueOnce({
+				initialize: vi.fn(async () => {}),
+				getGStreamerSource: vi.fn(async () => ["videotestsrc"]),
+				dispose: vi.fn(() => dispose1Deferred.promise),
+			})
+			.mockReturnValueOnce({
+				initialize: vi.fn(async () => {}),
+				getGStreamerSource: vi.fn(async () => ["videotestsrc"]),
+				dispose: dispose2,
+			})
+
+		const manager = new GstManager()
+		await manager.start()
+
+		const stop1 = manager.stop()
+		const stop2 = manager.stop()
+		expect(stop1).toBe(stop2)
+		fakeProc.emit("close", 0)
+
+		dispose1Deferred.resolve()
+		await Promise.all([stop1, stop2])
+
+		await manager.start()
+		await manager.stop()
+		expect(dispose2).toHaveBeenCalledTimes(1)
+	})
+
+	it("resolves without error when aborted provider.initialize() or getGStreamerSource() rejects after stop()", async () => {
+		const initDeferred = deferred()
+		const disposeInit = vi.fn(async () => {})
+		vi.mocked(createCaptureProvider).mockReturnValueOnce({
+			initialize: vi.fn(() => initDeferred.promise),
+			getGStreamerSource: vi.fn(async () => ["videotestsrc"]),
+			dispose: disposeInit,
+		})
+
+		const manager1 = new GstManager()
+		const onError1 = vi.fn()
+		manager1.setOnError(onError1)
+
+		const pInit = manager1.start()
+		await manager1.stop()
+		initDeferred.reject(new Error("portal cancelled"))
+		await expect(pInit).resolves.toBeUndefined()
+		expect(spawn).not.toHaveBeenCalled()
+		expect(onError1).not.toHaveBeenCalled()
+		expect(manager1.getLastError()).toBeNull()
+		expect(disposeInit).toHaveBeenCalledTimes(2)
+
+		const sourceDeferred = deferred<string[]>()
+		const disposeSrc = vi.fn(async () => {})
+		vi.mocked(createCaptureProvider).mockReturnValueOnce({
+			initialize: vi.fn(async () => {}),
+			getGStreamerSource: vi.fn(() => sourceDeferred.promise),
+			dispose: disposeSrc,
+		})
+
+		const manager2 = new GstManager()
+		const onError2 = vi.fn()
+		manager2.setOnError(onError2)
+
+		const pSrc = manager2.start()
+		await Promise.resolve()
+		await manager2.stop()
+		sourceDeferred.reject(new Error("stream cancelled"))
+		await expect(pSrc).resolves.toBeUndefined()
+		expect(spawn).not.toHaveBeenCalled()
+		expect(onError2).not.toHaveBeenCalled()
+		expect(manager2.getLastError()).toBeNull()
+		expect(disposeSrc).toHaveBeenCalledTimes(2)
+	})
+
+	it("keeps a replacement pipeline running if an invalidated start rejects afterward", async () => {
+		const initDeferred = deferred()
+		const disposeOld = vi.fn(async () => {})
+		const disposeReplacement = vi.fn(async () => {})
+		const fakeProc = Object.assign(new EventEmitter(), {
+			pid: 4321,
+			exitCode: null as number | null,
+			signalCode: null,
+			kill: vi.fn(() => {
+				fakeProc.exitCode = 0
+				fakeProc.emit("close", 0)
+				return true
+			}),
+			stdout: new EventEmitter(),
+			stderr: new EventEmitter(),
+		})
+		vi.mocked(spawn).mockReturnValue(fakeProc as unknown as ChildProcess)
+
+		vi.mocked(createCaptureProvider)
+			.mockReturnValueOnce({
+				initialize: vi.fn(() => initDeferred.promise),
+				getGStreamerSource: vi.fn(async () => ["videotestsrc"]),
+				dispose: disposeOld,
+			})
+			.mockReturnValueOnce({
+				initialize: vi.fn(async () => {}),
+				getGStreamerSource: vi.fn(async () => ["videotestsrc"]),
+				dispose: disposeReplacement,
+			})
+
+		const manager = new GstManager()
+		const onError = vi.fn()
+		manager.setOnError(onError)
+
+		const oldStart = manager.start()
+		await manager.stop()
+		await manager.start()
+		expect(manager.isRunning()).toBe(true)
+
+		initDeferred.reject(new Error("late portal failure"))
+		await expect(oldStart).resolves.toBeUndefined()
+
+		expect(disposeOld).toHaveBeenCalledTimes(2)
+		expect(onError).not.toHaveBeenCalled()
+		expect(manager.getLastError()).toBeNull()
+		expect(manager.isRunning()).toBe(true)
+
+		// Stopping afterwards still disposes the replacement provider
+		await manager.stop()
+		expect(disposeReplacement).toHaveBeenCalledTimes(1)
 	})
 })
