@@ -59,6 +59,7 @@ export class WebRTCManager {
 	private readonly evictingSessions = new Set<string>()
 	private readonly closingSessions = new Map<string, Promise<void>>()
 	private readonly closingNow = new Set<string>()
+	private readonly shutdownWaiters = new Set<() => void>()
 	private readonly udp: UdpSocketManager
 	private readonly getHostDiagnostics?: () => HostDiagnostics
 	private isShutdown = false
@@ -127,12 +128,19 @@ export class WebRTCManager {
 			const closePromise = this.closeSessionPeer(staleId, staleSession.pc)
 			if (closePromise) {
 				this.evictingSessions.add(staleId)
+				let onShutdown!: () => void
+				const abortedByShutdown = new Promise<void>((resolve) => {
+					onShutdown = resolve
+				})
+				this.shutdownWaiters.add(onShutdown)
 				try {
-					await closePromise
+					await Promise.race([closePromise, abortedByShutdown])
 				} finally {
+					this.shutdownWaiters.delete(onShutdown)
 					this.evictingSessions.delete(staleId)
 				}
 			}
+			if (this.isShutdown) break
 			const sizeBefore = this.clients.size
 			cleanupSession(this.clients, staleId, false)
 			if (this.clients.has(staleId) && this.clients.size >= sizeBefore) break
@@ -511,6 +519,10 @@ export class WebRTCManager {
 
 	public async shutdown(): Promise<void> {
 		this.isShutdown = true
+		for (const wake of this.shutdownWaiters) {
+			wake()
+		}
+		this.shutdownWaiters.clear()
 		await this.udp.shutdown()
 		for (const sessionId of [...this.clients.keys()]) {
 			this.removeSession(sessionId)

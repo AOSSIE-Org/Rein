@@ -821,15 +821,24 @@ describe("WebRTCManager concurrent session cap", () => {
 		await manager.shutdown()
 		expect(manager.getSessions()).toHaveLength(0)
 
-		resolveClose()
+		// Offer must settle on shutdown without waiting for pc.close(), while
+		// closingSessions preserves the reservation until the original close completes.
 		expect(await pendingOffer).toEqual({
 			ok: false,
 			status: 500,
 			error: "Failed to create WebRTC offer",
 		})
+		const closingSessions = (
+			manager as unknown as { closingSessions: Map<string, Promise<void>> }
+		).closingSessions
+		expect(closingSessions.has(stale.sessionId)).toBe(true)
 		expect(peers).toHaveLength(MAX_SESSIONS)
 		expect(manager.getSessions()).toHaveLength(0)
 		expect(vi.getTimerCount()).toBe(0)
+
+		resolveClose()
+		await Promise.resolve()
+		expect(closingSessions.size).toBe(0)
 	})
 
 	it("rejects new offers once shutdown starts before teardown finishes", async () => {
