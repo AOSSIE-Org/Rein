@@ -12,7 +12,7 @@ import { useMouseInput } from "../hooks/useMouseInput"
 import { ScreenMirror } from "../components/Trackpad/ScreenMirror"
 import { ErrorComponent } from "../components/Trackpad/ErrorComponent"
 import { useWebRtcStream } from "../hooks/useWebRtcStream"
-import { useKeepAwake } from "../hooks/useKeepAwake"
+import { KeepAwake } from "../components/KeepAwake"
 import {
 	readClientInputConfig,
 	sendClientInputConfig,
@@ -77,9 +77,6 @@ function TrackpadPage() {
 	const [audioMuted, setAudioMuted] = useState<boolean>(
 		() => getLocalStorageItem("rein_audio_muted") === "true",
 	)
-	const [keepAwake, setKeepAwake] = useState<boolean>(
-		() => getLocalStorageItem("rein_keep_awake") !== "false",
-	)
 
 	// Sync mirror/audio flags when changed in the Settings tab (same origin)
 	useEffect(() => {
@@ -90,16 +87,12 @@ function TrackpadPage() {
 			if (e.key === "rein_audio_muted") {
 				setAudioMuted(e.newValue === "true")
 			}
-			if (e.key === "rein_keep_awake") {
-				setKeepAwake(e.newValue !== "false")
-			}
 		}
 		window.addEventListener("storage", onStorage)
 		return () => window.removeEventListener("storage", onStorage)
 	}, [])
 
 	const { status, send, sendCombo } = useRemoteConnection()
-	useKeepAwake(keepAwake && status === "connected")
 	const {
 		trackActive,
 		videoStream,
@@ -402,6 +395,7 @@ function TrackpadPage() {
 
 	return (
 		<div className="flex flex-col h-full min-h-0 bg-base-300 overflow-hidden">
+			<KeepAwake active={Boolean(token) && !error} />
 			{/* Main content row: on large screens, trackpad/screen sits left and right panel sits right */}
 			<div className="flex flex-1 min-h-0 flex-col lg:flex-row overflow-hidden">
 				{/* Left/top: screen mirror only (no control bar on desktop) */}

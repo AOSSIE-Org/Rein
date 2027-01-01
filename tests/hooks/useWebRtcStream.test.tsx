@@ -26,6 +26,7 @@ interface MockDataChannel {
 }
 
 let lastCreatedPc: MockRTCPeerConnection | null = null
+let lastCreatedEs: MockEventSource | null = null
 
 class MockRTCPeerConnection {
 	ontrack: unknown = null
@@ -48,6 +49,10 @@ class MockEventSource {
 	onmessage: unknown = null
 	onerror: unknown = null
 	close = vi.fn()
+
+	constructor() {
+		lastCreatedEs = this
+	}
 }
 
 class MockMediaStream {
@@ -58,6 +63,7 @@ class MockMediaStream {
 describe("useWebRtcStream cleanup lifecycle", () => {
 	beforeEach(() => {
 		lastCreatedPc = null
+		lastCreatedEs = null
 		vi.clearAllMocks()
 		vi.spyOn(console, "log").mockImplementation(() => {})
 		vi.spyOn(console, "warn").mockImplementation(() => {})
@@ -353,5 +359,82 @@ describe("useWebRtcStream cleanup lifecycle", () => {
 			await vi.advanceTimersByTimeAsync(2000)
 		})
 		expect(lastCreatedPc).not.toBe(pc1)
+	})
+
+	it("cleans up resources, resets state on MAX_RETRIES exhaustion, and recovers on manual reconnect", async () => {
+		vi.useFakeTimers()
+		const { result } = renderHook(() =>
+			useWebRtcStream({ token: "test-token" }),
+		)
+
+		const backoffDelays = [2000, 4000, 8000, 16_000, 30_000]
+
+		for (const delay of backoffDelays) {
+			await act(async () => {
+				await vi.advanceTimersByTimeAsync(0)
+			})
+			await act(async () => {
+				const es = lastCreatedEs
+				;(es?.onerror as (() => void) | null)?.()
+			})
+			await act(async () => {
+				await vi.advanceTimersByTimeAsync(delay)
+			})
+		}
+
+		// 6th failure reaches MAX_RETRIES (5)
+		await act(async () => {
+			await vi.advanceTimersByTimeAsync(0)
+		})
+
+		const finalPc = lastCreatedPc
+		const finalEs = lastCreatedEs
+		expect(finalPc).not.toBeNull()
+		expect(finalEs).not.toBeNull()
+
+		mockUnregisterDataChannels.mockClear()
+		// Audio track: a video track would reset retryCountRef and block exhaustion.
+		await act(async () => {
+			;(lastCreatedPc?.ontrack as ((event: unknown) => void) | null)?.({
+				track: { kind: "audio", id: "audio-track" },
+				streams: [],
+			})
+		})
+		expect(result.current.videoStream).not.toBeNull()
+
+		await act(async () => {
+			;(finalEs?.onerror as (() => void) | null)?.()
+			await vi.advanceTimersByTimeAsync(0)
+		})
+
+		expect(finalPc?.close).toHaveBeenCalledTimes(1)
+		expect(finalEs?.close).toHaveBeenCalledTimes(1)
+		expect(mockUnregisterDataChannels).toHaveBeenCalled()
+		expect(result.current.activeSessionId).toBeNull()
+		expect(result.current.trackActive).toBe(false)
+		expect(result.current.videoStream).toBeNull()
+		expect(result.current.errorHandle).toBe("connectionFailedTitle")
+		expect(result.current.error).toBe("connectionFailedBody")
+
+		// Manual reconnect should recover cleanly
+		await act(async () => {
+			result.current.reconnect()
+			await vi.advanceTimersByTimeAsync(0)
+		})
+
+		expect(lastCreatedPc).not.toBe(finalPc)
+		expect(lastCreatedEs).not.toBe(finalEs)
+		expect(result.current.error).toBeNull()
+		const reconnectEs = lastCreatedEs
+		const reconnectPc = lastCreatedPc
+
+		await act(async () => {
+			;(reconnectEs?.onerror as (() => void) | null)?.()
+			await vi.advanceTimersByTimeAsync(2000)
+		})
+
+		expect(lastCreatedEs).not.toBe(reconnectEs)
+		expect(lastCreatedPc).not.toBe(reconnectPc)
+		expect(result.current.error).toBeNull()
 	})
 })
