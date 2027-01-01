@@ -167,6 +167,9 @@ export const useMouseInput = (send: (msg: unknown) => void, enabled = true) => {
 	const sendRef = useRef(send)
 	sendRef.current = send
 	const heldKeysRef = useRef<Set<string>>(new Set())
+	const heldMouseButtonsRef = useRef<Set<"left" | "right" | "middle">>(
+		new Set(),
+	)
 	const [mouseMode, setMouseMode] = useState<boolean>(
 		() => getLocalStorageItem("rein_mouse_mode") === "true",
 	)
@@ -268,18 +271,27 @@ export const useMouseInput = (send: (msg: unknown) => void, enabled = true) => {
 			}
 		}
 
+		const buttonMap: Record<number, "left" | "right" | "middle"> = {
+			0: "left",
+			1: "middle",
+			2: "right",
+		}
+
+		const releaseAllHeldMouseButtons = () => {
+			for (const button of heldMouseButtonsRef.current) {
+				sendRef.current({ type: "click", button, press: false })
+			}
+			heldMouseButtonsRef.current.clear()
+		}
+
 		const handleMouseDown = (e: MouseEvent) => {
 			const pointerEv = e as PointerEvent
 			if (pointerEv.pointerType && pointerEv.pointerType !== "mouse") {
 				return
 			}
-			const buttonMap: Record<number, "left" | "right" | "middle"> = {
-				0: "left",
-				1: "middle",
-				2: "right",
-			}
 			const button = buttonMap[e.button]
 			if (button) {
+				heldMouseButtonsRef.current.add(button)
 				send({ type: "click", button, press: true })
 			}
 			e.preventDefault()
@@ -290,13 +302,9 @@ export const useMouseInput = (send: (msg: unknown) => void, enabled = true) => {
 			if (pointerEv.pointerType && pointerEv.pointerType !== "mouse") {
 				return
 			}
-			const buttonMap: Record<number, "left" | "right" | "middle"> = {
-				0: "left",
-				1: "middle",
-				2: "right",
-			}
 			const button = buttonMap[e.button]
 			if (button) {
+				heldMouseButtonsRef.current.delete(button)
 				send({ type: "click", button, press: false })
 			}
 			e.preventDefault()
@@ -306,16 +314,23 @@ export const useMouseInput = (send: (msg: unknown) => void, enabled = true) => {
 			e.preventDefault()
 		}
 
+		const handleBlur = () => {
+			releaseAllHeldMouseButtons()
+		}
+
 		document.addEventListener("mousemove", handleMouseMove)
 		document.addEventListener("mousedown", handleMouseDown)
 		document.addEventListener("mouseup", handleMouseUp)
 		document.addEventListener("contextmenu", handleContextMenu)
+		window.addEventListener("blur", handleBlur)
 
 		return () => {
 			document.removeEventListener("mousemove", handleMouseMove)
 			document.removeEventListener("mousedown", handleMouseDown)
 			document.removeEventListener("mouseup", handleMouseUp)
 			document.removeEventListener("contextmenu", handleContextMenu)
+			window.removeEventListener("blur", handleBlur)
+			releaseAllHeldMouseButtons()
 		}
 	}, [isLocked, send])
 

@@ -268,4 +268,39 @@ describe("WindowsKeyboard Driver Unit Tests", () => {
 
 		expect(mockSendInput).toHaveBeenCalledTimes(1)
 	})
+
+	// ExtraKeys.tsx sends "menu" and a physical keyboard's e.key "ContextMenu"
+	// is lowercased to "contextmenu".
+	it.each(["menu", "contextmenu"])(
+		"presses and releases %s as an extended scancode",
+		(key) => {
+			keyboard.injectKey(key)
+
+			expect(mockSendInput).toHaveBeenCalledTimes(1)
+			const [events] = mockSendInput.mock.calls[0]
+			expect(events).toEqual([
+				{
+					type: INPUT_KEYBOARD,
+					u: {
+						ki: {
+							wVk: 0,
+							wScan: 0x5d,
+							dwFlags: KEYEVENTF_SCANCODE | KEYEVENTF_EXTENDEDKEY,
+						},
+					},
+				},
+				{
+					type: INPUT_KEYBOARD,
+					u: {
+						ki: {
+							wVk: 0,
+							wScan: 0x5d,
+							dwFlags:
+								KEYEVENTF_SCANCODE | KEYEVENTF_EXTENDEDKEY | KEYEVENTF_KEYUP,
+						},
+					},
+				},
+			])
+		},
+	)
 })

@@ -3,7 +3,7 @@
 import { describe, expect, it, vi, beforeEach, afterEach } from "vitest"
 import React from "react"
 import { render, fireEvent, cleanup } from "@testing-library/react"
-import { ScreenMirror } from "../../src/components/Trackpad/ScreenMirror.tsx"
+import { ScreenMirror } from "../../../src/components/Trackpad/ScreenMirror.tsx"
 
 function createMockTrack(index: number): MediaStreamTrack {
 	const target = new EventTarget()

@@ -67,6 +67,12 @@ These are the mistakes agents make most often in this repository:
 - Mobile keyboard sentinel requirement: The hidden mobile keyboard `<input>` requires `defaultValue=" "` (space sentinel) to reliably detect backspaces (`deleteContentBackward`) on mobile WebViews.
 - Platform driver permissions: Linux uinput requires udev group permissions (`/etc/udev/rules.d/99-rein.rules`).
 
+Test conventions
+- Mirror `src/` (and `electron/`) paths inside `tests/` (e.g. `src/server/tokenStore.ts` → `tests/server/tokenStore.test.ts`, `electron/main.cjs` → `tests/electron/main.test.ts`).
+- Add tests to the existing file for that module instead of creating a new file per PR or bugfix. If that file currently lives outside the mirrored path, keep extending it there rather than creating a second file — move it to the mirrored path separately.
+- Separate files are fine when they need special setup or runtime gating (e.g. `tests/server/clipboard.windows.test.ts`, which only runs on Windows when opted in with `REIN_CLIPBOARD_TESTS=1`).
+- Use `.test.tsx` if the test file contains JSX; otherwise use `.test.ts`.
+
 Contribution workflow
 - Joining the AOSSIE Discord server (`Project -> Rein` channel) is mandatory before contributing.
 - Target `main` (or default branch).

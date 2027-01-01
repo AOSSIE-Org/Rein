@@ -2,7 +2,7 @@ import { useEffect, useState } from "react"
 import { Monitor, Smartphone, TriangleAlert } from "lucide-react"
 import { APP_CONFIG } from "../../config"
 import { getClientAuthToken } from "../../utils/authToken"
-import { getAuthHeaders } from "../../utils/net"
+import { getAuthHeaders } from "../../utils/authHeaders"
 import { t } from "../../utils/i18n"
 
 export type StreamQuality = "performance" | "intermediate" | "quality"
@@ -432,12 +432,14 @@ export function ServerTab({ ip, setIp, authToken }: ServerTabProps) {
 					id="server-ip-input"
 					type="text"
 					placeholder="192.168.1.X"
+					aria-describedby="server-ip-help"
 					className="input input-bordered w-full rounded-md"
 					value={ip}
 					onChange={(e) => setIp(e.target.value)}
 				/>
 
 				<p
+					id="server-ip-help"
 					className={[
 						"text-xs opacity-50 mt-1.5 px-0.5",
 						"wrap-break-word whitespace-normal leading-normal",
@@ -497,11 +499,13 @@ export function ServerTab({ ip, setIp, authToken }: ServerTabProps) {
 					id="upload-dir-input"
 					type="text"
 					placeholder={t("serverTab", "sharedDirectoryPlaceholder")}
+					aria-describedby="upload-dir-help"
 					className="input input-bordered w-full rounded-md"
 					value={uploadDir}
 					onChange={(e) => setUploadDir(e.target.value)}
 				/>
 				<p
+					id="upload-dir-help"
 					className={[
 						"text-xs opacity-50 mt-1.5 px-0.5",
 						"wrap-break-word whitespace-normal leading-normal",

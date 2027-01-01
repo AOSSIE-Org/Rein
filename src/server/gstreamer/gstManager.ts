@@ -322,9 +322,12 @@ export class GstManager {
 		}
 
 		logger.info(`GStreamer args: gst-launch-1.0 ${pipelineArgs.join(" ")}`)
-		this.process = spawn(GST_LAUNCH, pipelineArgs, { env: spawnedEnv })
+		const proc = spawn(GST_LAUNCH, pipelineArgs, { env: spawnedEnv })
+		this.process = proc
 
-		this.process.on("error", async (err: NodeJS.ErrnoException) => {
+		proc.on("error", async (err: NodeJS.ErrnoException) => {
+			// A retired child must not report an error or clear a newer pipeline.
+			if (this.process !== proc) return
 			const errMsg = formatGstSpawnError(err)
 			logger.error(`GStreamer spawn failed: ${errMsg} (${err.message})`)
 			this.lastError = errMsg
@@ -335,14 +338,14 @@ export class GstManager {
 			return
 		})
 
-		this.process.stdout?.on("data", (data: Buffer) => {
+		proc.stdout?.on("data", (data: Buffer) => {
 			const output = data.toString()
 			if (output.includes("State change") && output.includes("PLAYING")) {
 				logger.info("GStreamer pipeline running")
 			}
 		})
 
-		this.process.stderr?.on("data", (data: Buffer) => {
+		proc.stderr?.on("data", (data: Buffer) => {
 			const logStr = data.toString()
 			if (
 				logStr.includes("WARN") ||
@@ -353,7 +356,16 @@ export class GstManager {
 			}
 		})
 
-		this.process.on("close", async (code) => {
+		proc.on("close", async (code) => {
+			// `stop()` may already have retired this child (the SIGKILL timer
+			// resolves before `close` arrives). Ignore that late event, and any
+			// event from a child that a newer pipeline has replaced.
+			if (this.process !== proc) {
+				logger.info(
+					`Ignoring close from a retired GStreamer child (status: ${code})`,
+				)
+				return
+			}
 			logger.info(`GStreamer process exited with status: ${code}`)
 			if (!this.stopping) {
 				if (
@@ -429,21 +441,33 @@ export class GstManager {
 		if (this.process) {
 			logger.info("Terminating GStreamer video pipeline")
 			const proc = this.process
-			await new Promise<void>((resolve) => {
-				const killTimer = setTimeout(() => {
-					if (proc.exitCode === null) {
-						logger.warn(
-							"GStreamer process did not exit on SIGTERM, sending SIGKILL",
-						)
-						proc.kill("SIGKILL")
+			this.stopping = true
+			// The child may already be gone (it crashed, or exited on its own). In
+			// that case "close" fired before this listener could be attached, so
+			// waiting for it would hang forever.
+			if (proc.exitCode === null && proc.signalCode === null) {
+				await new Promise<void>((resolve) => {
+					let settled = false
+					let killTimer: NodeJS.Timeout | undefined
+					const finish = () => {
+						if (settled) return
+						settled = true
+						if (killTimer) clearTimeout(killTimer)
+						resolve()
 					}
-				}, 2000)
-				proc.once("close", () => {
-					clearTimeout(killTimer)
-					resolve()
+					killTimer = setTimeout(() => {
+						if (proc.exitCode === null && proc.signalCode === null) {
+							logger.warn(
+								"GStreamer process did not exit on SIGTERM, sending SIGKILL",
+							)
+							proc.kill("SIGKILL")
+						}
+						finish()
+					}, 2000)
+					proc.once("close", finish)
+					proc.kill("SIGTERM")
 				})
-				proc.kill("SIGTERM")
-			})
+			}
 			this.process = null
 		}
 		await this.cleanup()

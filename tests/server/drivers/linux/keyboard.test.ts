@@ -1,6 +1,6 @@
 import type { UinputDevice } from "@imxade/inject/linux"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
-import { LinuxKeyboard } from "../../src/server/drivers/linux/keyboard.ts"
+import { LinuxKeyboard } from "../../../../src/server/drivers/linux/keyboard.ts"
 
 type MockDevice = Pick<UinputDevice, "emit" | "sync">
 
