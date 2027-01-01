@@ -89,7 +89,8 @@ export class WindowsTouch {
 					flags |= POINTER_FLAG_UPDATE
 					break
 				case "up":
-					flags = (flags | POINTER_FLAG_UP) & ~POINTER_FLAG_INCONTACT
+					// Clearing POINTER_FLAG_INRANGE too fully ends the touch contact before we reuse that pointer ID.
+					flags = (flags | POINTER_FLAG_UP) & ~(POINTER_FLAG_INCONTACT | POINTER_FLAG_INRANGE)
 					releasedIds.push(contact.id)
 					break
 			}
