@@ -10,7 +10,10 @@ function spawnWithStdin(
 	input: string,
 ): Promise<void> {
 	return new Promise((resolve, reject) => {
-		const child = spawn(cmd, args, { stdio: ["pipe", "ignore", "ignore"] })
+		const child = spawn(cmd, args, {
+			stdio: ["pipe", "ignore", "ignore"],
+			windowsHide: true,
+		})
 
 		child.stdin.on("error", (err) => {
 			if ((err as NodeJS.ErrnoException).code !== "EPIPE") {
