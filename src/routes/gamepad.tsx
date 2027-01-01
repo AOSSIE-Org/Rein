@@ -13,6 +13,7 @@ import {
 	setLocalStorageItem,
 } from "../utils/safeLocalStorage"
 import { t } from "../utils/i18n"
+import { KeepAwake } from "../components/KeepAwake"
 
 export const Route = createFileRoute("/gamepad")({
 	component: GamepadPage,
@@ -162,6 +163,7 @@ function GamepadPage() {
 			ref={containerRef}
 			className="flex h-full min-h-0 w-full bg-black overflow-hidden relative"
 		>
+			<KeepAwake active={Boolean(token) && !error} />
 			<div className="relative flex-1 min-w-0 min-h-0">
 				{error && errorHandle ? (
 					<ErrorComponent
