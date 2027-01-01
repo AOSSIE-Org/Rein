@@ -126,7 +126,6 @@ vi.mock("@/utils/logger.ts", () => ({
 	},
 }))
 
-
 interface GstManagerPrivate {
 	getAudioSourceBlocks: (cfg: Record<string, unknown>) => string[]
 }
