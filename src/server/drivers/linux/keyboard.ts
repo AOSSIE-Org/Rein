@@ -6,12 +6,13 @@
  * into Linux key codes and emits the corresponding press/release events.
  */
 import type { UinputDevice } from "@imxade/inject/linux"
-import { EV_KEY, KEY_PRESS, KEY_RELEASE } from "./constants.ts"
+import { EV_KEY, KEY_AUTOREPEAT, KEY_PRESS, KEY_RELEASE } from "./constants.ts"
 import { LINUX_KEY_MAP } from "../keyMap.ts"
 import { resolveChar } from "../utils.ts"
 
 export class LinuxKeyboard {
 	private device: Pick<UinputDevice, "emit" | "sync">
+	private heldKeys = new Set<number>()
 
 	constructor(device: Pick<UinputDevice, "emit" | "sync">) {
 		this.device = device
@@ -21,10 +22,15 @@ export class LinuxKeyboard {
 		const code = LINUX_KEY_MAP[key.toLowerCase()]
 
 		if (code !== undefined) {
-			if (pos !== "RELEASE") {
+			if (pos === "HOLD") {
+				const value = this.heldKeys.has(code) ? KEY_AUTOREPEAT : KEY_PRESS
+				if (value === KEY_PRESS) this.heldKeys.add(code)
+				this.sendKeyEvent(code, value)
+			} else if (pos === "RELEASE") {
+				this.heldKeys.delete(code)
+				this.sendKeyEvent(code, KEY_RELEASE)
+			} else {
 				this.sendKeyEvent(code, KEY_PRESS)
-			}
-			if (pos !== "HOLD") {
 				this.sendKeyEvent(code, KEY_RELEASE)
 			}
 			this.sync()

@@ -64,6 +64,7 @@ export const ABS_HAT0Y = 0x11
 
 // ---- Key press states ----
 export const KEY_PRESS = 1
+export const KEY_AUTOREPEAT = 2
 export const KEY_RELEASE = 0
 
 // ---- Misc ----

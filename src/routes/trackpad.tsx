@@ -472,6 +472,7 @@ function TrackpadPage() {
 					>
 						<ExtraKeys
 							orientation="horizontal"
+							connected={status === "connected"}
 							sendKey={(k, pos) => {
 								// Arrow hold/release carry a pos and must always reach the host so a
 								// held key is cleared regardless of modifier state. Modifiers apply
@@ -506,6 +507,7 @@ function TrackpadPage() {
 							/>
 							<ExtraKeys
 								orientation="vertical"
+								connected={status === "connected"}
 								sendKey={(k, pos) => {
 									// Arrow hold/release carry a pos and must always reach the host so a
 									// held key is cleared regardless of modifier state. Modifiers apply

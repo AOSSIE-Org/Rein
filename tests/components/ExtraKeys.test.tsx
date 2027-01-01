@@ -2,9 +2,16 @@
 import { cleanup, fireEvent, render, screen } from "@testing-library/react"
 import { afterEach, expect, it, vi } from "vitest"
 import { ExtraKeys } from "@/components/Trackpad/ExtraKeys"
+import {
+	KEY_REPEAT_DELAY_MS,
+	KEY_REPEAT_INTERVAL_MS,
+} from "@/components/Trackpad/activationHandlers"
 import { t } from "@/utils/i18n"
 
-afterEach(cleanup)
+afterEach(() => {
+	cleanup()
+	vi.useRealTimers()
+})
 
 it.each(["horizontal", "vertical"] as const)(
 	"activates %s ExtraKeys modifier and key buttons with keyboard clicks and pointer presses",
@@ -112,4 +119,124 @@ it("taps a non-arrow key once with no position", () => {
 
 	expect(sendKey).toHaveBeenCalledTimes(1)
 	expect(sendKey).toHaveBeenCalledWith("escape")
+})
+
+it("auto-repeats a repeatable key with the 400 ms delay and 50 ms interval", () => {
+	vi.useFakeTimers()
+	const sendKey = vi.fn()
+	render(<ExtraKeys sendKey={sendKey} onInputFocus={vi.fn()} />)
+
+	const del = screen.getByRole("button", { name: t("extraKeys", "del") })
+	fireEvent.pointerDown(del, { pointerId: 1 })
+
+	expect(sendKey.mock.calls).toEqual([["delete", "HOLD"]])
+
+	vi.advanceTimersByTime(KEY_REPEAT_DELAY_MS - 1)
+	expect(sendKey.mock.calls).toEqual([["delete", "HOLD"]])
+
+	vi.advanceTimersByTime(1)
+	vi.advanceTimersByTime(KEY_REPEAT_INTERVAL_MS)
+	expect(sendKey.mock.calls.filter((call) => call[1] === "HOLD")).toHaveLength(
+		2,
+	)
+
+	vi.advanceTimersByTime(KEY_REPEAT_INTERVAL_MS)
+	expect(sendKey.mock.calls.filter((call) => call[1] === "HOLD")).toHaveLength(
+		3,
+	)
+
+	fireEvent.pointerUp(del, { pointerId: 1 })
+	expect(
+		sendKey.mock.calls.filter((call) => call[1] === "RELEASE"),
+	).toHaveLength(1)
+
+	vi.advanceTimersByTime(KEY_REPEAT_INTERVAL_MS * 4)
+	expect(sendKey.mock.calls.filter((call) => call[1] === "HOLD")).toHaveLength(
+		3,
+	)
+})
+
+it("uses one repeat sequence for two fingers and releases once", () => {
+	vi.useFakeTimers()
+	const sendKey = vi.fn()
+	render(<ExtraKeys sendKey={sendKey} onInputFocus={vi.fn()} />)
+
+	const del = screen.getByRole("button", { name: t("extraKeys", "del") })
+	fireEvent.pointerDown(del, { pointerId: 1 })
+	fireEvent.pointerDown(del, { pointerId: 2 })
+	expect(sendKey.mock.calls.filter((call) => call[1] === "HOLD")).toHaveLength(
+		1,
+	)
+
+	vi.advanceTimersByTime(KEY_REPEAT_DELAY_MS)
+	vi.advanceTimersByTime(KEY_REPEAT_INTERVAL_MS)
+	fireEvent.pointerUp(del, { pointerId: 1 })
+	expect(
+		sendKey.mock.calls.filter((call) => call[1] === "RELEASE"),
+	).toHaveLength(0)
+
+	fireEvent.pointerUp(del, { pointerId: 2 })
+	expect(
+		sendKey.mock.calls.filter((call) => call[1] === "RELEASE"),
+	).toHaveLength(1)
+})
+
+it("releases a repeatable key on lost pointer capture", () => {
+	vi.useFakeTimers()
+	const sendKey = vi.fn()
+	render(<ExtraKeys sendKey={sendKey} onInputFocus={vi.fn()} />)
+
+	const del = screen.getByRole("button", { name: t("extraKeys", "del") })
+	fireEvent.pointerDown(del, { pointerId: 1 })
+	fireEvent.lostPointerCapture(del, { pointerId: 1 })
+
+	expect(
+		sendKey.mock.calls.filter((call) => call[1] === "RELEASE"),
+	).toHaveLength(1)
+	vi.advanceTimersByTime(KEY_REPEAT_DELAY_MS * 2)
+	expect(sendKey.mock.calls.filter((call) => call[1] === "HOLD")).toHaveLength(
+		1,
+	)
+})
+
+it("stops repeats on unmount", () => {
+	vi.useFakeTimers()
+	const sendKey = vi.fn()
+	const { unmount } = render(
+		<ExtraKeys sendKey={sendKey} onInputFocus={vi.fn()} />,
+	)
+
+	const del = screen.getByRole("button", { name: t("extraKeys", "del") })
+	fireEvent.pointerDown(del, { pointerId: 1 })
+	unmount()
+
+	expect(
+		sendKey.mock.calls.filter((call) => call[1] === "RELEASE"),
+	).toHaveLength(1)
+	vi.advanceTimersByTime(KEY_REPEAT_DELAY_MS * 2)
+	expect(sendKey.mock.calls.filter((call) => call[1] === "HOLD")).toHaveLength(
+		1,
+	)
+})
+
+it("stops repeats on disconnect", () => {
+	vi.useFakeTimers()
+	const sendKey = vi.fn()
+	const { rerender } = render(
+		<ExtraKeys connected sendKey={sendKey} onInputFocus={vi.fn()} />,
+	)
+
+	const del = screen.getByRole("button", { name: t("extraKeys", "del") })
+	fireEvent.pointerDown(del, { pointerId: 1 })
+	rerender(
+		<ExtraKeys connected={false} sendKey={sendKey} onInputFocus={vi.fn()} />,
+	)
+
+	expect(
+		sendKey.mock.calls.filter((call) => call[1] === "RELEASE"),
+	).toHaveLength(1)
+	vi.advanceTimersByTime(KEY_REPEAT_DELAY_MS * 2)
+	expect(sendKey.mock.calls.filter((call) => call[1] === "HOLD")).toHaveLength(
+		1,
+	)
 })

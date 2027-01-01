@@ -1,7 +1,10 @@
 import type React from "react"
-import { useState } from "react"
+import { useEffect, useState } from "react"
 import { t } from "@/utils/i18n"
-import { activationHandlers } from "./activationHandlers"
+import {
+	activationHandlers,
+	stopAllActivationRepeats,
+} from "./activationHandlers"
 import {
 	ArrowDown,
 	ArrowLeft,
@@ -22,13 +25,21 @@ interface ExtraKeysProps {
 	sendKey: (key: string, pos?: "HOLD" | "RELEASE") => void
 	onInputFocus: () => void
 	orientation?: "horizontal" | "vertical"
+	connected?: boolean
 }
 
 export const ExtraKeys: React.FC<ExtraKeysProps> = ({
 	sendKey,
 	orientation = "horizontal",
+	connected = true,
 }) => {
 	const [isPlaying, setIsPlaying] = useState(false)
+
+	useEffect(() => {
+		if (!connected) stopAllActivationRepeats()
+	}, [connected])
+
+	useEffect(() => stopAllActivationRepeats, [])
 
 	const handlePlayPause = () => {
 		sendKey(isPlaying ? "audiopause" : "audioplay")
@@ -42,24 +53,28 @@ export const ExtraKeys: React.FC<ExtraKeysProps> = ({
 				key: "audiomute",
 				type: "media",
 				label: t("extraKeys", "mute"),
+				repeat: false,
 			},
 			{
 				icon: <Volume1 size={16} />,
 				key: "audiovoldown",
 				type: "media",
 				label: t("extraKeys", "volDown"),
+				repeat: true,
 			},
 			{
 				icon: <Volume2 size={16} />,
 				key: "audiovolup",
 				type: "media",
 				label: t("extraKeys", "volUp"),
+				repeat: true,
 			},
 			{
 				icon: <SkipBack size={16} />,
 				key: "audioprev",
 				type: "media",
 				label: t("extraKeys", "prev"),
+				repeat: false,
 			},
 			{
 				icon: isPlaying ? <Pause size={16} /> : <Play size={16} />,
@@ -67,135 +82,227 @@ export const ExtraKeys: React.FC<ExtraKeysProps> = ({
 				key: "playpause",
 				type: "media",
 				label: t("extraKeys", "playPause"),
+				repeat: false,
 			},
 			{
 				icon: <SkipForward size={16} />,
 				key: "audionext",
 				type: "media",
 				label: t("extraKeys", "next"),
+				repeat: false,
 			},
 		],
 		[
-			{ label: t("extraKeys", "esc"), key: "escape", type: "action" },
-			{ label: t("extraKeys", "tab"), key: "tab", type: "action" },
-			{ label: t("extraKeys", "ptrSc"), key: "printscreen", type: "action" },
-			{ label: t("extraKeys", "end"), key: "end", type: "action" },
-			{ label: t("extraKeys", "pgUp"), key: "pageup", type: "action" },
-			{ label: t("extraKeys", "pgDn"), key: "pagedown", type: "action" },
+			{
+				label: t("extraKeys", "esc"),
+				key: "escape",
+				type: "action",
+				repeat: false,
+			},
+			{
+				label: t("extraKeys", "tab"),
+				key: "tab",
+				type: "action",
+				repeat: true,
+			},
+			{
+				label: t("extraKeys", "ptrSc"),
+				key: "printscreen",
+				type: "action",
+				repeat: false,
+			},
+			{
+				label: t("extraKeys", "end"),
+				key: "end",
+				type: "action",
+				repeat: false,
+			},
+			{
+				label: t("extraKeys", "pgUp"),
+				key: "pageup",
+				type: "action",
+				repeat: true,
+			},
+			{
+				label: t("extraKeys", "pgDn"),
+				key: "pagedown",
+				type: "action",
+				repeat: true,
+			},
 		],
 		[
-			{ label: t("extraKeys", "meta"), key: "meta", type: "mod" },
-			{ label: t("extraKeys", "alt"), key: "alt", type: "mod" },
+			{
+				label: t("extraKeys", "meta"),
+				key: "meta",
+				type: "mod",
+				repeat: false,
+			},
+			{ label: t("extraKeys", "alt"), key: "alt", type: "mod", repeat: false },
 			{
 				icon: <Space size={16} />,
 				key: "space",
 				type: "action",
 				label: t("extraKeys", "space"),
+				repeat: true,
 			},
-			{ label: t("extraKeys", "shift"), key: "shift", type: "mod" },
+			{
+				label: t("extraKeys", "shift"),
+				key: "shift",
+				type: "mod",
+				repeat: false,
+			},
 			{
 				icon: <ArrowUp size={16} />,
 				key: "arrowup",
 				type: "arrow",
 				label: t("extraKeys", "up"),
+				repeat: true,
 			},
 			{
 				icon: <CornerDownLeft size={16} />,
 				key: "enter",
 				type: "action",
 				label: t("extraKeys", "enter"),
+				repeat: true,
 			},
 		],
 		[
-			{ label: t("extraKeys", "ctrl"), key: "control", type: "mod" },
-			{ label: t("extraKeys", "menu"), key: "menu", type: "mod" },
-			{ label: t("extraKeys", "del"), key: "delete", type: "action" },
+			{
+				label: t("extraKeys", "ctrl"),
+				key: "control",
+				type: "mod",
+				repeat: false,
+			},
+			{
+				label: t("extraKeys", "menu"),
+				key: "menu",
+				type: "mod",
+				repeat: false,
+			},
+			{
+				label: t("extraKeys", "del"),
+				key: "delete",
+				type: "action",
+				repeat: true,
+			},
 			{
 				icon: <ArrowLeft size={16} />,
 				key: "arrowleft",
 				type: "arrow",
 				label: t("extraKeys", "left"),
+				repeat: true,
 			},
 			{
 				icon: <ArrowDown size={16} />,
 				key: "arrowdown",
 				type: "arrow",
 				label: t("extraKeys", "down"),
+				repeat: true,
 			},
 			{
 				icon: <ArrowRight size={16} />,
 				key: "arrowright",
 				type: "arrow",
 				label: t("extraKeys", "right"),
+				repeat: true,
 			},
 		],
 		[
-			{ label: "F1", key: "f1", type: "fn" },
-			{ label: "F2", key: "f2", type: "fn" },
-			{ label: "F3", key: "f3", type: "fn" },
-			{ label: "F4", key: "f4", type: "fn" },
-			{ label: "F5", key: "f5", type: "fn" },
-			{ label: "F6", key: "f6", type: "fn" },
+			{ label: "F1", key: "f1", type: "fn", repeat: false },
+			{ label: "F2", key: "f2", type: "fn", repeat: false },
+			{ label: "F3", key: "f3", type: "fn", repeat: false },
+			{ label: "F4", key: "f4", type: "fn", repeat: false },
+			{ label: "F5", key: "f5", type: "fn", repeat: false },
+			{ label: "F6", key: "f6", type: "fn", repeat: false },
 		],
 		[
-			{ label: "F7", key: "f7", type: "fn" },
-			{ label: "F8", key: "f8", type: "fn" },
-			{ label: "F9", key: "f9", type: "fn" },
-			{ label: "F10", key: "f10", type: "fn" },
-			{ label: "F11", key: "f11", type: "fn" },
-			{ label: "F12", key: "f12", type: "fn" },
+			{ label: "F7", key: "f7", type: "fn", repeat: false },
+			{ label: "F8", key: "f8", type: "fn", repeat: false },
+			{ label: "F9", key: "f9", type: "fn", repeat: false },
+			{ label: "F10", key: "f10", type: "fn", repeat: false },
+			{ label: "F11", key: "f11", type: "fn", repeat: false },
+			{ label: "F12", key: "f12", type: "fn", repeat: false },
 		],
 	]
 
 	const keyGroupsVertical = [
-		keyGroups[0], // Media
+		keyGroups[0],
 		[
 			...keyGroups[1],
-			...[
-				{
-					icon: <Space size={16} />,
-					key: "space",
-					type: "action",
-					label: t("extraKeys", "space"),
-				},
-				{ label: t("extraKeys", "meta"), key: "meta", type: "mod" },
-				{ label: t("extraKeys", "alt"), key: "alt", type: "mod" },
-				{ label: t("extraKeys", "shift"), key: "shift", type: "mod" },
-				{ label: t("extraKeys", "ctrl"), key: "control", type: "mod" },
-				{ label: t("extraKeys", "menu"), key: "menu", type: "mod" },
-			],
+			{
+				icon: <Space size={16} />,
+				key: "space",
+				type: "action",
+				label: t("extraKeys", "space"),
+				repeat: true,
+			},
+			{
+				label: t("extraKeys", "meta"),
+				key: "meta",
+				type: "mod",
+				repeat: false,
+			},
+			{ label: t("extraKeys", "alt"), key: "alt", type: "mod", repeat: false },
+			{
+				label: t("extraKeys", "shift"),
+				key: "shift",
+				type: "mod",
+				repeat: false,
+			},
+			{
+				label: t("extraKeys", "ctrl"),
+				key: "control",
+				type: "mod",
+				repeat: false,
+			},
+			{
+				label: t("extraKeys", "menu"),
+				key: "menu",
+				type: "mod",
+				repeat: false,
+			},
 		],
 		[
-			{ label: t("extraKeys", "del"), key: "delete", type: "action" },
+			{
+				label: t("extraKeys", "del"),
+				key: "delete",
+				type: "action",
+				repeat: true,
+			},
 			{
 				icon: <ArrowUp size={16} />,
 				key: "arrowup",
 				type: "arrow",
 				label: t("extraKeys", "up"),
+				repeat: true,
 			},
 			{
 				icon: <CornerDownLeft size={16} />,
 				key: "enter",
 				type: "action",
 				label: t("extraKeys", "enter"),
+				repeat: true,
 			},
 			{
 				icon: <ArrowLeft size={16} />,
 				key: "arrowleft",
 				type: "arrow",
 				label: t("extraKeys", "left"),
+				repeat: true,
 			},
 			{
 				icon: <ArrowDown size={16} />,
 				key: "arrowdown",
 				type: "arrow",
 				label: t("extraKeys", "down"),
+				repeat: true,
 			},
 			{
 				icon: <ArrowRight size={16} />,
 				key: "arrowright",
 				type: "arrow",
 				label: t("extraKeys", "right"),
+				repeat: true,
 			},
 		],
 		[...keyGroups[4], ...keyGroups[5]],
@@ -224,18 +331,19 @@ export const ExtraKeys: React.FC<ExtraKeysProps> = ({
 		type?: string
 		label?: string
 		action?: () => void
+		repeat: boolean
 	}) => {
 		const trigger = () => {
 			if (k.action) k.action()
 			else if (k.key) sendKey(k.key)
 		}
 
-		// Arrow keys hold while pressed so games get a sustained key-down, not a tap.
 		const holdOpts =
-			k.type === "arrow" && k.key
+			k.repeat && k.key
 				? {
 						onHold: () => sendKey(k.key, "HOLD"),
 						onRelease: () => sendKey(k.key, "RELEASE"),
+						repeat: true,
 					}
 				: undefined
 
