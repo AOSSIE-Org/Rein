@@ -427,53 +427,142 @@ describe("WebRTCManager concurrent session cap", () => {
 		},
 	)
 
-	it("awaits async pc.close() before reusing an evicted session's slot", async () => {
-		const opened: Awaited<ReturnType<typeof openSession>>[] = []
-		for (let i = 0; i < MAX_SESSIONS; i++) {
-			const entry = await openSession(manager)
-			if (i > 0) entry.peer.connect()
-			opened.push(entry)
-		}
+	it.each([
+		["normal eviction", false],
+		["concurrent DELETE before pc.close() finishes", true],
+	] as const)(
+		"awaits async pc.close() before reusing an evicted session's slot (%s)",
+		async (_scenario, deleteDuringEviction) => {
+			const opened: Awaited<ReturnType<typeof openSession>>[] = []
+			for (let i = 0; i < MAX_SESSIONS; i++) {
+				const entry = await openSession(manager)
+				if (i > 0) entry.peer.connect()
+				opened.push(entry)
+			}
 
-		const stale = opened[0]
-		let resolveClose!: () => void
-		const closeSpy = vi.spyOn(stale.peer, "close").mockImplementationOnce(
-			() =>
-				new Promise<void>((resolve) => {
-					resolveClose = () => {
-						stale.peer.connectionState = "closed"
-						resolve()
-					}
-				}),
-		)
+			const stale = opened[0]
+			let resolveClose!: () => void
+			const closeSpy = vi.spyOn(stale.peer, "close").mockImplementationOnce(
+				() =>
+					new Promise<void>((resolve) => {
+						resolveClose = () => {
+							stale.peer.connectionState = "closed"
+							resolve()
+						}
+					}),
+			)
 
-		const replacementPromise = manager.handleOffer("127.0.0.1", undefined, null)
-		await Promise.resolve()
+			const replacementPromise = manager.handleOffer(
+				"127.0.0.1",
+				undefined,
+				null,
+			)
+			await Promise.resolve()
 
-		// Replacement RTCPeerConnection is not created while stale ICE sockets are closing.
-		expect(closeSpy).toHaveBeenCalledTimes(1)
-		expect(peers).toHaveLength(MAX_SESSIONS)
+			// Replacement RTCPeerConnection is not created while stale ICE sockets are closing.
+			expect(closeSpy).toHaveBeenCalledTimes(1)
+			expect(peers).toHaveLength(MAX_SESSIONS)
 
-		// A concurrent offer must not reclaim the in-progress eviction slot or double-evict.
-		const concurrent = await manager.handleOffer("127.0.0.1", undefined, null)
-		expect(concurrent).toEqual({
-			ok: false,
-			status: 429,
-			error: "Too many active sessions",
-		})
-		expect(closeSpy).toHaveBeenCalledTimes(1)
-		expect(peers).toHaveLength(MAX_SESSIONS)
+			if (deleteDuringEviction) {
+				// Concurrent DELETE removes the session from the registry without
+				// calling pc.close() a second time or releasing its slot early.
+				expect(
+					manager.handleDisconnect(
+						"127.0.0.1",
+						undefined,
+						null,
+						stale.sessionId,
+					),
+				).toEqual({ ok: true })
+				expect(inputDestroy).toHaveBeenCalledTimes(1)
+				expect(manager.getSessions()).toHaveLength(MAX_SESSIONS - 1)
+			}
 
-		resolveClose()
-		const replacement = await replacementPromise
-		expect(replacement.ok).toBe(true)
-		expect(peers).toHaveLength(MAX_SESSIONS + 1)
-		expect(inputDestroy).toHaveBeenCalledTimes(1)
-		expect(manager.getSessions()).toHaveLength(MAX_SESSIONS)
-		expect(manager.getSessions().map((s) => s.id)).not.toContain(
-			stale.sessionId,
-		)
-	})
+			// A concurrent offer must not reclaim the in-progress eviction slot or double-evict.
+			const concurrent = await manager.handleOffer("127.0.0.1", undefined, null)
+			expect(concurrent).toEqual({
+				ok: false,
+				status: 429,
+				error: "Too many active sessions",
+			})
+			expect(closeSpy).toHaveBeenCalledTimes(1)
+			expect(peers).toHaveLength(MAX_SESSIONS)
+
+			resolveClose()
+			const replacement = await replacementPromise
+			expect(replacement.ok).toBe(true)
+			expect(peers).toHaveLength(MAX_SESSIONS + 1)
+			expect(inputDestroy).toHaveBeenCalledTimes(1)
+			expect(manager.getSessions()).toHaveLength(MAX_SESSIONS)
+			expect(manager.getSessions().map((s) => s.id)).not.toContain(
+				stale.sessionId,
+			)
+		},
+	)
+
+	it.each([
+		["handleDisconnect", "resolve"],
+		["handleDisconnect", "reject"],
+		["iceFailed", "resolve"],
+	] as const)(
+		"retains slot during async pc.close() on %s until close %ss",
+		async (removalTrigger, outcome) => {
+			const opened: Awaited<ReturnType<typeof openSession>>[] = []
+			for (let i = 0; i < MAX_SESSIONS; i++) {
+				const entry = await openSession(manager)
+				entry.peer.connect()
+				opened.push(entry)
+			}
+
+			const target = opened[0]
+			let settleClose!: () => void
+			vi.spyOn(target.peer, "close").mockImplementationOnce(
+				() =>
+					new Promise<void>((resolve, reject) => {
+						settleClose = () => {
+							target.peer.connectionState = "closed"
+							if (outcome === "resolve") {
+								resolve()
+							} else {
+								reject(new Error("close failed"))
+							}
+						}
+					}),
+			)
+
+			if (removalTrigger === "handleDisconnect") {
+				expect(
+					manager.handleDisconnect(
+						"127.0.0.1",
+						undefined,
+						null,
+						target.sessionId,
+					),
+				).toEqual({ ok: true })
+			} else {
+				target.peer.iceConnectionStateChange.execute("failed")
+			}
+
+			expect(manager.getSessions()).toHaveLength(MAX_SESSIONS - 1)
+			expect(inputDestroy).toHaveBeenCalledTimes(1)
+
+			// Slot stays reserved while peer close is still in progress.
+			expect(await manager.handleOffer("127.0.0.1", undefined, null)).toEqual({
+				ok: false,
+				status: 429,
+				error: "Too many active sessions",
+			})
+			expect(peers).toHaveLength(MAX_SESSIONS)
+
+			settleClose()
+			await Promise.resolve()
+
+			const replacement = await openSession(manager)
+			expect(replacement.sessionId).toBeTruthy()
+			expect(peers).toHaveLength(MAX_SESSIONS + 1)
+			expect(manager.getSessions()).toHaveLength(MAX_SESSIONS)
+		},
+	)
 
 	it("accepts new offers again after a connected session disconnects or fails", async () => {
 		const opened: Awaited<ReturnType<typeof openSession>>[] = []
