@@ -45,6 +45,7 @@ export const useTrackpadGesture = (
 	const TOUCH_TIMEOUT = 250
 	const PINCH_THRESHOLD = 10
 	const lastPinchDist = useRef<number | null>(null)
+	const pinchStartDist = useRef<number | null>(null)
 	const pinching = useRef(false)
 
 	/**
@@ -108,7 +109,9 @@ export const useTrackpadGesture = (
 			const dist = getTouchDistance(touches[0], touches[1])
 			const delta =
 				lastPinchDist.current !== null ? dist - lastPinchDist.current : 0
-			if (pinching.current || Math.abs(delta) > PINCH_THRESHOLD) {
+			const cumulativeDelta =
+				pinchStartDist.current !== null ? dist - pinchStartDist.current : 0
+			if (pinching.current || Math.abs(cumulativeDelta) > PINCH_THRESHOLD) {
 				pinching.current = true
 				lastPinchDist.current = dist
 				send({ type: "zoom", delta })
@@ -140,8 +143,8 @@ export const useTrackpadGesture = (
 	const handleTouchStart = (e: React.TouchEvent) => {
 		if (ongoingTouches.current.size === 0) {
 			startTimeStamp.current = e.timeStamp
+			moved.current = false
 		}
-		moved.current = false
 		const touches = e.changedTouches
 		for (let i = 0; i < touches.length; i++) {
 			const touch = touches[i]
@@ -162,7 +165,9 @@ export const useTrackpadGesture = (
 
 		if (ongoingTouches.current.size === 2) {
 			const touches = Array.from(ongoingTouches.current.values())
-			lastPinchDist.current = getTouchDistance(touches[0], touches[1])
+			const initialDist = getTouchDistance(touches[0], touches[1])
+			lastPinchDist.current = initialDist
+			pinchStartDist.current = initialDist
 			pinching.current = false
 		}
 
@@ -220,6 +225,20 @@ export const useTrackpadGesture = (
 			tracked.timeStamp = e.timeStamp
 		}
 
+		if (
+			!moved.current &&
+			!scrollMode &&
+			touchCount === 2 &&
+			pinchStartDist.current !== null &&
+			movedTouchesCount > 0
+		) {
+			const activeTouches = Array.from(ongoingTouches.current.values())
+			const dist = getTouchDistance(activeTouches[0], activeTouches[1])
+			if (Math.abs(dist - pinchStartDist.current) > PINCH_THRESHOLD) {
+				moved.current = true
+			}
+		}
+
 		// Normalize movement by number of touches that actually moved to prevent sensitivity doubling
 		if (moved.current && movedTouchesCount > 0) {
 			processMovement(sumX / movedTouchesCount, sumY / movedTouchesCount)
@@ -236,8 +255,16 @@ export const useTrackpadGesture = (
 			}
 		}
 
-		if (ongoingTouches.current.size < 2) {
+		if (ongoingTouches.current.size === 2) {
+			const activeTouches = Array.from(ongoingTouches.current.values())
+			const dist = getTouchDistance(activeTouches[0], activeTouches[1])
+			lastPinchDist.current = dist
+			pinchStartDist.current = dist
+			pinching.current = false
+		} else if (ongoingTouches.current.size < 2) {
 			lastPinchDist.current = null
+			// Cleared defensively; reassigned when a second touch lands in handleTouchStart
+			pinchStartDist.current = null
 			pinching.current = false
 		}
 
@@ -325,7 +352,9 @@ export const useTrackpadGesture = (
 
 		// Remove all cancelled touches from tracking
 		for (let i = 0; i < touches.length; i++) {
-			ongoingTouches.current.delete(touches[i].identifier)
+			if (ongoingTouches.current.delete(touches[i].identifier)) {
+				moved.current = true
+			}
 		}
 
 		// If no touches remain, fully reset the gesture state
@@ -334,6 +363,7 @@ export const useTrackpadGesture = (
 			moved.current = false
 			releasedCount.current = 0
 			lastPinchDist.current = null
+			pinchStartDist.current = null
 			pinching.current = false
 
 			if (dragging.current) {
@@ -345,8 +375,16 @@ export const useTrackpadGesture = (
 				clearTimeout(draggingTimeout.current)
 				draggingTimeout.current = null
 			}
+		} else if (ongoingTouches.current.size === 2) {
+			const activeTouches = Array.from(ongoingTouches.current.values())
+			const dist = getTouchDistance(activeTouches[0], activeTouches[1])
+			lastPinchDist.current = dist
+			pinchStartDist.current = dist
+			pinching.current = false
 		} else if (ongoingTouches.current.size < 2) {
 			lastPinchDist.current = null
+			// Cleared defensively; reassigned when a second touch lands in handleTouchStart
+			pinchStartDist.current = null
 			pinching.current = false
 		}
 	}
