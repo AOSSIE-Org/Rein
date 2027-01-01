@@ -688,4 +688,65 @@ describe("signalling server lifecycle", () => {
 		startupGate.resolve()
 		await flushMicrotasks()
 	})
+
+	it("runs stopServer and closes httpServer when Electron parentPort sends shutdown", async () => {
+		const { EventEmitter } = await import("node:events")
+		const parentPort = new EventEmitter()
+		const exitSpy = vi
+			.spyOn(process, "exit")
+			.mockImplementation((() => undefined) as never)
+		vi.spyOn(process, "once").mockReturnValue(process)
+		Object.defineProperty(process, "parentPort", {
+			value: parentPort,
+			configurable: true,
+		})
+
+		try {
+			const webrtcGate = createDeferred()
+			const gstGate = createDeferred()
+			mockState.webrtcShutdown.mockReturnValueOnce(webrtcGate.promise)
+			mockState.gstStop.mockReturnValueOnce(gstGate.promise)
+
+			const { server } = await startHttpSignalingServer()
+			const originalClose = server.close.bind(server)
+			let finishClose!: () => void
+			const closeSpy = vi.spyOn(server, "close").mockImplementation(((
+				cb?: (err?: Error) => void,
+			) => {
+				originalClose(() => {
+					finishClose = () => cb?.()
+				})
+				return server
+			}) as typeof server.close)
+			const closeIdleSpy = vi.spyOn(server, "closeIdleConnections")
+
+			// Unrelated IPC messages must not shut down the server.
+			parentPort.emit("message", { data: { type: "ping" } })
+			await flushMicrotasks()
+			expect(mockState.webrtcShutdown).not.toHaveBeenCalled()
+			expect(exitSpy).not.toHaveBeenCalled()
+
+			parentPort.emit("message", { data: { type: "shutdown" } })
+			await flushMicrotasks()
+			expect(closeSpy).toHaveBeenCalledTimes(1)
+			expect(closeIdleSpy).toHaveBeenCalled()
+			expect(mockState.webrtcShutdown).toHaveBeenCalledTimes(1)
+			expect(exitSpy).not.toHaveBeenCalled()
+
+			webrtcGate.resolve()
+			await flushMicrotasks()
+			expect(mockState.gstStop).toHaveBeenCalledTimes(1)
+			expect(exitSpy).not.toHaveBeenCalled()
+
+			gstGate.resolve()
+			await flushMicrotasks()
+			expect(exitSpy).not.toHaveBeenCalled()
+
+			await vi.waitFor(() => expect(finishClose).toBeDefined())
+			finishClose()
+			await vi.waitFor(() => expect(exitSpy).toHaveBeenCalledWith(0))
+		} finally {
+			delete (process as unknown as { parentPort?: unknown }).parentPort
+		}
+	})
 })
