@@ -51,6 +51,26 @@ export function handleLatency(
 		})
 }
 
+const debugSseCleanups = new WeakMap<ServerResponse, () => void>()
+
+export function closeDebugSseClients(sseClients: Set<ServerResponse>): void {
+	for (const res of [...sseClients]) {
+		const cleanup = debugSseCleanups.get(res)
+		if (cleanup) {
+			cleanup()
+		} else {
+			sseClients.delete(res)
+		}
+		if (!res.writableEnded) {
+			try {
+				res.end()
+			} catch {
+				/* client gone already */
+			}
+		}
+	}
+}
+
 export function handleLogs(
 	req: IncomingMessage,
 	res: ServerResponse,
@@ -77,14 +97,15 @@ export function handleLogs(
 		try {
 			res.write(": keep-alive\n\n")
 		} catch {
-			deps.sseClients.delete(res)
-			clearInterval(keepAliveTimer)
+			cleanupSse()
 		}
 	}, 15_000)
 	const cleanupSse = () => {
-		deps.sseClients.delete(res)
 		clearInterval(keepAliveTimer)
+		deps.sseClients.delete(res)
+		debugSseCleanups.delete(res)
 	}
+	debugSseCleanups.set(res, cleanupSse)
 	// The request completes before the long-lived SSE response closes.
 	res.on("close", cleanupSse)
 	res.on("error", cleanupSse)
