@@ -33,7 +33,7 @@ vi.mock("@imxade/inject/windows", () => ({
 	createSyntheticPointerDevice,
 	injectPointerInput,
 	destroySyntheticPointerDevice,
-	PT_TOUCHPAD: 2,
+	PT_TOUCH: 2,
 	POINTER_FLAG_NEW: 0x00000001,
 	POINTER_FLAG_INRANGE: 0x00000002,
 	POINTER_FLAG_INCONTACT: 0x00000004,
