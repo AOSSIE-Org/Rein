@@ -148,19 +148,31 @@ export function FileShareOverlay() {
 				setFilterOpen(false)
 			}
 		}
-		const handleKeyDown = (e: KeyboardEvent) => {
-			if (e.key === "Escape") {
-				filterButtonRef.current?.focus()
-				setFilterOpen(false)
-			}
-		}
 		document.addEventListener("pointerdown", handlePointerDown)
-		document.addEventListener("keydown", handleKeyDown)
 		return () => {
 			document.removeEventListener("pointerdown", handlePointerDown)
-			document.removeEventListener("keydown", handleKeyDown)
 		}
 	}, [filterOpen])
+
+	useEffect(() => {
+		if (!overlayOpen) return
+		const handleKeyDown = (e: KeyboardEvent) => {
+			if (e.key !== "Escape" || e.isComposing) return
+			e.preventDefault()
+			e.stopPropagation()
+			if (filterOpen) {
+				filterButtonRef.current?.focus()
+				setFilterOpen(false)
+				return
+			}
+			setOverlayOpen(false)
+		}
+		// Capture phase prevents Escape from leaking to underlying inputs (e.g. Trackpad's hidden keyboard input)
+		document.addEventListener("keydown", handleKeyDown, true)
+		return () => {
+			document.removeEventListener("keydown", handleKeyDown, true)
+		}
+	}, [overlayOpen, filterOpen, setOverlayOpen])
 
 	const filteredItems = useMemo(() => {
 		const q = searchQuery.trim().toLowerCase()
