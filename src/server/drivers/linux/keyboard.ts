@@ -8,7 +8,7 @@
 import type { UinputDevice } from "@imxade/inject/linux"
 import { EV_KEY, KEY_PRESS, KEY_RELEASE } from "./constants.ts"
 import { LINUX_KEY_MAP } from "../keyMap.ts"
-import { resolveChar } from "../utils.ts"
+import { resolveChar, resolveComboCodes } from "../utils.ts"
 
 export class LinuxKeyboard {
 	private device: Pick<UinputDevice, "emit" | "sync">
@@ -36,14 +36,9 @@ export class LinuxKeyboard {
 	}
 
 	injectCombo(keys: string[]): void {
-		const codes: number[] = []
-		for (const k of keys) {
-			const code = LINUX_KEY_MAP[k.toLowerCase()]
-			if (code !== undefined) {
-				codes.push(code)
-			} else {
-				console.warn("[LinuxKeyboard] Unknown combo key:", k)
-			}
+		const { codes, unknown } = resolveComboCodes(keys, LINUX_KEY_MAP)
+		for (const k of unknown) {
+			console.warn("[LinuxKeyboard] Unknown combo key:", k)
 		}
 		if (codes.length === 0) return
 

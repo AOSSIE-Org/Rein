@@ -15,6 +15,7 @@ import {
 	type WindowsInput,
 } from "@imxade/inject/windows"
 import { EXTENDED_KEY_VKS, VK_MAP, VK_TO_SCANCODE } from "../keyMap.ts"
+import { resolveComboCodes } from "../utils.ts"
 import { MAX_INPUT_EVENTS_PER_BATCH } from "./constants.ts"
 
 export class WindowsKeyboard {
@@ -63,9 +64,7 @@ export class WindowsKeyboard {
 	}
 
 	injectCombo(keys: string[]): void {
-		const vks = keys
-			.map((k) => VK_MAP[k.toLowerCase()])
-			.filter((vk): vk is number => vk !== undefined)
+		const { codes: vks } = resolveComboCodes(keys, VK_MAP)
 
 		if (vks.length === 0) {
 			console.warn("[Combo] No valid VK codes found, aborting")
