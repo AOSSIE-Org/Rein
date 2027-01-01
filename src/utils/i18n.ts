@@ -100,6 +100,7 @@ export const i18n = {
 				"Server config saved. Please restart Rein for the changes to take effect.",
 			saveConfig: "Save Config",
 			saving: "Saving\u2026",
+			saved: "Saved",
 			invalidPortAlert: "Please enter a valid port number (1\u201365535).",
 			sharedDirectory: "Shared Download & Upload Directory",
 			sharedDirectoryHelp:
@@ -110,6 +111,7 @@ export const i18n = {
 			unknownError: "Unknown error",
 		},
 		controlBar: {
+			controls: "Controls",
 			scrollMode: "Toggle scroll",
 			leftClick: "Left click",
 			rightClick: "Right click",
@@ -132,6 +134,10 @@ export const i18n = {
 			scrollActive: "SCROLL Active",
 		},
 		extraKeys: {
+			groupMedia: "Media",
+			groupKeys: "Keys",
+			groupNavigation: "Navigation",
+			groupFunction: "Function",
 			mute: "Mute",
 			volDown: "Vol Down",
 			volUp: "Vol Up",
