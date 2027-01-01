@@ -22,6 +22,7 @@ import {
 } from "./utils.ts"
 import {
 	loadServerConfig,
+	resolveDisplayConfig,
 	saveServerConfig,
 	validateUploadDir,
 	type ServerConfig,
@@ -443,15 +444,17 @@ export function attachSignalingRoutes(server: any): void {
 			// Config  POST /api/config
 			if (pathname === "/api/config" && req.method === "GET") {
 				if (!requireAuth(req, res)) return
-				const { framerate, streamQuality, frontendPort, uploadDir } =
-					loadServerConfig()
+				const cfg = loadServerConfig()
+				const { displayMode, monitorIndex } = resolveDisplayConfig(cfg)
 				json(res, 200, {
 					ok: true,
 					config: {
-						framerate: framerate ?? null,
-						streamQuality: streamQuality ?? "performance",
-						frontendPort: frontendPort ?? null,
-						uploadDir: uploadDir ?? null,
+						framerate: cfg.framerate ?? null,
+						streamQuality: cfg.streamQuality ?? "performance",
+						frontendPort: cfg.frontendPort ?? null,
+						uploadDir: cfg.uploadDir ?? null,
+						displayMode,
+						monitorIndex,
 					},
 				})
 				return
@@ -465,6 +468,8 @@ export function attachSignalingRoutes(server: any): void {
 						streamQuality?: string
 						frontendPort?: number
 						uploadDir?: string
+						displayMode?: "duplicate" | "extended"
+						monitorIndex?: number
 						sessionId?: string
 					}
 				>(req)
@@ -474,6 +479,8 @@ export function attachSignalingRoutes(server: any): void {
 							streamQuality,
 							frontendPort,
 							uploadDir,
+							displayMode,
+							monitorIndex,
 							sessionId,
 							...rest
 						} = config
@@ -497,6 +504,34 @@ export function attachSignalingRoutes(server: any): void {
 						// GStreamer and server fields are persisted to writable config and take effect on restart
 						const gstFields: Partial<ServerConfig> = {}
 						if ("framerate" in config) gstFields.framerate = framerate ?? null
+						if ("displayMode" in config) {
+							const dm = config.displayMode
+							if (dm === "duplicate" || dm === "extended") {
+								gstFields.displayMode = dm
+								if (
+									dm === "extended" &&
+									"monitorIndex" in config &&
+									typeof monitorIndex === "number" &&
+									Number.isFinite(monitorIndex) &&
+									monitorIndex > 0
+								) {
+									gstFields.monitorIndex = Math.max(
+										1,
+										Math.min(10, Math.floor(monitorIndex)),
+									)
+								} else {
+									gstFields.monitorIndex = dm === "extended" ? 1 : 0
+								}
+							}
+						} else if (
+							"monitorIndex" in config &&
+							typeof monitorIndex === "number" &&
+							Number.isFinite(monitorIndex)
+						) {
+							const idx = Math.max(0, Math.min(10, Math.floor(monitorIndex)))
+							gstFields.monitorIndex = idx
+							gstFields.displayMode = idx > 0 ? "extended" : "duplicate"
+						}
 						if ("uploadDir" in config && typeof uploadDir === "string") {
 							const uploadDirCheck = validateUploadDir(uploadDir)
 							if (!uploadDirCheck.ok) {
@@ -524,12 +559,21 @@ export function attachSignalingRoutes(server: any): void {
 							gstFields.frontendPort = frontendPort
 						}
 						const currentCfg = loadServerConfig()
+						const {
+							displayMode: currentDisplayMode,
+							monitorIndex: currentMonitorIndex,
+						} = resolveDisplayConfig(currentCfg)
 						const hasGstChange =
 							("framerate" in config &&
 								(framerate ?? null) !== (currentCfg.framerate ?? null)) ||
 							("streamQuality" in config &&
 								streamQuality !== undefined &&
-								streamQuality !== (currentCfg.streamQuality ?? "performance"))
+								streamQuality !==
+									(currentCfg.streamQuality ?? "performance")) ||
+							(gstFields.displayMode !== undefined &&
+								gstFields.displayMode !== currentDisplayMode) ||
+							(gstFields.monitorIndex !== undefined &&
+								gstFields.monitorIndex !== currentMonitorIndex)
 
 						if (Object.keys(gstFields).length > 0) {
 							saveServerConfig(gstFields)
@@ -807,5 +851,18 @@ function registerShutdownHandlers(): void {
 	})
 	process.once("SIGTERM", () => {
 		handleExitSignal("SIGTERM")
+	})
+	const parentPort = (
+		process as NodeJS.Process & {
+			parentPort?: {
+				on: (event: string, cb: (e: { data?: unknown }) => void) => void
+			}
+		}
+	).parentPort
+	parentPort?.on("message", (event) => {
+		const data = event?.data as { type?: string } | undefined
+		if (data?.type === "shutdown") {
+			handleExitSignal("shutdown")
+		}
 	})
 }

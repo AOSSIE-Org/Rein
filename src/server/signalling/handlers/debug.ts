@@ -1,5 +1,6 @@
 import type { IncomingMessage, ServerResponse } from "node:http"
 import type { WebRTCManager } from "../webRTC.ts"
+import { getActiveDisplayState } from "../../../utils/configHelper.ts"
 import {
 	requireAuth,
 	parseJsonBody,
@@ -29,6 +30,7 @@ export function handleSessions(
 		sessions,
 		inputConnectionCount: sessions.filter((s) => s.hasInputConnection).length,
 		latencyMs: deps.lastReportedLatencyMs.current,
+		activeDisplay: getActiveDisplayState(),
 	})
 }
 
