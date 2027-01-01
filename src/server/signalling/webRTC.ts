@@ -213,6 +213,8 @@ export class WebRTCManager {
 					if (session && session.mediaPaused !== parsed.paused) {
 						this.setMediaPaused(session, parsed.paused)
 					}
+					// Sent even if nothing changed: a client drops errors while it is paused.
+					if (session && !parsed.paused) this.reportCaptureError(session)
 					return
 				}
 				inputHandler.handleMessage(parsed as InputMessage).catch((err) => {
@@ -478,14 +480,16 @@ export class WebRTCManager {
 			const header = { sequenceNumber: 0, timestamp: 0 }
 			session.videoTrack.notifySourceChanged(header)
 			session.audioTrack.notifySourceChanged(header)
-
-			const diag = this.getHostDiagnostics?.()
-			const captureError = diag ? this.getCaptureError(diag) : null
-			if (captureError) {
-				pushSessionEvent(this.clients, session.sessionId, captureError)
-			}
 		}
 		this.onDemandChange?.()
+	}
+
+	private reportCaptureError(session: ClientSession): void {
+		const diag = this.getHostDiagnostics?.()
+		const captureError = diag ? this.getCaptureError(diag) : null
+		if (captureError) {
+			pushSessionEvent(this.clients, session.sessionId, captureError)
+		}
 	}
 
 	private getCaptureError(diag: HostDiagnostics): SessionSseEvent | null {

@@ -364,6 +364,21 @@ describe("WebRTCManager media demand", () => {
 		expect(eventsOf(hidden.sessionId)).toEqual([])
 	})
 
+	it("repeats a capture failure to a client that dropped it while connecting", async () => {
+		const { sessionId, peer } = await openSession(manager)
+		diagnostics.gstError = "no encoder"
+
+		setPaused(peer, false)
+
+		expect(eventsOf(sessionId)).toEqual([
+			{
+				type: "error",
+				errorType: "GStreamer Capture Error",
+				message: "no encoder",
+			},
+		])
+	})
+
 	it("reports an earlier capture failure once a hidden client wants media", async () => {
 		diagnostics.gstError = "no encoder"
 		diagnostics.inputError = "no input device"
