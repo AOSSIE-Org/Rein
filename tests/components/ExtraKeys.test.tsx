@@ -240,3 +240,55 @@ it("stops repeats on disconnect", () => {
 		1,
 	)
 })
+
+it.each(["horizontal", "vertical"] as const)(
+	"provides a Repeat On/Off toggle in the %s dock",
+	(orientation) => {
+		vi.useFakeTimers()
+		const sendKey = vi.fn()
+		const onToggleRepeat = vi.fn()
+		const { rerender } = render(
+			<ExtraKeys
+				orientation={orientation}
+				repeatEnabled
+				onToggleRepeat={onToggleRepeat}
+				sendKey={sendKey}
+				onInputFocus={vi.fn()}
+			/>,
+		)
+
+		const toggleOn = screen.getByRole("button", {
+			name: t("extraKeys", "repeatOn"),
+		})
+		expect(toggleOn.getAttribute("aria-pressed")).toBe("true")
+		fireEvent.click(toggleOn)
+		expect(onToggleRepeat).toHaveBeenCalledTimes(1)
+
+		rerender(
+			<ExtraKeys
+				orientation={orientation}
+				repeatEnabled={false}
+				onToggleRepeat={onToggleRepeat}
+				sendKey={sendKey}
+				onInputFocus={vi.fn()}
+			/>,
+		)
+
+		const toggleOff = screen.getByRole("button", {
+			name: t("extraKeys", "repeatOff"),
+		})
+		expect(toggleOff.getAttribute("aria-pressed")).toBe("false")
+
+		const del = screen.getByRole("button", { name: t("extraKeys", "del") })
+		fireEvent.pointerDown(del, { pointerId: 1 })
+		vi.advanceTimersByTime(KEY_REPEAT_DELAY_MS + KEY_REPEAT_INTERVAL_MS * 2)
+		expect(
+			sendKey.mock.calls.filter((call) => call[1] === "HOLD"),
+		).toHaveLength(1)
+
+		fireEvent.pointerUp(del, { pointerId: 1 })
+		expect(
+			sendKey.mock.calls.filter((call) => call[1] === "RELEASE"),
+		).toHaveLength(1)
+	},
+)

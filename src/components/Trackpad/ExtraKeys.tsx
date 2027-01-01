@@ -13,6 +13,7 @@ import {
 	CornerDownLeft,
 	Pause,
 	Play,
+	Repeat2,
 	SkipBack,
 	SkipForward,
 	Space,
@@ -26,18 +27,22 @@ interface ExtraKeysProps {
 	onInputFocus: () => void
 	orientation?: "horizontal" | "vertical"
 	connected?: boolean
+	repeatEnabled?: boolean
+	onToggleRepeat?: () => void
 }
 
 export const ExtraKeys: React.FC<ExtraKeysProps> = ({
 	sendKey,
 	orientation = "horizontal",
 	connected = true,
+	repeatEnabled = true,
+	onToggleRepeat,
 }) => {
 	const [isPlaying, setIsPlaying] = useState(false)
 
 	useEffect(() => {
-		if (!connected) stopAllActivationRepeats()
-	}, [connected])
+		if (!connected || !repeatEnabled) stopAllActivationRepeats()
+	}, [connected, repeatEnabled])
 
 	useEffect(() => stopAllActivationRepeats, [])
 
@@ -343,7 +348,7 @@ export const ExtraKeys: React.FC<ExtraKeysProps> = ({
 				? {
 						onHold: () => sendKey(k.key, "HOLD"),
 						onRelease: () => sendKey(k.key, "RELEASE"),
-						repeat: true,
+						repeat: repeatEnabled,
 					}
 				: undefined
 
@@ -359,9 +364,25 @@ export const ExtraKeys: React.FC<ExtraKeysProps> = ({
 			</button>
 		)
 	}
+	const repeatToggle = (
+		<button
+			type="button"
+			className={`btn btn-xs h-8 gap-1.5 ${repeatEnabled ? "btn-primary" : "btn-ghost border border-base-300"}`}
+			onClick={onToggleRepeat}
+			aria-pressed={repeatEnabled}
+			aria-label={
+				repeatEnabled ? t("extraKeys", "repeatOn") : t("extraKeys", "repeatOff")
+			}
+		>
+			<Repeat2 size={14} />
+			{repeatEnabled ? t("extraKeys", "repeatOn") : t("extraKeys", "repeatOff")}
+		</button>
+	)
+
 	if (orientation === "vertical") {
 		return (
 			<div className="flex flex-col gap-4 w-full">
+				<div className="flex justify-end">{repeatToggle}</div>
 				{keyGroupsVertical.map((group, _i) => (
 					<div
 						// biome-ignore lint/suspicious/noArrayIndexKey: vertical key groups are stateless layout wrappers
@@ -376,8 +397,11 @@ export const ExtraKeys: React.FC<ExtraKeysProps> = ({
 	}
 	const keys = keyGroups.flat()
 	return (
-		<div className="grid grid-cols-6 grid-rows-6 gap-1 p-1 w-full bg-base-100">
-			{keys.map((k) => renderKey(k))}
+		<div className="flex flex-col gap-1 w-full bg-base-100">
+			<div className="flex justify-end pr-1 pt-1">{repeatToggle}</div>
+			<div className="grid grid-cols-6 grid-rows-6 gap-1 p-1 w-full">
+				{keys.map((k) => renderKey(k))}
+			</div>
 		</div>
 	)
 }

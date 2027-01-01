@@ -68,6 +68,17 @@ function TrackpadPage() {
 	const isComposingRef = useRef(false)
 	const [keyboardOpen, setKeyboardOpen] = useState(false)
 	const [extraKeysVisible, setExtraKeysVisible] = useState(true)
+	const [keyRepeatEnabled, setKeyRepeatEnabled] = useState(
+		() => getLocalStorageItem("rein_key_repeat") !== "false",
+	)
+
+	const toggleKeyRepeat = () => {
+		setKeyRepeatEnabled((prev) => {
+			const next = !prev
+			setLocalStorageItem("rein_key_repeat", String(next))
+			return next
+		})
+	}
 	const [noKeyboardToast, setNoKeyboardToast] = useState(false)
 	const toastTimeoutRef = useRef<NodeJS.Timeout | null>(null)
 
@@ -473,6 +484,8 @@ function TrackpadPage() {
 						<ExtraKeys
 							orientation="horizontal"
 							connected={status === "connected"}
+							repeatEnabled={keyRepeatEnabled}
+							onToggleRepeat={toggleKeyRepeat}
 							sendKey={(k, pos) => {
 								// Arrow hold/release carry a pos and must always reach the host so a
 								// held key is cleared regardless of modifier state. Modifiers apply
@@ -508,6 +521,8 @@ function TrackpadPage() {
 							<ExtraKeys
 								orientation="vertical"
 								connected={status === "connected"}
+								repeatEnabled={keyRepeatEnabled}
+								onToggleRepeat={toggleKeyRepeat}
 								sendKey={(k, pos) => {
 									// Arrow hold/release carry a pos and must always reach the host so a
 									// held key is cleared regardless of modifier state. Modifiers apply

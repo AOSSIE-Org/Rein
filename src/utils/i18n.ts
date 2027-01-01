@@ -154,6 +154,8 @@ export const i18n = {
 			left: "Left",
 			down: "Down",
 			right: "Right",
+			repeatOn: "Repeat: On",
+			repeatOff: "Repeat: Off",
 		},
 		settings: {
 			title: "Settings",
