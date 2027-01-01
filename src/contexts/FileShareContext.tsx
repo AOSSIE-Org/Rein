@@ -241,14 +241,16 @@ export function FileShareProvider({ children }: { children: React.ReactNode }) {
 			try {
 				const msg = JSON.parse(ev.data) as SharedFileEvent
 
-				if (msg.type === "incoming-file" || msg.type === "snapshot") {
+				if (
+					msg.type === "incoming-file" ||
+					msg.type === "snapshot" ||
+					msg.type === "file-deleted"
+				) {
 					setSharedFiles((prev) => applySharedFileEvent(prev, msg))
 					// Refresh directory when overlay is open
 					if (overlayOpenRef.current) {
 						fetchDirectory(getActiveTargetPath())
 					}
-				} else if (msg.type === "file-deleted") {
-					setSharedFiles((prev) => applySharedFileEvent(prev, msg))
 				}
 			} catch {}
 		}

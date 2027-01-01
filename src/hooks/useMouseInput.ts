@@ -222,10 +222,24 @@ export const useMouseInput = (send: (msg: unknown) => void, enabled = true) => {
 		}
 	}, [])
 
+	// Release pointer lock when disabled so unmounting the mirror cannot leave
+	// document-level mouse/keyboard listeners active.
+	useEffect(() => {
+		if (
+			!enabled &&
+			containerRef.current !== null &&
+			document.pointerLockElement === containerRef.current
+		) {
+			unlock()
+		}
+	}, [enabled, unlock])
+
 	// Monitor Pointer Lock state changes
 	useEffect(() => {
 		const handlePointerLockChange = () => {
-			const locked = document.pointerLockElement === containerRef.current
+			const locked =
+				containerRef.current !== null &&
+				document.pointerLockElement === containerRef.current
 			setIsLocked(locked)
 			if (locked) {
 				setShowLockHint(true)
@@ -257,7 +271,7 @@ export const useMouseInput = (send: (msg: unknown) => void, enabled = true) => {
 
 	// Mouse Movement & Click Listeners when Pointer Locked
 	useEffect(() => {
-		if (!isLocked) return
+		if (!isLocked || !enabled) return
 
 		const handleMouseMove = (e: MouseEvent) => {
 			const pointerEv = e as PointerEvent
@@ -332,10 +346,11 @@ export const useMouseInput = (send: (msg: unknown) => void, enabled = true) => {
 			window.removeEventListener("blur", handleBlur)
 			releaseAllHeldMouseButtons()
 		}
-	}, [isLocked, send])
+	}, [isLocked, enabled, send])
 
 	// Wheel Event Listener for scrolling over container
 	useEffect(() => {
+		if (!enabled) return
 		const container = containerRef.current
 		if (!container) return
 
@@ -354,11 +369,11 @@ export const useMouseInput = (send: (msg: unknown) => void, enabled = true) => {
 		return () => {
 			container.removeEventListener("wheel", handleWheel)
 		}
-	}, [send])
+	}, [send, enabled])
 
 	// Physical Keyboard Listener when Pointer Locked
 	useEffect(() => {
-		if (!isLocked) return
+		if (!isLocked || !enabled) return
 
 		const releaseAllHeldKeys = () => {
 			for (const key of heldKeysRef.current) {
@@ -412,7 +427,7 @@ export const useMouseInput = (send: (msg: unknown) => void, enabled = true) => {
 			window.removeEventListener("blur", handleBlur)
 			releaseAllHeldKeys()
 		}
-	}, [isLocked])
+	}, [isLocked, enabled])
 
 	const handleClick = useCallback(
 		(e: React.MouseEvent | React.PointerEvent) => {

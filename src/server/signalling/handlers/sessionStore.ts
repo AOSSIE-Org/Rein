@@ -22,6 +22,8 @@ export interface ClientSession {
 	pendingEvents: SessionSseEvent[]
 	disconnectTimer?: ReturnType<typeof setTimeout> | null
 	createdAt: number
+	/** When true, RTP audio/video packets are skipped for this session only. */
+	mediaPaused?: boolean
 }
 
 export interface SessionSnapshot {

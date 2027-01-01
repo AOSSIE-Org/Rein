@@ -5,6 +5,7 @@ import path from "node:path"
 import { json, parseRequestUrl, requireAuth } from "../utils.ts"
 import logger from "../../../utils/logger.ts"
 import { getUploadDir } from "../../../utils/configHelper.ts"
+import { isLoopbackAddress } from "../../../utils/net.ts"
 
 // ---------------------------------------------------------------------------
 // In-memory file store & directory browser types
@@ -18,6 +19,25 @@ export interface SharedFile {
 	uploadedAt: number
 	uploadedBy: string
 	diskPath: string
+	storageDir: string
+}
+
+function hasControlChars(value: string): boolean {
+	for (let i = 0; i < value.length; i++) {
+		const code = value.charCodeAt(i)
+		if (code === 0x7f || (code < 0x20 && code !== 0x09)) {
+			return true
+		}
+	}
+	return false
+}
+
+function isPathInside(targetPath: string, rootDir: string): boolean {
+	const relative = path.relative(rootDir, targetPath)
+	return (
+		relative === "" ||
+		(!relative.startsWith("..") && !path.isAbsolute(relative))
+	)
 }
 
 export interface DirectoryItem {
@@ -206,13 +226,19 @@ function parseMultipart(
 
 				// Extract filename from Content-Disposition
 				const nameMatch = headerBlock.match(/filename="([^"]+)"/)
-				const name = nameMatch ? nameMatch[1] : "file"
+				// bodyStr holds one character per byte; browsers send the name as
+				// raw UTF-8 bytes, so decode it as UTF-8 (fixes "rÃ©sumÃ©.pdf").
+				const name = nameMatch
+					? Buffer.from(nameMatch[1], "binary").toString("utf8")
+					: "file"
 
 				// Extract Content-Type
 				const ctMatch = headerBlock.match(/Content-Type:\s*([^\r\n]+)/i)
-				const mimeType = ctMatch
-					? ctMatch[1].trim()
-					: "application/octet-stream"
+				const rawMimeType = ctMatch ? ctMatch[1].trim() : ""
+				const mimeType =
+					rawMimeType && !hasControlChars(rawMimeType)
+						? rawMimeType
+						: "application/octet-stream"
 
 				// Extract binary data (between header end and next boundary)
 				const dataStart = headerEnd + 4 // skip \r\n\r\n
@@ -234,6 +260,31 @@ function parseMultipart(
 // Public route handlers
 // ---------------------------------------------------------------------------
 
+/**
+ * True for any 127.0.0.0/8 address (also in ::ffff: mapped form) and ::1.
+ */
+function isLoopbackUploader(remoteAddress?: string | null): boolean {
+	if (!remoteAddress) return false
+	if (isLoopbackAddress(remoteAddress)) return true
+	const ipv4 = remoteAddress.startsWith("::ffff:")
+		? remoteAddress.slice("::ffff:".length)
+		: remoteAddress
+	const parts = ipv4.split(".")
+	if (parts.length !== 4) return false
+	if (parts.some((p) => !/^\d{1,3}$/.test(p) || Number(p) > 255)) return false
+	return parts[0] === "127"
+}
+
+/**
+ * Label for whoever sent an upload: the host itself when the request came
+ * from loopback, otherwise the remote client.
+ */
+export function uploaderLabel(
+	remoteAddress?: string | null,
+): "host" | "remote" {
+	return isLoopbackUploader(remoteAddress) ? "host" : "remote"
+}
+
 /** POST /api/files/upload  — upload a file to host upload folder & broadcast notification */
 export async function handleFileUpload(
 	req: IncomingMessage,
@@ -245,10 +296,19 @@ export async function handleFileUpload(
 	try {
 		const { name, mimeType, data } = await parseMultipart(req)
 
-		const uploadDir = getUploadDir()
+		const uploadDir = path.resolve(getUploadDir())
 		// Normalize Windows slashes and extract safe basename
-		const normalizedName = name.replace(/\\/g, "/")
-		const safeName = path.basename(normalizedName)
+		let normalizedName = name.replace(/\\/g, "/")
+		if (process.platform === "win32") {
+			// Windows can't store these; it saves "10:30.txt" as an empty file "10".
+			normalizedName = normalizedName.replace(/[<>:"|?*]/g, "_")
+		}
+		let safeName = path.basename(normalizedName)
+		if (process.platform === "win32") {
+			// Windows programs can't open names that end in a dot or space.
+			// The lookbehind keeps this fast for names with long runs of dots.
+			safeName = safeName.replace(/(?<![. ])[. ]+$/, "")
+		}
 		if (!safeName || safeName === "." || safeName === "..") {
 			json(res, 400, { ok: false, error: "Invalid file name" })
 			return
@@ -259,8 +319,14 @@ export async function handleFileUpload(
 		await fs.promises.mkdir(targetDir, { recursive: true })
 		const filePath = path.join(targetDir, safeName)
 
-		// Save uploaded file to host disk asynchronously
-		await fs.promises.writeFile(filePath, data)
+		// Save uploaded file to host disk asynchronously; clean up partial file & empty UUID dir on failure
+		try {
+			await fs.promises.writeFile(filePath, data)
+		} catch (writeErr) {
+			await fs.promises.unlink(filePath).catch(() => {})
+			await fs.promises.rmdir(targetDir).catch(() => {})
+			throw writeErr
+		}
 		const file: SharedFile = {
 			id,
 			name: safeName,
@@ -269,6 +335,7 @@ export async function handleFileUpload(
 			uploadedAt: Date.now(),
 			uploadedBy,
 			diskPath: filePath,
+			storageDir: uploadDir,
 		}
 		fileStore.set(id, file)
 		logger.info(
@@ -481,10 +548,10 @@ export function handleFileDownload(
 }
 
 /** DELETE /api/files?fileId=<id>  — remove a file */
-export function handleFileDelete(
+export async function handleFileDelete(
 	req: IncomingMessage,
 	res: ServerResponse,
-): void {
+): Promise<void> {
 	const url = parseRequestUrl(req)
 	if (!url) {
 		json(res, 400, { error: "Invalid request URL" })
@@ -496,12 +563,64 @@ export function handleFileDelete(
 		json(res, 400, { error: "Missing fileId" })
 		return
 	}
-	const deleted = fileStore.delete(fileId)
-	if (deleted) {
-		broadcastFileEvent({ type: "file-deleted", fileId })
-		json(res, 200, { ok: true })
-	} else {
+	const file = fileStore.get(fileId)
+	if (!file) {
 		json(res, 404, { error: "File not found" })
+		return
+	}
+
+	const resolvedFilePath = path.resolve(file.diskPath)
+	const resolvedStorageDir = path.resolve(file.storageDir)
+	if (isPathInside(resolvedFilePath, resolvedStorageDir)) {
+		try {
+			await fs.promises.unlink(resolvedFilePath)
+		} catch (unlinkErr: unknown) {
+			// Treat already-missing file as successful cleanup
+			if ((unlinkErr as NodeJS.ErrnoException).code !== "ENOENT") {
+				logger.error(
+					`Failed to delete file on disk (${resolvedFilePath}): ${String(unlinkErr)}`,
+				)
+				json(res, 500, { ok: false, error: "Failed to delete file from disk" })
+				return
+			}
+		}
+
+		// Prune empty per-upload UUID directory after successful unlink or accepted ENOENT
+		const parentDir = path.dirname(resolvedFilePath)
+		if (
+			parentDir !== resolvedStorageDir &&
+			isPathInside(parentDir, resolvedStorageDir)
+		) {
+			try {
+				await fs.promises.rmdir(parentDir)
+			} catch {
+				// Ignore non-empty or missing directory errors
+			}
+		}
+	}
+
+	fileStore.delete(fileId)
+	broadcastFileEvent({ type: "file-deleted", fileId })
+	json(res, 200, { ok: true })
+}
+
+const notifyClientCleanups = new WeakMap<ServerResponse, () => void>()
+
+export function closeFileShareEventClients(): void {
+	for (const res of [...notifyClients]) {
+		const cleanup = notifyClientCleanups.get(res)
+		if (cleanup) {
+			cleanup()
+		} else {
+			notifyClients.delete(res)
+		}
+		if (!res.writableEnded) {
+			try {
+				res.end()
+			} catch {
+				/* client gone already */
+			}
+		}
 	}
 }
 
@@ -545,15 +664,16 @@ export function handleFileEvents(
 		try {
 			res.write(": keep-alive\n\n")
 		} catch {
-			clearInterval(keepAlive)
-			notifyClients.delete(res)
+			cleanup()
 		}
 	}, 15_000)
 
 	const cleanup = () => {
 		clearInterval(keepAlive)
 		notifyClients.delete(res)
+		notifyClientCleanups.delete(res)
 	}
+	notifyClientCleanups.set(res, cleanup)
 	res.on("close", cleanup)
 	res.on("error", cleanup)
 }

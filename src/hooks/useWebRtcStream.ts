@@ -6,6 +6,7 @@ import { t } from "../utils/i18n"
 
 interface UseWebRtcStreamOptions {
 	token: string | null
+	mediaPaused?: boolean
 }
 
 const MAX_RETRIES = 5
@@ -88,14 +89,22 @@ function getLocalizedErrorTitle(errorType?: string): string {
 // Hook
 // ---------------------------------------------------------------------------
 
-export function useWebRtcStream({ token }: UseWebRtcStreamOptions) {
+export function useWebRtcStream({
+	token,
+	mediaPaused = false,
+}: UseWebRtcStreamOptions) {
 	const [trackActive, setTrackActive] = useState(false)
 	const [videoStream, setVideoStream] = useState<MediaStream | null>(null)
 	const [error, setError] = useState<string | null>(null)
 	const [errorHandle, setErrorHandle] = useState<string | null>(null)
 	const [connecting, setConnecting] = useState(false)
 	const [reconnectAttempt, setReconnectAttempt] = useState(0)
+	const [retryAttempt, setRetryAttempt] = useState(0)
+	const [nextRetryAt, setNextRetryAt] = useState<number | null>(null)
 	const [activeSessionId, setActiveSessionId] = useState<string | null>(null)
+	const [mediaPauseSupported, setMediaPauseSupported] = useState<
+		boolean | null
+	>(null)
 
 	const {
 		registerDataChannel,
@@ -111,13 +120,24 @@ export function useWebRtcStream({ token }: UseWebRtcStreamOptions) {
 	const retryCountRef = useRef(0)
 	const isRetryingRef = useRef(false)
 	const terminalErrorRef = useRef(false)
+	const mediaPausedRef = useRef(mediaPaused)
+	useEffect(() => {
+		mediaPausedRef.current = mediaPaused
+	}, [mediaPaused])
 
 	const prevTokenRef = useRef(token)
 	useEffect(() => {
 		if (prevTokenRef.current !== token) {
 			prevTokenRef.current = token
 			terminalErrorRef.current = false
+			if (retryTimerRef.current) {
+				clearTimeout(retryTimerRef.current)
+				retryTimerRef.current = null
+			}
+			isRetryingRef.current = false
 			retryCountRef.current = 0
+			setRetryAttempt(0)
+			setNextRetryAt(null)
 			setError(null)
 			setErrorHandle(null)
 		}
@@ -139,6 +159,7 @@ export function useWebRtcStream({ token }: UseWebRtcStreamOptions) {
 
 	const cleanup = useCallback(() => {
 		setActiveSessionId(null)
+		setMediaPauseSupported(null)
 		unregisterDataChannels()
 		if (iceSseRef.current) {
 			iceSseRef.current.close()
@@ -166,28 +187,36 @@ export function useWebRtcStream({ token }: UseWebRtcStreamOptions) {
 		}
 		isRetryingRef.current = true
 
-		if (retryCountRef.current >= MAX_RETRIES) {
-			console.warn(
-				`[WebRTC] Max retry attempts (${MAX_RETRIES}) reached. Stopping retries.`,
-			)
-			setConnecting(false)
-			setErrorHandle(t("errorComponent", "connectionFailedTitle"))
-			setError(t("errorComponent", "connectionFailedBody"))
-			return
-		}
-
 		cleanup()
 		setActiveSessionId(null)
 		setTrackActive(false)
 		setVideoStream(null)
 
+		if (retryCountRef.current >= MAX_RETRIES) {
+			console.warn(
+				`[WebRTC] Max retry attempts (${MAX_RETRIES}) reached. Stopping retries.`,
+			)
+			terminalErrorRef.current = true
+			isRetryingRef.current = false
+			setConnecting(false)
+			setRetryAttempt(0)
+			setNextRetryAt(null)
+			setErrorHandle(t("errorComponent", "connectionFailedTitle"))
+			setError(t("errorComponent", "connectionFailedBody"))
+			return
+		}
+
+		const attemptNumber = retryCountRef.current + 1
 		const backoffDelay = Math.min(2000 * 2 ** retryCountRef.current, 30_000)
+		setRetryAttempt(attemptNumber)
+		setNextRetryAt(Date.now() + backoffDelay)
 		console.log(
-			`[WebRTC] Transient failure – retrying (attempt ${retryCountRef.current + 1}/${MAX_RETRIES}) in ${backoffDelay / 1000}s…`,
+			`[WebRTC] Transient failure – retrying (attempt ${attemptNumber}/${MAX_RETRIES}) in ${backoffDelay / 1000}s…`,
 		)
 		retryTimerRef.current = setTimeout(() => {
 			retryTimerRef.current = null
 			isRetryingRef.current = false
+			setNextRetryAt(null)
 			retryCountRef.current += 1
 			setReconnectAttempt((prev) => prev + 1)
 		}, backoffDelay)
@@ -211,6 +240,8 @@ export function useWebRtcStream({ token }: UseWebRtcStreamOptions) {
 		setTrackActive(false)
 		setVideoStream(null)
 		retryCountRef.current = 0
+		setRetryAttempt(0)
+		setNextRetryAt(null)
 		setReconnectAttempt((prev) => prev + 1)
 	}, [cleanup])
 
@@ -261,6 +292,8 @@ export function useWebRtcStream({ token }: UseWebRtcStreamOptions) {
 			setTrackActive(true)
 			setConnecting(false)
 			retryCountRef.current = 0
+			setRetryAttempt(0)
+			setNextRetryAt(null)
 		}
 
 		pc.ontrack = (event) => {
@@ -428,6 +461,8 @@ export function useWebRtcStream({ token }: UseWebRtcStreamOptions) {
 						setTrackActive(false)
 						setVideoStream(null)
 						setConnecting(false)
+						setRetryAttempt(0)
+						setNextRetryAt(null)
 						setErrorHandle(getLocalizedErrorTitle(msg.errorType))
 						setError(msg.message ?? t("errorComponent", "hostErrorFallback"))
 					}
@@ -457,10 +492,17 @@ export function useWebRtcStream({ token }: UseWebRtcStreamOptions) {
 		;(async () => {
 			try {
 				// Step 1: request an offer from the server
-				const { sessionId: sid, offer } = await signalingPost<{
+				const {
+					sessionId: sid,
+					offer,
+					supportsMediaPause,
+				} = await signalingPost<{
 					sessionId: string
 					offer: RTCSessionDescriptionInit
-				}>("/api/rtc/offer", token, {})
+					supportsMediaPause?: boolean
+				}>("/api/rtc/offer", token, {
+					mediaPaused: mediaPausedRef.current,
+				})
 
 				if (isDisposed || isRetryingRef.current || terminalErrorRef.current) {
 					signalingDelete("/api/rtc/session", token, { sessionId: sid })
@@ -470,6 +512,7 @@ export function useWebRtcStream({ token }: UseWebRtcStreamOptions) {
 				sessionId = sid
 				sessionIdRef.current = sid
 				setActiveSessionId(sid)
+				setMediaPauseSupported(supportsMediaPause === true)
 
 				// Step 2: open the session SSE channel (ICE + errors)
 				openSessionSse(sid)
@@ -531,6 +574,8 @@ export function useWebRtcStream({ token }: UseWebRtcStreamOptions) {
 						setTrackActive(false)
 						setVideoStream(null)
 						setConnecting(false)
+						setRetryAttempt(0)
+						setNextRetryAt(null)
 						if (err.status === 401 || err.status === 403) {
 							setErrorHandle(t("errorComponent", "unauthorizedTitle"))
 							setError(t("errorComponent", "unauthorizedBody"))
@@ -551,6 +596,7 @@ export function useWebRtcStream({ token }: UseWebRtcStreamOptions) {
 
 		let lastBytesReceived = 0
 		let lastBytesTime = Date.now()
+		let wasPaused = mediaPausedRef.current
 
 		const isWatchdogActive = () =>
 			!isDisposed &&
@@ -563,9 +609,18 @@ export function useWebRtcStream({ token }: UseWebRtcStreamOptions) {
 			if (!isWatchdogActive()) {
 				return
 			}
+			if (mediaPausedRef.current) {
+				wasPaused = true
+				return
+			}
+			if (wasPaused) {
+				wasPaused = false
+				lastBytesTime = Date.now()
+				return
+			}
 			try {
 				const stats = await pc.getStats()
-				if (!isWatchdogActive()) {
+				if (!isWatchdogActive() || mediaPausedRef.current) {
 					return
 				}
 				for (const report of stats.values()) {
@@ -624,5 +679,8 @@ export function useWebRtcStream({ token }: UseWebRtcStreamOptions) {
 		reconnect,
 		sendInputEvent,
 		activeSessionId,
+		mediaPauseSupported,
+		retryAttempt,
+		nextRetryAt,
 	}
 }
