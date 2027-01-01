@@ -1,7 +1,7 @@
 /**
  * Windows synthetic touch implementation.
  *
- * Manages multi-touch contact tracking and injects touchpad events
+ * Manages multi-touch contact tracking and injects touch events
  * through the Windows Synthetic Pointer API. Handles pointer allocation,
  * contact lifecycle management, primary contact tracking, and touch
  * frame generation for native touch input emulation.
@@ -10,7 +10,7 @@ import {
 	createSyntheticPointerDevice,
 	injectPointerInput,
 	destroySyntheticPointerDevice,
-	PT_TOUCHPAD,
+	PT_TOUCH, // PT_TOUCHPAD not supported by createSyntheticPointerDevice
 	POINTER_FLAG_NEW,
 	POINTER_FLAG_INRANGE,
 	POINTER_FLAG_INCONTACT,
@@ -43,7 +43,7 @@ export class WindowsTouch {
 
 		try {
 			this.device = createSyntheticPointerDevice(
-				PT_TOUCHPAD,
+				PT_TOUCH,
 				MAX_CONTACTS,
 				POINTER_FEEDBACK_DEFAULT,
 			)
@@ -154,7 +154,11 @@ export class WindowsTouch {
 					flags |= POINTER_FLAG_UPDATE
 					break
 				case "up":
-					flags = (flags | POINTER_FLAG_UP) & ~POINTER_FLAG_INCONTACT
+					// Clearing POINTER_FLAG_INRANGE too fully ends the touch contact before we reuse that pointer ID.
+					flags =
+						(flags | POINTER_FLAG_UP) &
+						~(POINTER_FLAG_INCONTACT | POINTER_FLAG_INRANGE)
+					releasedIds.push(contact.id)
 					break
 			}
 
@@ -167,10 +171,10 @@ export class WindowsTouch {
 			const contactSize = 2
 
 			frame.push({
-				type: PT_TOUCHPAD,
+				type: PT_TOUCH,
 				touchInfo: {
 					pointerInfo: {
-						pointerType: PT_TOUCHPAD,
+						pointerType: PT_TOUCH,
 						pointerId: winId,
 						frameId: this.currentFrameId,
 						pointerFlags: flags,
