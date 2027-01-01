@@ -54,6 +54,9 @@ vi.mock("@/server/signalling/webRTC.ts", () => ({
 		hasError() {
 			return false
 		}
+		hasMediaDemand() {
+			return true
+		}
 	},
 }))
 

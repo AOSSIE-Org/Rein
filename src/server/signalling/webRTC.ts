@@ -49,14 +49,28 @@ export class WebRTCManager {
 	private readonly clients = new Map<string, ClientSession>()
 	private readonly udp: UdpSocketManager
 	private readonly getHostDiagnostics?: () => HostDiagnostics
+	private readonly onDemandChange?: () => void
 
-	constructor(getHostDiagnostics?: () => HostDiagnostics) {
+	constructor(
+		getHostDiagnostics?: () => HostDiagnostics,
+		onDemandChange?: () => void,
+	) {
 		this.udp = new UdpSocketManager(this.clients)
 		this.getHostDiagnostics = getHostDiagnostics
+		this.onDemandChange = onDemandChange
 	}
 
-	public broadcastError(errorType: string, message: string): void {
+	public hasMediaDemand(): boolean {
 		for (const session of this.clients.values()) {
+			if (!session.mediaPaused) return true
+		}
+		return false
+	}
+
+	/** Clients drop their session on an error, so input-only ones are skipped. */
+	public broadcastCaptureError(errorType: string, message: string): void {
+		for (const session of this.clients.values()) {
+			if (session.mediaPaused) continue
 			pushSessionEvent(this.clients, session.sessionId, {
 				type: "error",
 				errorType,
@@ -139,19 +153,10 @@ export class WebRTCManager {
 
 		if (this.getHostDiagnostics) {
 			const diag = this.getHostDiagnostics()
-			if (diag.gstError) {
-				preInitErrors.push({
-					type: "error",
-					errorType: "GStreamer Capture Error",
-					message: diag.gstError,
-				})
-			} else if (!diag.gstRunning && diag.hostStatus === "error") {
-				preInitErrors.push({
-					type: "error",
-					errorType: "Capture Engine Error",
-					message: "GStreamer capture engine is not running on the host.",
-				})
-			}
+			const captureError = initialMediaPaused
+				? null
+				: this.getCaptureError(diag)
+			if (captureError) preInitErrors.push(captureError)
 			if (diag.inputError) {
 				preInitErrors.push({
 					type: "error",
@@ -206,11 +211,10 @@ export class WebRTCManager {
 				}
 				if (parsed.type === "media" && typeof parsed.paused === "boolean") {
 					if (session && session.mediaPaused !== parsed.paused) {
-						session.mediaPaused = parsed.paused
-						logger.info(
-							`Media ${parsed.paused ? "paused" : "resumed"} for session: ${sessionId}`,
-						)
+						this.setMediaPaused(session, parsed.paused)
 					}
+					// Sent even if nothing changed: a client drops errors while it is paused.
+					if (session && !parsed.paused) this.reportCaptureError(session)
 					return
 				}
 				inputHandler.handleMessage(parsed as InputMessage).catch((err) => {
@@ -249,7 +253,7 @@ export class WebRTCManager {
 				if (!this.clients.has(sessionId)) return
 				if (session.pc.connectionState !== "connected") {
 					logger.warn(`WebRTC handshake timed out for session: ${sessionId}`)
-					cleanupSession(this.clients, sessionId)
+					this.removeSession(sessionId)
 				}
 			},
 			30_000,
@@ -260,6 +264,7 @@ export class WebRTCManager {
 		for (const ev of preInitErrors) {
 			session.pendingEvents.push(ev)
 		}
+		this.onDemandChange?.()
 
 		pc.onIceCandidate.subscribe((candidate) => {
 			if (!candidate) return
@@ -291,7 +296,7 @@ export class WebRTCManager {
 						logger.warn(
 							`ICE stayed disconnected for 10 s — cleaning up session: ${sessionId}`,
 						)
-						cleanupSession(this.clients, sessionId)
+						this.removeSession(sessionId)
 					}, 10_000)
 					session.disconnectTimer.unref()
 				}
@@ -320,7 +325,7 @@ export class WebRTCManager {
 					clearTimeout(session.disconnectTimer)
 					session.disconnectTimer = null
 				}
-				cleanupSession(this.clients, sessionId)
+				this.removeSession(sessionId)
 			}
 		})
 
@@ -340,7 +345,7 @@ export class WebRTCManager {
 				clearTimeout(handshakeTimer)
 				handshakeTimer = null
 			}
-			cleanupSession(this.clients, sessionId)
+			this.removeSession(sessionId)
 			return { ok: false, status: 500, error: "Failed to create WebRTC offer" }
 		}
 	}
@@ -366,7 +371,7 @@ export class WebRTCManager {
 			return { ok: true }
 		} catch (err) {
 			logger.error(`Failed to apply answer [${sessionId}]: ${String(err)}`)
-			cleanupSession(this.clients, sessionId)
+			this.removeSession(sessionId)
 			return { ok: false, status: 400, error: "Failed to apply SDP answer" }
 		}
 	}
@@ -425,7 +430,7 @@ export class WebRTCManager {
 		if (!this.clients.has(sessionId)) {
 			return { ok: false, status: 404, error: "Session not found" }
 		}
-		cleanupSession(this.clients, sessionId)
+		this.removeSession(sessionId)
 		logger.info(`Session cleanly disconnected: ${sessionId}`)
 		return { ok: true }
 	}
@@ -449,7 +454,7 @@ export class WebRTCManager {
 	public async shutdown(): Promise<void> {
 		await this.udp.shutdown()
 		for (const sessionId of [...this.clients.keys()]) {
-			cleanupSession(this.clients, sessionId)
+			this.removeSession(sessionId)
 		}
 	}
 
@@ -458,6 +463,53 @@ export class WebRTCManager {
 	}
 
 	// Private helpers
+	private removeSession(sessionId: string): void {
+		cleanupSession(this.clients, sessionId)
+		this.onDemandChange?.()
+	}
+
+	private setMediaPaused(session: ClientSession, paused: boolean): void {
+		session.mediaPaused = paused
+		logger.info(
+			`Media ${paused ? "paused" : "resumed"} for session: ${session.sessionId}`,
+		)
+
+		if (!paused) {
+			// Packets were skipped while paused, so the numbering has a gap. werift
+			// closes it from the next packet it sends and ignores this header.
+			const header = { sequenceNumber: 0, timestamp: 0 }
+			session.videoTrack.notifySourceChanged(header)
+			session.audioTrack.notifySourceChanged(header)
+		}
+		this.onDemandChange?.()
+	}
+
+	private reportCaptureError(session: ClientSession): void {
+		const diag = this.getHostDiagnostics?.()
+		const captureError = diag ? this.getCaptureError(diag) : null
+		if (captureError) {
+			pushSessionEvent(this.clients, session.sessionId, captureError)
+		}
+	}
+
+	private getCaptureError(diag: HostDiagnostics): SessionSseEvent | null {
+		if (diag.gstError) {
+			return {
+				type: "error",
+				errorType: "GStreamer Capture Error",
+				message: diag.gstError,
+			}
+		}
+		if (!diag.gstRunning && diag.hostStatus === "error") {
+			return {
+				type: "error",
+				errorType: "Capture Engine Error",
+				message: "GStreamer capture engine is not running on the host.",
+			}
+		}
+		return null
+	}
+
 	private loadConfig(): Partial<InputConfig> {
 		try {
 			const cfg = loadServerConfig()

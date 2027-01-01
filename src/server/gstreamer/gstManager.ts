@@ -121,6 +121,10 @@ export class GstManager {
 		return this.process !== null && !this.stopping
 	}
 
+	public canResumeSilently(): boolean {
+		return this.provider?.canResumeSilently() ?? true
+	}
+
 	private getAudioSourceBlocks(cfg: ServerConfig): string[] {
 		if (cfg.audioSource) {
 			return cfg.audioSource.trim().split(/\s+/)
@@ -408,9 +412,9 @@ export class GstManager {
 	}
 
 	private async cleanup(): Promise<void> {
-		if (this.provider) {
-			await this.provider.dispose()
-			this.provider = null
-		}
+		// Cleared first: a new start() may set its own provider during the wait
+		const provider = this.provider
+		this.provider = null
+		await provider?.dispose()
 	}
 }

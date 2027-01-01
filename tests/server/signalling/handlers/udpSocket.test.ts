@@ -48,12 +48,23 @@ function makeSession(
 		},
 		videoTrack: {
 			writeRtp: vi.fn(),
+			notifySourceChanged: vi.fn(),
 		},
 		audioTrack: {
 			writeRtp: vi.fn(),
+			notifySourceChanged: vi.fn(),
 		},
 		bytesSent: 0,
 	}
+}
+
+function makePacket(ssrc: number, sequenceNumber = 1, timestamp = 0): Buffer {
+	const packet = Buffer.alloc(16)
+	packet[0] = 0x80
+	packet.writeUInt16BE(sequenceNumber, 2)
+	packet.writeUInt32BE(timestamp, 4)
+	packet.writeUInt32BE(ssrc, 8)
+	return packet
 }
 
 describe("isClientReadyForMedia helper", () => {
@@ -108,15 +119,14 @@ describe("UdpSocketManager RTP forwarding", () => {
 		vi.clearAllMocks()
 	})
 
-	it("bails out early without processing when clients map is empty", async () => {
+	it("accepts packets while the clients map is empty", async () => {
 		const emptyClients = new Map<string, RtpClientSession>()
 		manager = new UdpSocketManager(emptyClients)
 		await vi.waitFor(() => expect(sockets).toHaveLength(2))
 
 		const [videoSocket] = sockets
-		const packet = Buffer.from([0x80, 0x60, 0x00, 0x01])
+		const packet = makePacket(1)
 
-		// Should not throw or perform iterations
 		expect(() => videoSocket.emit("message", packet)).not.toThrow()
 	})
 
@@ -141,8 +151,8 @@ describe("UdpSocketManager RTP forwarding", () => {
 		await vi.waitFor(() => expect(sockets).toHaveLength(2))
 
 		const [videoSocket, audioSocket] = sockets
-		const videoPacket = Buffer.from([0x80, 0x60, 0x00, 0x01])
-		const audioPacket = Buffer.from([0x80, 0xef, 0x00, 0x02, 0xaa])
+		const videoPacket = makePacket(1)
+		const audioPacket = makePacket(2)
 
 		videoSocket.emit("message", videoPacket)
 		audioSocket.emit("message", audioPacket)
@@ -179,12 +189,61 @@ describe("UdpSocketManager RTP forwarding", () => {
 		await vi.waitFor(() => expect(sockets).toHaveLength(2))
 
 		const [videoSocket] = sockets
-		const packet = Buffer.from([0x80, 0x60, 0x00, 0x01])
+		const packet = makePacket(1)
 
 		expect(() => videoSocket.emit("message", packet)).not.toThrow()
 		expect(healthyClient.videoTrack.writeRtp).toHaveBeenCalledWith(packet)
 		expect(healthyClient.bytesSent).toBe(packet.length)
 		expect(throwingClient.bytesSent).toBe(0)
+	})
+
+	it("reports a new source once per SSRC, before its first packet", async () => {
+		const client = makeSession("connected", "connected")
+		const { notifySourceChanged, writeRtp } = client.videoTrack
+		manager = new UdpSocketManager(new Map([["client-1", client]]))
+		await vi.waitFor(() => expect(sockets).toHaveLength(2))
+		const [videoSocket] = sockets
+
+		videoSocket.emit("message", makePacket(1, 10))
+		videoSocket.emit("message", makePacket(1, 11))
+		expect(notifySourceChanged).toHaveBeenCalledTimes(1)
+
+		videoSocket.emit("message", makePacket(2, 60_000, 90_000))
+		videoSocket.emit("message", makePacket(2, 60_001, 90_000))
+		expect(notifySourceChanged).toHaveBeenCalledTimes(2)
+		expect(notifySourceChanged).toHaveBeenLastCalledWith({
+			sequenceNumber: 60_000,
+			timestamp: 90_000,
+		})
+		expect(
+			vi.mocked(notifySourceChanged).mock.invocationCallOrder[1],
+		).toBeLessThan(vi.mocked(writeRtp).mock.invocationCallOrder[2])
+		expect(client.audioTrack.notifySourceChanged).not.toHaveBeenCalled()
+	})
+
+	it("notices a source change that happens while nobody is connected", async () => {
+		const clients = new Map<string, RtpClientSession>()
+		manager = new UdpSocketManager(clients)
+		await vi.waitFor(() => expect(sockets).toHaveLength(2))
+		const [videoSocket] = sockets
+
+		videoSocket.emit("message", makePacket(1))
+		const client = makeSession("connected", "connected")
+		clients.set("client-1", client)
+		videoSocket.emit("message", makePacket(1))
+
+		expect(client.videoTrack.notifySourceChanged).not.toHaveBeenCalled()
+		expect(client.videoTrack.writeRtp).toHaveBeenCalledTimes(1)
+	})
+
+	it("drops packets shorter than an RTP header", async () => {
+		const client = makeSession("connected", "connected")
+		manager = new UdpSocketManager(new Map([["client-1", client]]))
+		await vi.waitFor(() => expect(sockets).toHaveLength(2))
+
+		sockets[0].emit("message", Buffer.alloc(11))
+
+		expect(client.videoTrack.writeRtp).not.toHaveBeenCalled()
 	})
 
 	it("skips RTP forwarding for mediaPaused sessions without affecting unpaused peers", async () => {
@@ -201,8 +260,8 @@ describe("UdpSocketManager RTP forwarding", () => {
 		await vi.waitFor(() => expect(sockets).toHaveLength(2))
 
 		const [videoSocket, audioSocket] = sockets
-		const videoPacket = Buffer.from([0x80, 0x60, 0x00, 0x01])
-		const audioPacket = Buffer.from([0x80, 0xef, 0x00, 0x02, 0xaa])
+		const videoPacket = makePacket(1)
+		const audioPacket = makePacket(2)
 
 		videoSocket.emit("message", videoPacket)
 		audioSocket.emit("message", audioPacket)

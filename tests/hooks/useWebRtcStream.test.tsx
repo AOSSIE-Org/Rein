@@ -47,7 +47,7 @@ class MockRTCPeerConnection {
 }
 
 class MockEventSource {
-	onmessage: unknown = null
+	onmessage: ((event: { data: string }) => Promise<void>) | null = null
 	onerror: unknown = null
 	close = vi.fn()
 
@@ -360,6 +360,129 @@ describe("useWebRtcStream cleanup lifecycle", () => {
 			await vi.advanceTimersByTimeAsync(2000)
 		})
 		expect(lastCreatedPc).not.toBe(pc1)
+	})
+
+	it.each([
+		{ errorType: "GStreamer Pipeline Error", closes: 0 },
+		{ errorType: "Input Driver Error", closes: 1 },
+	])(
+		"closes the peer $closes time(s) for a $errorType that arrives after hiding",
+		async ({ errorType, closes }) => {
+			vi.spyOn(console, "error").mockImplementation(() => {})
+			const { rerender } = renderHook(
+				({ mediaPaused }) =>
+					useWebRtcStream({ token: "test-token", mediaPaused }),
+				{ initialProps: { mediaPaused: false } },
+			)
+			await act(async () => {})
+			const pc = lastCreatedPc
+
+			rerender({ mediaPaused: true })
+			await act(async () => {
+				await lastCreatedEs?.onmessage?.({
+					data: JSON.stringify({ type: "error", errorType, message: "failed" }),
+				})
+			})
+
+			expect(pc?.close).toHaveBeenCalledTimes(closes)
+		},
+	)
+
+	it("does not reconnect when video is hidden during a freeze check", async () => {
+		vi.useFakeTimers()
+		const { rerender } = renderHook(
+			({ mediaPaused }) =>
+				useWebRtcStream({ token: "test-token", mediaPaused }),
+			{ initialProps: { mediaPaused: false } },
+		)
+		await act(async () => {
+			await vi.advanceTimersByTimeAsync(0)
+		})
+		const pc = lastCreatedPc
+		const stats = new Map([
+			[
+				"inbound-video",
+				{ type: "inbound-rtp", kind: "video", bytesReceived: 1000 },
+			],
+		])
+		pc?.getStats.mockResolvedValue(stats)
+		await act(async () => {
+			const ontrack = pc?.ontrack as (ev: unknown) => void
+			ontrack?.({
+				track: { id: "video-1", kind: "video" },
+				streams: [new MockMediaStream()],
+			})
+		})
+		await act(async () => {
+			await vi.advanceTimersByTimeAsync(16_000)
+		})
+		let finishStats = (_stats: typeof stats) => {}
+		pc?.getStats.mockImplementationOnce(
+			() =>
+				new Promise((resolve) => {
+					finishStats = resolve
+				}),
+		)
+		await act(async () => {
+			await vi.advanceTimersByTimeAsync(2000)
+		})
+
+		rerender({ mediaPaused: true })
+		await act(async () => finishStats(stats))
+		rerender({ mediaPaused: false })
+		await act(async () => {
+			await vi.advanceTimersByTimeAsync(2000)
+		})
+
+		expect(pc?.close).not.toHaveBeenCalled()
+	})
+
+	it("keeps the freeze watchdog quiet while hidden and restarts its clock after", async () => {
+		vi.useFakeTimers()
+		const { rerender } = renderHook(
+			({ mediaPaused }) =>
+				useWebRtcStream({ token: "test-token", mediaPaused }),
+			{ initialProps: { mediaPaused: false } },
+		)
+		await act(async () => {
+			await vi.advanceTimersByTimeAsync(0)
+		})
+		const pc = lastCreatedPc
+		pc?.getStats.mockResolvedValue(
+			new Map([
+				[
+					"inbound-video",
+					{ type: "inbound-rtp", kind: "video", bytesReceived: 1000 },
+				],
+			]),
+		)
+		await act(async () => {
+			const ontrack = pc?.ontrack as (ev: unknown) => void
+			ontrack?.({
+				track: { id: "video-1", kind: "video" },
+				streams: [new MockMediaStream()],
+			})
+		})
+		await act(async () => {
+			await vi.advanceTimersByTimeAsync(2000)
+		})
+
+		rerender({ mediaPaused: true })
+		await act(async () => {
+			await vi.advanceTimersByTimeAsync(60_000)
+		})
+		expect(pc?.close).not.toHaveBeenCalled()
+
+		rerender({ mediaPaused: false })
+		await act(async () => {
+			await vi.advanceTimersByTimeAsync(14_000)
+		})
+		expect(pc?.close).not.toHaveBeenCalled()
+
+		await act(async () => {
+			await vi.advanceTimersByTimeAsync(4000)
+		})
+		expect(pc?.close).toHaveBeenCalledTimes(1)
 	})
 
 	it("reports mediaPauseSupported based on offer response and resets on reconnect", async () => {

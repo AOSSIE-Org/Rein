@@ -90,6 +90,7 @@ beforeEach(() => {
 
 afterEach(() => {
 	cleanup()
+	localStorage.clear()
 })
 
 describe("TrackpadPage presentation mode guards", () => {
@@ -147,6 +148,13 @@ describe("TrackpadPage presentation mode guards", () => {
 		expect(screen.getByRole("status").textContent).toContain(
 			t("presentation", "mediaPauseUnsupported"),
 		)
+	})
+
+	it("sends paused: true when the screen mirror is hidden in Settings", () => {
+		localStorage.setItem("rein_mirror_paused", "true")
+		render(<TrackpadPage />)
+
+		expect(mockSend).toHaveBeenCalledWith({ type: "media", paused: true })
 	})
 
 	it("sends paused: false when a supported session connects outside Presentation Mode", () => {

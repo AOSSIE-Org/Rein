@@ -1,6 +1,11 @@
 import dgram from "node:dgram"
 import logger from "../../../utils/logger.ts"
-import { RTP_HOST, RTP_PORT, RTP_PORT_AUDIO } from "../../constants.ts"
+import {
+	RTP_HEADER_BYTES,
+	RTP_HOST,
+	RTP_PORT,
+	RTP_PORT_AUDIO,
+} from "../../constants.ts"
 import type { ClientSession } from "./sessionStore.ts"
 
 // ---------------------------------------------------------------------------
@@ -12,8 +17,14 @@ export interface RtpClientSession {
 		connectionState?: ClientSession["pc"]["connectionState"]
 		iceConnectionState?: ClientSession["pc"]["iceConnectionState"]
 	}
-	videoTrack: Pick<ClientSession["videoTrack"], "writeRtp">
-	audioTrack: Pick<ClientSession["audioTrack"], "writeRtp">
+	videoTrack: Pick<
+		ClientSession["videoTrack"],
+		"writeRtp" | "notifySourceChanged"
+	>
+	audioTrack: Pick<
+		ClientSession["audioTrack"],
+		"writeRtp" | "notifySourceChanged"
+	>
 	bytesSent: number
 	mediaPaused?: boolean
 }
@@ -159,9 +170,23 @@ export class UdpSocketManager {
 		} else {
 			this.audioSocket = socket
 		}
+		let lastSsrc: number | null = null
 
 		socket.on("message", (msg) => {
-			if (this.clients.size === 0) return
+			if (msg.length < RTP_HEADER_BYTES) return
+
+			// A restarted encoder picks random numbers, which receivers may drop.
+			const ssrc = msg.readUInt32BE(8)
+			if (ssrc !== lastSsrc) {
+				lastSsrc = ssrc
+				for (const client of this.clients.values()) {
+					const track = isVideo ? client.videoTrack : client.audioTrack
+					track.notifySourceChanged({
+						sequenceNumber: msg.readUInt16BE(2),
+						timestamp: msg.readUInt32BE(4),
+					})
+				}
+			}
 
 			for (const client of this.clients.values()) {
 				if (!isClientReadyForMedia(client) || client.mediaPaused) {

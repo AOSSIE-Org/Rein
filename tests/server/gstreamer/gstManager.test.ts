@@ -7,6 +7,7 @@ import {
 import { EventEmitter } from "node:events"
 import os from "node:os"
 import { beforeEach, describe, expect, it, vi } from "vitest"
+import { createCaptureProvider } from "@/server/gstreamer/captureProvider.ts"
 import {
 	clearGstreamerProbeCache,
 	GstManager,
@@ -186,6 +187,33 @@ describe("GstManager.stop", () => {
 		} finally {
 			vi.useRealTimers()
 		}
+	})
+
+	it("starts again while a crashed capture is still cleaning up", async () => {
+		let finishDispose = () => {}
+		const disposed = new Promise<void>((resolve) => {
+			finishDispose = resolve
+		})
+		const provider = {
+			initialize: async () => {},
+			getGStreamerSource: async () => ["videotestsrc"],
+			canResumeSilently: () => true,
+			dispose: async () => {},
+		}
+		// Wayland providers share one portal, so the new one waits for the old
+		vi.mocked(createCaptureProvider)
+			.mockReturnValueOnce({ ...provider, dispose: () => disposed })
+			.mockReturnValueOnce({ ...provider, initialize: () => disposed })
+		const crashed = new FakeChild()
+		const manager = await startedManager(crashed)
+
+		crashed.exit(1)
+		vi.mocked(spawn).mockReturnValue(new FakeChild() as unknown as ChildProcess)
+		const restarted = manager.start()
+		finishDispose()
+
+		await expect(restarted).resolves.toBeUndefined()
+		expect(manager.isRunning()).toBe(true)
 	})
 })
 

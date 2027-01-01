@@ -152,6 +152,7 @@ function TrackpadPage() {
 		return () => window.removeEventListener("storage", onStorage)
 	}, [])
 
+	const mediaPaused = presentationMode || mirrorPaused
 	const { status, send, sendCombo } = useRemoteConnection()
 	const {
 		trackActive,
@@ -166,7 +167,7 @@ function TrackpadPage() {
 		nextRetryAt,
 	} = useWebRtcStream({
 		token,
-		mediaPaused: presentationMode,
+		mediaPaused,
 	})
 
 	// A new session starts with the server's config file values, so apply the
@@ -203,13 +204,13 @@ function TrackpadPage() {
 		}
 	}, [])
 
-	// Always sync presentationMode whenever a supported session connects, because
+	// Always sync mediaPaused whenever a supported session connects, because
 	// the offer request may have pre-paused the session before data channels opened.
 	useEffect(() => {
 		if (status !== "connected" || mediaPauseSupported !== true) return
-		mediaPausedRef.current = presentationMode
-		broadcastMessage({ type: "media", paused: presentationMode })
-	}, [presentationMode, status, mediaPauseSupported, broadcastMessage])
+		mediaPausedRef.current = mediaPaused
+		broadcastMessage({ type: "media", paused: mediaPaused })
+	}, [mediaPaused, status, mediaPauseSupported, broadcastMessage])
 
 	useEffect(() => {
 		return () => {

@@ -29,6 +29,13 @@ export const ICE_PORT_MAX = 4050
 export const RTP_HOST = "127.0.0.1"
 export const RTP_PORT = 5004
 export const RTP_PORT_AUDIO = 5006
+export const RTP_HEADER_BYTES = 12
+export const CAPTURE_STOP_DELAY_MS = 5_000
+
+/** How long the Wayland portal may take to answer a call that needs no user input */
+export const PORTAL_REPLY_TIMEOUT_MS = 5_000
+/** Longer, for calls that start the portal or wait for the user */
+export const PORTAL_REQUEST_TIMEOUT_MS = 30_000
 export const GAMEPAD_AXIS_MAX = 32767
 
 /** Wheel steps per pixel of change in pinch distance. */

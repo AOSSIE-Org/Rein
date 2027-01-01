@@ -36,6 +36,9 @@ function GamepadPage() {
 	}, [urlToken])
 
 	const { status, send } = useRemoteConnection()
+	const [mirrorPaused, setMirrorPaused] = useState<boolean>(
+		() => getLocalStorageItem("rein_mirror_paused") === "true",
+	)
 	const {
 		trackActive,
 		videoStream,
@@ -43,13 +46,17 @@ function GamepadPage() {
 		errorHandle,
 		connecting,
 		reconnect,
+		mediaPauseSupported,
 		retryAttempt,
 		nextRetryAt,
-	} = useWebRtcStream({ token })
+	} = useWebRtcStream({ token, mediaPaused: mirrorPaused })
 
-	const [mirrorPaused, setMirrorPaused] = useState<boolean>(
-		() => getLocalStorageItem("rein_mirror_paused") === "true",
-	)
+	// Lets the host stop capturing when nobody is watching.
+	useEffect(() => {
+		if (status !== "connected" || mediaPauseSupported !== true) return
+		send({ type: "media", paused: mirrorPaused })
+	}, [mirrorPaused, status, mediaPauseSupported, send])
+
 	const [audioMuted, setAudioMuted] = useState<boolean>(
 		() => getLocalStorageItem("rein_audio_muted") === "true",
 	)
