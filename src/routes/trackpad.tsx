@@ -101,6 +101,8 @@ function TrackpadPage() {
 		connecting,
 		reconnect,
 		activeSessionId,
+		retryAttempt,
+		nextRetryAt,
 	} = useWebRtcStream({
 		token,
 	})
@@ -427,6 +429,9 @@ function TrackpadPage() {
 								showLockHint={showLockHint}
 								paused={mirrorPaused}
 								muted={audioMuted}
+								retryAttempt={retryAttempt}
+								nextRetryAt={nextRetryAt}
+								onRetryNow={reconnect}
 							/>
 						)}
 						{scrollMode && (
