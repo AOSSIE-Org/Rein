@@ -175,4 +175,61 @@ describe("FileShareOverlay", () => {
 		expect(screen.queryByLabelText("Name")).toBeNull()
 		expect(document.activeElement).toBe(searchInput)
 	})
+
+	it("closes the overlay on Escape when the sort popover is closed", () => {
+		render(<FileShareOverlay />)
+
+		fireEvent.keyDown(document, { key: "Escape" })
+		expect(mockSetOverlayOpen).toHaveBeenCalledTimes(1)
+		expect(mockSetOverlayOpen).toHaveBeenCalledWith(false)
+	})
+
+	it("closes only the sort popover on first Escape and the overlay on second Escape", () => {
+		render(<FileShareOverlay />)
+
+		const sortButton = screen.getByRole("button", { name: "Sort" })
+		fireEvent.click(sortButton)
+		expect(screen.getByLabelText("Name")).toBeTruthy()
+
+		fireEvent.keyDown(document, { key: "Escape" })
+		expect(screen.queryByLabelText("Name")).toBeNull()
+		expect(mockSetOverlayOpen).not.toHaveBeenCalled()
+		expect(document.activeElement).toBe(sortButton)
+
+		fireEvent.keyDown(document, { key: "Escape" })
+		expect(mockSetOverlayOpen).toHaveBeenCalledTimes(1)
+		expect(mockSetOverlayOpen).toHaveBeenCalledWith(false)
+	})
+
+	it("ignores Escape during IME composition and when the overlay is closed", () => {
+		const { rerender } = render(<FileShareOverlay />)
+
+		fireEvent.keyDown(document, { key: "Escape", isComposing: true })
+		expect(mockSetOverlayOpen).not.toHaveBeenCalled()
+
+		mockContextValue = {
+			...mockContextValue,
+			overlayOpen: false,
+		}
+		rerender(<FileShareOverlay />)
+
+		fireEvent.keyDown(document, { key: "Escape" })
+		expect(mockSetOverlayOpen).not.toHaveBeenCalled()
+	})
+
+	it("stops Escape propagation so underlying inputs do not also handle it", () => {
+		const underlyingOnKeyDown = vi.fn()
+		render(
+			<>
+				<input aria-label="underlying-input" onKeyDown={underlyingOnKeyDown} />
+				<FileShareOverlay />
+			</>,
+		)
+
+		const input = screen.getByLabelText("underlying-input")
+		fireEvent.keyDown(input, { key: "Escape" })
+
+		expect(mockSetOverlayOpen).toHaveBeenCalledWith(false)
+		expect(underlyingOnKeyDown).not.toHaveBeenCalled()
+	})
 })
