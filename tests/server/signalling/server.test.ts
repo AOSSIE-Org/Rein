@@ -31,8 +31,12 @@ const mockState = vi.hoisted(() => ({
 			offer: { type: "offer", sdp: "v=0" },
 		}),
 	),
+	probeInputInjector: vi.fn(() => ({ ok: true })),
+	// The diagnostics callback the server hands to the latest WebRTCManager.
+	hostDiagnostics: { get: null as (() => unknown) | null },
 }))
-const { saveServerConfig, updateConfig } = mockState
+const { saveServerConfig, updateConfig, probeInputInjector, hostDiagnostics } =
+	mockState
 
 vi.mock("@/utils/logger.ts", () => ({
 	default: {
@@ -73,8 +77,9 @@ vi.mock("@/server/gstreamer/gstManager.ts", () => ({
 
 vi.mock("@/server/signalling/webRTC.ts", () => ({
 	WebRTCManager: class {
-		constructor() {
+		constructor(getHostDiagnostics?: () => unknown) {
 			mockState.webrtcConstructed += 1
+			mockState.hostDiagnostics.get = getHostDiagnostics ?? null
 		}
 		updateConfig = updateConfig
 		handleOffer = mockState.webrtcHandleOffer
@@ -87,7 +92,7 @@ vi.mock("@/server/signalling/webRTC.ts", () => ({
 }))
 
 vi.mock("@/server/InputHandler.ts", () => ({
-	probeInputInjector: () => ({ ok: true }),
+	probeInputInjector,
 	clearInputInjectorProbeCache: vi.fn(),
 }))
 
@@ -687,5 +692,37 @@ describe("signalling server lifecycle", () => {
 
 		startupGate.resolve()
 		await flushMicrotasks()
+	})
+})
+
+describe("host diagnostics for new sessions", () => {
+	beforeEach(() => {
+		// Drop the callback an earlier test's manager left, so a stale one can't pass.
+		hostDiagnostics.get = null
+	})
+
+	it("do not run the input check; only startup does", async () => {
+		vi.resetModules()
+		probeInputInjector.mockClear()
+		// Keep the real process free of the server's signal handlers.
+		const once = vi.spyOn(process, "once").mockReturnValue(process)
+		try {
+			const { attachSignalingRoutes, stopServer } = await import(
+				"@/server/signalling/server.ts"
+			)
+			attachSignalingRoutes({ middlewares: { use: vi.fn() } })
+			expect(probeInputInjector).toHaveBeenCalledTimes(1)
+
+			const diagnostics = hostDiagnostics.get?.()
+			expect(diagnostics).toEqual({
+				gstRunning: true,
+				gstError: null,
+				hostStatus: expect.any(String),
+			})
+			expect(probeInputInjector).toHaveBeenCalledTimes(1)
+			await stopServer()
+		} finally {
+			once.mockRestore()
+		}
 	})
 })

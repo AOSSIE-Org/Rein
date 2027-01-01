@@ -41,7 +41,6 @@ export type { SessionSnapshot }
 export interface HostDiagnostics {
 	gstRunning: boolean
 	gstError: string | null
-	inputError: string | null
 	hostStatus: string
 }
 
@@ -150,13 +149,6 @@ export class WebRTCManager {
 					type: "error",
 					errorType: "Capture Engine Error",
 					message: "GStreamer capture engine is not running on the host.",
-				})
-			}
-			if (diag.inputError) {
-				preInitErrors.push({
-					type: "error",
-					errorType: "Input Driver Error",
-					message: diag.inputError,
 				})
 			}
 		}

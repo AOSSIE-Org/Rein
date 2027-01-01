@@ -3,10 +3,19 @@ import { InputHandler } from "@/server/InputHandler.ts"
 import { DEFAULT_CONFIG, MAX_COORD } from "@/server/constants.ts"
 import type { InputConfig, PlatformInjector } from "@/server/types.ts"
 
-// Force the stub injector so these tests never touch real input devices.
+const { mockedPlatform } = vi.hoisted(() => ({
+	mockedPlatform: { value: "other" },
+}))
+
+// Default to an unsupported platform so InputHandler uses its stub injector and
+// never touches real input devices. A test can set mockedPlatform.value to reach
+// a real driver branch.
 vi.mock("node:os", async (importOriginal) => {
 	const real = await importOriginal<typeof import("node:os")>()
-	return { ...real, default: { ...real, platform: () => "other" } }
+	return {
+		...real,
+		default: { ...real, platform: () => mockedPlatform.value },
+	}
 })
 
 function setup(
@@ -322,5 +331,36 @@ describe("InputHandler pinch zoom", () => {
 		await zoom(Number.POSITIVE_INFINITY)
 
 		expect(wheelCalls).toEqual([])
+	})
+})
+
+describe("InputHandler driver start-up failure", () => {
+	afterEach(() => {
+		mockedPlatform.value = "other"
+		vi.restoreAllMocks()
+	})
+
+	it("reports a driver that fails to load as an Input Driver Error", () => {
+		// Under Vitest, require("./drivers/windows") cannot load the .ts driver, so
+		// the driver fails to load before any of its code runs and no real device
+		// is made. The "Cannot find module" check below fails if that ever changes.
+		mockedPlatform.value = "win32"
+		vi.spyOn(console, "warn").mockImplementation(() => {})
+		vi.spyOn(console, "log").mockImplementation(() => {})
+		const onError = vi.fn()
+
+		const handler = new InputHandler({}, 0, onError)
+		// Release whatever the constructor made, in case a real driver ever loads.
+		handler.destroy()
+
+		expect(onError).toHaveBeenCalledTimes(1)
+		expect(onError).toHaveBeenCalledWith(
+			"Input Driver Error",
+			expect.stringContaining("Input injector initialization failed"),
+		)
+		expect(onError).toHaveBeenCalledWith(
+			"Input Driver Error",
+			expect.stringContaining("Cannot find module"),
+		)
 	})
 })

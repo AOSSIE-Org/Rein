@@ -112,7 +112,6 @@ function getHostDiagnostics() {
 	return {
 		gstRunning: gstManager?.isRunning() ?? false,
 		gstError: gstManager?.getLastError() ?? null,
-		inputError: probeInputInjector().error ?? null,
 		hostStatus: getEffectiveHostStatus(),
 	}
 }

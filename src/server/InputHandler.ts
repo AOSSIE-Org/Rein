@@ -97,7 +97,7 @@ export class InputHandler {
 			const errMsg = `Input injector initialization failed: ${e instanceof Error ? e.message : String(e)}`
 			console.warn(e)
 			if (this.onError) {
-				this.onError("Input Device Error", errMsg)
+				this.onError("Input Driver Error", errMsg)
 			}
 		}
 	}
