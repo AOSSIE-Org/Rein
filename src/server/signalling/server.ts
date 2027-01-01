@@ -498,12 +498,17 @@ export function attachSignalingRoutes(server: any): void {
 						const gstFields: Partial<ServerConfig> = {}
 						if ("framerate" in config) gstFields.framerate = framerate ?? null
 						if ("uploadDir" in config && typeof uploadDir === "string") {
-							const uploadDirCheck = validateUploadDir(uploadDir)
-							if (!uploadDirCheck.ok) {
-								json(res, 400, { ok: false, error: uploadDirCheck.error })
-								return
+							if (!uploadDir.trim()) {
+								// Cleared in Settings: getUploadDir() falls back to the default
+								gstFields.uploadDir = ""
+							} else {
+								const uploadDirCheck = validateUploadDir(uploadDir)
+								if (!uploadDirCheck.ok) {
+									json(res, 400, { ok: false, error: uploadDirCheck.error })
+									return
+								}
+								gstFields.uploadDir = uploadDirCheck.value
 							}
-							gstFields.uploadDir = uploadDirCheck.value
 						}
 						if ("streamQuality" in config) {
 							const q = streamQuality

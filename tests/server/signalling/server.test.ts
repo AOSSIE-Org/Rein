@@ -20,6 +20,7 @@ import {
 const mockState = vi.hoisted(() => ({
 	saveServerConfig: vi.fn(),
 	updateConfig: vi.fn(),
+	validateUploadDir: vi.fn(),
 	gstStart: vi.fn<() => Promise<void>>(() => Promise.resolve()),
 	gstStop: vi.fn<() => Promise<void>>(() => Promise.resolve()),
 	webrtcConstructed: 0,
@@ -32,7 +33,7 @@ const mockState = vi.hoisted(() => ({
 		}),
 	),
 }))
-const { saveServerConfig, updateConfig } = mockState
+const { saveServerConfig, updateConfig, validateUploadDir } = mockState
 
 vi.mock("@/utils/logger.ts", () => ({
 	default: {
@@ -47,6 +48,7 @@ vi.mock("@/utils/logger.ts", () => ({
 vi.mock("@/utils/configHelper.ts", () => ({
 	loadServerConfig: () => ({ frontendPort: 3000 }),
 	saveServerConfig,
+	validateUploadDir,
 	getUploadDir: () => "uploads",
 }))
 
@@ -116,6 +118,7 @@ describe("POST /api/config", () => {
 	beforeEach(() => {
 		saveServerConfig.mockClear()
 		updateConfig.mockClear()
+		validateUploadDir.mockReset()
 	})
 
 	/** Sends a loopback POST /api/config and resolves with status and parsed JSON body. */
@@ -174,6 +177,33 @@ describe("POST /api/config", () => {
 				expect(updateConfig).not.toHaveBeenCalled()
 			},
 		)
+	})
+
+	describe("uploadDir", () => {
+		it("saves the validated directory", async () => {
+			validateUploadDir.mockReturnValue({ ok: true, value: "/srv/shared" })
+			expect(await postConfig({ uploadDir: " /srv/shared " })).toBe(200)
+			expect(saveServerConfig).toHaveBeenCalledWith({
+				uploadDir: "/srv/shared",
+			})
+		})
+
+		it.each(["", "   "])(
+			"resets to the default directory when cleared: %j",
+			async (uploadDir) => {
+				expect(await postConfig({ uploadDir })).toBe(200)
+				expect(saveServerConfig).toHaveBeenCalledWith({ uploadDir: "" })
+			},
+		)
+
+		it("rejects an invalid directory without saving", async () => {
+			validateUploadDir.mockReturnValue({ ok: false, error: "bad path" })
+			expect(await postConfigResponse({ uploadDir: "shared" })).toEqual({
+				status: 400,
+				body: { ok: false, error: "bad path" },
+			})
+			expect(saveServerConfig).not.toHaveBeenCalled()
+		})
 	})
 
 	describe("input settings", () => {
