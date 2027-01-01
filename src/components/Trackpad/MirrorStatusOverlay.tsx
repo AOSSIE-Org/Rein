@@ -6,6 +6,7 @@ interface MirrorStatusOverlayProps {
 	heading: string
 	subtext?: string
 	zIndexClass?: string
+	children?: React.ReactNode
 }
 
 const DOT_ANGLES = [0, 45, 90, 135, 180, 225, 270, 315] as const
@@ -43,6 +44,7 @@ export function MirrorStatusOverlay({
 	heading,
 	subtext,
 	zIndexClass = "",
+	children,
 }: MirrorStatusOverlayProps) {
 	const isDisabled = variant === "disabled"
 
@@ -75,6 +77,7 @@ export function MirrorStatusOverlay({
 						</p>
 					)}
 				</div>
+				{children}
 			</div>
 		</div>
 	)

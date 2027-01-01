@@ -49,6 +49,7 @@ export const i18n = {
 			keepAwakeDesc: "Screen will stay awake while the remote is active",
 			keepAwakeDisabledDesc:
 				"Screen will turn off according to system settings",
+			presentationSettings: "Presentation Mode",
 		},
 		gamepad: {
 			buttonLayoutPreview: "Button Layout Preview",
@@ -122,6 +123,7 @@ export const i18n = {
 			press: "Press",
 			release: "Release",
 			hold: "Hold",
+			presentationMode: "Presentation",
 		},
 		buffer: {
 			hold: "HOLD",
@@ -190,12 +192,15 @@ export const i18n = {
 			mouseLockedHint: "Mouse locked. Press {key} to unlock.",
 			enterFullscreen: "Enter Fullscreen",
 			exitFullscreen: "Exit Fullscreen",
+			retryCountdown: "Retrying in {seconds}s",
+			retryNow: "Retry now",
 		},
 		errorComponent: {
 			unknownError: "Unknown Error",
 			unexpectedNetworkError: "An unexpected network error occurred.",
 			connectionFailedTitle: "Connection Failed",
-			connectionFailedBody: "Unable to establish WebRTC stream connection.",
+			connectionFailedBody:
+				"Could not reach the host. Check that Rein is running on the host, both devices are on the same network, and port 3000 (or your configured port) is allowed through the firewall.",
 			hostErrorTitle: "Host Error",
 			hostErrorFallback: "The host reported an error",
 			unauthorizedTitle: "Authentication Failed",
@@ -301,6 +306,24 @@ export const i18n = {
 			groupRecent: "Recent",
 			groupWeekAgo: "A week ago",
 			groupMonthPlus: "More than a month ago",
+		},
+		presentation: {
+			controllerLabel: "Presentation radial controller",
+			prevSlide: "Prev",
+			nextSlide: "Next",
+			centerPad: "Cursor touch pad",
+			vibrationFeedback: "Vibration Feedback",
+			vibrationFeedbackDesc: "Vibrate on slide button presses and repeats",
+			vibrationFeedbackOffDesc: "Vibration feedback is off",
+			soundFeedback: "Sound Feedback",
+			soundFeedbackDesc: "Play a soft click on slide button presses",
+			soundFeedbackOffDesc: "Sound feedback is off",
+			holdDelay: "Hold Repeat Delay",
+			holdDelayDesc: "Wait time before holding starts repeating slides",
+			repeatInterval: "Repeat Interval",
+			repeatIntervalDesc: "Time between repeated slide presses while holding",
+			mediaPauseUnsupported:
+				"Presentation Mode is unavailable because the host does not support pausing audio and video.",
 		},
 	},
 } as const

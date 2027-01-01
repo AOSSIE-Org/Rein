@@ -11,9 +11,12 @@ import {
 } from "../../utils/safeLocalStorage"
 import ThemePicker, { THEME_LIST } from "../ThemePicker/ThemePicker"
 import { GamepadLayoutSettings } from "../Gamepad/GamepadLayoutSettings"
+import { RADIAL_DEFAULTS } from "../Presentation/radialController"
 import {
 	MonitorOff,
 	VolumeX,
+	Volume2,
+	Vibrate,
 	MousePointerClick,
 	MouseIcon,
 	Sun,
@@ -97,6 +100,34 @@ export function ClientTab({ authToken }: ClientTabProps) {
 		return saved !== null ? saved === "true" : true
 	})
 
+	const [presentationVibration, setPresentationVibration] = useState<boolean>(
+		() => getLocalStorageItem("rein_presentation_vibration") !== "false",
+	)
+
+	const [presentationSound, setPresentationSound] = useState<boolean>(
+		() => getLocalStorageItem("rein_presentation_sound") === "true",
+	)
+
+	const [presentationHoldDelayMs, setPresentationHoldDelayMs] =
+		useState<number>(() => {
+			const saved = Number(
+				getLocalStorageItem("rein_presentation_hold_delay_ms"),
+			)
+			return Number.isFinite(saved) && saved >= 100 && saved <= 1000
+				? saved
+				: RADIAL_DEFAULTS.holdDelayMs
+		})
+
+	const [presentationRepeatIntervalMs, setPresentationRepeatIntervalMs] =
+		useState<number>(() => {
+			const saved = Number(
+				getLocalStorageItem("rein_presentation_repeat_interval_ms"),
+			)
+			return Number.isFinite(saved) && saved >= 50 && saved <= 600
+				? saved
+				: RADIAL_DEFAULTS.repeatIntervalMs
+		})
+
 	const [theme, setTheme] = useState(() => {
 		const saved = getLocalStorageItem(APP_CONFIG.THEME_STORAGE_KEY)
 		return THEME_LIST.some((t) => t.value === saved) ? saved : "dracula"
@@ -151,6 +182,34 @@ export function ClientTab({ authToken }: ClientTabProps) {
 	const handleKeepAwakeChange = (val: boolean) => {
 		setKeepAwake(val)
 		setLocalStorageItem("rein_keep_awake", JSON.stringify(val))
+	}
+
+	const handlePresentationVibrationChange = (val: boolean) => {
+		if (
+			setLocalStorageItem("rein_presentation_vibration", JSON.stringify(val))
+		) {
+			setPresentationVibration(val)
+		}
+	}
+
+	const handlePresentationSoundChange = (val: boolean) => {
+		if (setLocalStorageItem("rein_presentation_sound", JSON.stringify(val))) {
+			setPresentationSound(val)
+		}
+	}
+
+	const handlePresentationHoldDelayChange = (val: number) => {
+		if (setLocalStorageItem("rein_presentation_hold_delay_ms", String(val))) {
+			setPresentationHoldDelayMs(val)
+		}
+	}
+
+	const handlePresentationRepeatIntervalChange = (val: number) => {
+		if (
+			setLocalStorageItem("rein_presentation_repeat_interval_ms", String(val))
+		) {
+			setPresentationRepeatIntervalMs(val)
+		}
 	}
 
 	return (
@@ -290,6 +349,115 @@ export function ClientTab({ authToken }: ClientTabProps) {
 				</summary>
 				<div className="collapse-content pt-1">
 					<GamepadLayoutSettings />
+				</div>
+			</details>
+
+			{/* Presentation mode settings */}
+			<details className="collapse collapse-arrow bg-(--os-surface-2) rounded-2xl">
+				<summary
+					className="collapse-title text-sm font-semibold text-(--os-text) cursor-pointer select-none"
+					id="presentation-settings-section"
+				>
+					{t("clientTab", "presentationSettings")}
+				</summary>
+				<div className="collapse-content pt-2 flex flex-col gap-3">
+					<div className="rounded-2xl bg-(--os-surface) divide-y divide-(--os-divider) overflow-hidden">
+						<SettingToggle
+							id="presentation-vibration-toggle"
+							icon={<Vibrate size={18} aria-hidden="true" />}
+							iconBg="#B5A2F5"
+							label={t("presentation", "vibrationFeedback")}
+							description={
+								presentationVibration
+									? t("presentation", "vibrationFeedbackDesc")
+									: t("presentation", "vibrationFeedbackOffDesc")
+							}
+							checked={presentationVibration}
+							onChange={handlePresentationVibrationChange}
+						/>
+						<SettingToggle
+							id="presentation-sound-toggle"
+							icon={<Volume2 size={18} aria-hidden="true" />}
+							iconBg="#7FB5FF"
+							label={t("presentation", "soundFeedback")}
+							description={
+								presentationSound
+									? t("presentation", "soundFeedbackDesc")
+									: t("presentation", "soundFeedbackOffDesc")
+							}
+							checked={presentationSound}
+							onChange={handlePresentationSoundChange}
+						/>
+					</div>
+					<div className="form-control w-full pt-1">
+						<label className="label py-1" htmlFor="presentation-hold-delay">
+							<span className="label-text text-sm font-semibold text-(--os-text)">
+								{t("presentation", "holdDelay")}
+							</span>
+							<span className="font-mono text-sm font-bold text-(--os-pink)">
+								{presentationHoldDelayMs} ms
+							</span>
+						</label>
+						<input
+							type="range"
+							id="presentation-hold-delay"
+							min="100"
+							max="1000"
+							step="50"
+							value={presentationHoldDelayMs}
+							style={
+								{
+									"--range-pct": `${((presentationHoldDelayMs - 100) / (1000 - 100)) * 100}%`,
+								} as React.CSSProperties
+							}
+							onChange={(e) => {
+								const val = Number.parseInt(e.target.value, 10)
+								if (Number.isFinite(val)) {
+									handlePresentationHoldDelayChange(val)
+								}
+							}}
+							className="os-range w-full"
+						/>
+						<span className="mt-1 text-xs text-(--os-muted)">
+							{t("presentation", "holdDelayDesc")}
+						</span>
+					</div>
+					<div className="form-control w-full pt-1">
+						<label
+							className="label py-1"
+							htmlFor="presentation-repeat-interval"
+						>
+							<span className="label-text text-sm font-semibold text-(--os-text)">
+								{t("presentation", "repeatInterval")}
+							</span>
+							<span className="font-mono text-sm font-bold text-(--os-pink)">
+								{presentationRepeatIntervalMs} ms
+							</span>
+						</label>
+						<input
+							type="range"
+							id="presentation-repeat-interval"
+							min="50"
+							max="600"
+							step="25"
+							value={presentationRepeatIntervalMs}
+							style={
+								{
+									"--range-pct": `${((presentationRepeatIntervalMs - 50) / (600 - 50)) * 100}%`,
+								} as React.CSSProperties
+							}
+							onChange={(e) => {
+								const val = Number.parseInt(e.target.value, 10)
+								if (Number.isFinite(val)) {
+									handlePresentationRepeatIntervalChange(val)
+								}
+							}}
+							className="os-range w-full"
+						/>
+						<span className="mt-1 text-xs text-(--os-muted)">
+							{t("presentation", "repeatIntervalDesc")}
+						</span>
+					</div>
 				</div>
 			</details>
 		</div>

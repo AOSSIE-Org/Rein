@@ -170,7 +170,7 @@ export function attachSignalingRoutes(server: any): void {
 				`[HealthCheck] Input device initialization warning: ${inputProbe.error}`,
 			)
 		}
-		const gstProbe = probeGstreamer()
+		const gstProbe = probeGstreamer(true)
 		if (!gstProbe.ok) {
 			logger.warn(`[HealthCheck] GStreamer binary warning: ${gstProbe.error}`)
 		}
@@ -616,7 +616,9 @@ export function attachSignalingRoutes(server: any): void {
 			}
 
 			if (pathname === "/api/files" && req.method === "DELETE") {
-				handleFileDelete(req, res)
+				handleFileDelete(req, res).catch((err) => {
+					logger.error(`File delete handler error: ${String(err)}`)
+				})
 				return
 			}
 
