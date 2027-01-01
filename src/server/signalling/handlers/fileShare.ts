@@ -5,6 +5,7 @@ import path from "node:path"
 import { json, parseRequestUrl, requireAuth } from "../utils.ts"
 import logger from "../../../utils/logger.ts"
 import { getUploadDir } from "../../../utils/configHelper.ts"
+import { isLoopbackAddress } from "../../../utils/net.ts"
 
 // ---------------------------------------------------------------------------
 // In-memory file store & directory browser types
@@ -234,6 +235,31 @@ function parseMultipart(
 // Public route handlers
 // ---------------------------------------------------------------------------
 
+/**
+ * True for any 127.0.0.0/8 address (also in ::ffff: mapped form) and ::1.
+ */
+function isLoopbackUploader(remoteAddress?: string | null): boolean {
+	if (!remoteAddress) return false
+	if (isLoopbackAddress(remoteAddress)) return true
+	const ipv4 = remoteAddress.startsWith("::ffff:")
+		? remoteAddress.slice("::ffff:".length)
+		: remoteAddress
+	const parts = ipv4.split(".")
+	if (parts.length !== 4) return false
+	if (parts.some((p) => !/^\d{1,3}$/.test(p) || Number(p) > 255)) return false
+	return parts[0] === "127"
+}
+
+/**
+ * Label for whoever sent an upload: the host itself when the request came
+ * from loopback, otherwise the remote client.
+ */
+export function uploaderLabel(
+	remoteAddress?: string | null,
+): "host" | "remote" {
+	return isLoopbackUploader(remoteAddress) ? "host" : "remote"
+}
+
 /** POST /api/files/upload  — upload a file to host upload folder & broadcast notification */
 export async function handleFileUpload(
 	req: IncomingMessage,
@@ -259,8 +285,15 @@ export async function handleFileUpload(
 		await fs.promises.mkdir(targetDir, { recursive: true })
 		const filePath = path.join(targetDir, safeName)
 
-		// Save uploaded file to host disk asynchronously
-		await fs.promises.writeFile(filePath, data)
+		// Save uploaded file to host disk asynchronously. If the write fails,
+		// drop the directory this upload just created: the record was never
+		// added, so nothing else could ever clean it up.
+		try {
+			await fs.promises.writeFile(filePath, data)
+		} catch (err) {
+			await fs.promises.rmdir(targetDir).catch(() => {})
+			throw err
+		}
 		const file: SharedFile = {
 			id,
 			name: safeName,

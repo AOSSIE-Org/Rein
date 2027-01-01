@@ -22,7 +22,7 @@ import { useMouseInput } from "../hooks/useMouseInput"
 import { ScreenMirror } from "../components/Trackpad/ScreenMirror"
 import { ErrorComponent } from "../components/Trackpad/ErrorComponent"
 import { useWebRtcStream } from "../hooks/useWebRtcStream"
-import { useKeepAwake } from "../hooks/useKeepAwake"
+import { KeepAwake } from "../components/KeepAwake"
 import {
 	readClientInputConfig,
 	sendClientInputConfig,
@@ -159,7 +159,6 @@ function TrackpadPage() {
 	}, [])
 
 	const { status, send, sendCombo } = useRemoteConnection()
-	useKeepAwake(keepAwake && status === "connected")
 	const {
 		trackActive,
 		videoStream,
@@ -537,6 +536,7 @@ function TrackpadPage() {
 
 	return (
 		<div className="flex flex-col h-full min-h-0 bg-base-300 overflow-hidden">
+			<KeepAwake active={Boolean(token) && !error} />
 			{/* Main content row: on large screens, trackpad/screen sits left and right panel sits right */}
 			<div className="flex flex-1 min-h-0 flex-col lg:flex-row overflow-hidden">
 				{/* Left/top: screen mirror only (no control bar on desktop) */}
@@ -625,8 +625,12 @@ function TrackpadPage() {
 					>
 						<ExtraKeys
 							orientation="horizontal"
-							sendKey={(k) => {
-								if (modifier !== "Release") handleModifier(k)
+							sendKey={(k, pos) => {
+								// Arrow hold/release carry a pos and must always reach the host so a
+								// held key is cleared regardless of modifier state. Modifiers apply
+								// only to plain taps (no pos).
+								if (pos) broadcastMessage({ type: "key", key: k, pos })
+								else if (modifier !== "Release") handleModifier(k)
 								else broadcastMessage({ type: "key", key: k })
 							}}
 							onInputFocus={focusInput}
@@ -657,8 +661,12 @@ function TrackpadPage() {
 							/>
 							<ExtraKeys
 								orientation="vertical"
-								sendKey={(k) => {
-									if (modifier !== "Release") handleModifier(k)
+								sendKey={(k, pos) => {
+									// Arrow hold/release carry a pos and must always reach the host so a
+									// held key is cleared regardless of modifier state. Modifiers apply
+									// only to plain taps (no pos).
+									if (pos) broadcastMessage({ type: "key", key: k, pos })
+									else if (modifier !== "Release") handleModifier(k)
 									else broadcastMessage({ type: "key", key: k })
 								}}
 								onInputFocus={focusInput}
