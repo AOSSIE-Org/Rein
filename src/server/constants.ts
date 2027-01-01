@@ -8,6 +8,7 @@ export const DEFAULT_CONFIG: InputConfig = {
 	sensitivity: 1.0,
 	invertScroll: false,
 	acceleration: true,
+	accelerationStrength: 0.5,
 	screenWidth: DEFAULT_SCREEN_WIDTH,
 	screenHeight: DEFAULT_SCREEN_HEIGHT,
 }
@@ -17,13 +18,16 @@ export const MAX_COMBO_KEYS = 10
 export const MAX_KEY_LENGTH = 50
 export const MIN_SENSITIVITY = 0.1
 export const MAX_SENSITIVITY = 10
+export const MIN_ACCELERATION_STRENGTH = 0
+export const MAX_ACCELERATION_STRENGTH = 1.0
+export const DEFAULT_ACCELERATION_STRENGTH = 0.5
 export const MIN_SCREEN_DIMENSION = 1
 export const MAX_SCREEN_DIMENSION = 16384
 
 //used by utils for applying motion
 export const ACCEL_THRESHOLD = 1
 export const ACCEL_FACTOR = 0.8
-export const ACCEL_EXPONENT = 1.2
+export const ACCEL_EXPONENT_SCALE = 0.4
 export const ICE_PORT_MIN = 4000
 export const ICE_PORT_MAX = 4050
 export const RTP_HOST = "127.0.0.1"

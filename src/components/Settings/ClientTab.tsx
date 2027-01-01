@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from "react"
 import { APP_CONFIG } from "../../config"
 import {
+	MAX_ACCELERATION_STRENGTH,
+	MIN_ACCELERATION_STRENGTH,
 	readClientInputConfig,
 	sendClientInputConfig,
 } from "../../utils/clientConfig"
@@ -12,6 +14,7 @@ import {
 import ThemePicker, { THEME_LIST } from "../ThemePicker/ThemePicker"
 import { GamepadLayoutSettings } from "../Gamepad/GamepadLayoutSettings"
 import {
+	Gauge,
 	MonitorOff,
 	VolumeX,
 	MousePointerClick,
@@ -82,6 +85,14 @@ export function ClientTab({ authToken }: ClientTabProps) {
 		() => readClientInputConfig().invertScroll,
 	)
 
+	const [acceleration, setAcceleration] = useState<boolean>(
+		() => readClientInputConfig().acceleration,
+	)
+
+	const [accelerationStrength, setAccelerationStrength] = useState<number>(
+		() => readClientInputConfig().accelerationStrength,
+	)
+
 	const [mirrorPaused, setMirrorPaused] = useState<boolean>(() => {
 		return getLocalStorageItem("rein_mirror_paused") === "true"
 	})
@@ -114,11 +125,25 @@ export function ClientTab({ authToken }: ClientTabProps) {
 
 		if (timerRef.current) clearTimeout(timerRef.current)
 		timerRef.current = setTimeout(() => {
+			// Omit device-local acceleration settings here because Settings has no sessionId
+			// and broadcasting would overwrite other connected devices.
 			sendClientInputConfig(authToken, {
 				sensitivity: sensitivityVal,
 				invertScroll: invertedScrollVal,
 			}).catch((err) => console.error("Error updating config:", err))
 		}, 300)
+	}
+
+	const handleAccelerationChange = (val: boolean) => {
+		if (setLocalStorageItem("rein_acceleration", JSON.stringify(val))) {
+			setAcceleration(val)
+		}
+	}
+
+	const handleAccelerationStrengthChange = (val: number) => {
+		if (setLocalStorageItem("rein_acceleration_strength", String(val))) {
+			setAccelerationStrength(val)
+		}
 	}
 
 	useEffect(() => {
@@ -205,6 +230,63 @@ export function ClientTab({ authToken }: ClientTabProps) {
 						setClientConfig(sensitivity, val)
 					}}
 				/>
+
+				<div className="flex flex-col gap-3 rounded-xl border border-base-300 bg-base-100 p-3">
+					<SettingToggle
+						id="mouse-acceleration-toggle"
+						icon={<Gauge size={18} aria-hidden="true" />}
+						label={t("clientTab", "mouseAcceleration")}
+						description={
+							acceleration
+								? t("clientTab", "mouseAccelerationOnDesc")
+								: t("clientTab", "mouseAccelerationOffDesc")
+						}
+						checked={acceleration}
+						onChange={handleAccelerationChange}
+					/>
+
+					<div
+						className={`form-control w-full px-1 pb-1 transition-opacity duration-200 ${acceleration ? "" : "opacity-50"}`}
+					>
+						<label
+							className="label py-1 mb-1"
+							htmlFor="acceleration-strength-slider"
+						>
+							<span className="label-text text-sm font-medium">
+								{t("clientTab", "accelerationStrength")}
+							</span>
+							<span className="label-text-alt font-mono">
+								{Math.round(accelerationStrength * 100)}%
+							</span>
+						</label>
+
+						<input
+							type="range"
+							id="acceleration-strength-slider"
+							min={MIN_ACCELERATION_STRENGTH}
+							max={MAX_ACCELERATION_STRENGTH}
+							step="0.1"
+							value={accelerationStrength}
+							disabled={!acceleration}
+							onChange={(e) => {
+								const val = Number.parseFloat(e.target.value)
+								if (!Number.isFinite(val)) return
+								handleAccelerationStrengthChange(val)
+							}}
+							className="range range-primary range-sm w-full"
+						/>
+
+						<div className="mt-2 grid w-full grid-cols-3 px-1 text-xs opacity-50">
+							<span className="text-left">
+								{t("clientTab", "accelerationLow")}
+							</span>
+							<span className="text-center">{t("clientTab", "default")}</span>
+							<span className="text-right">
+								{t("clientTab", "accelerationHigh")}
+							</span>
+						</div>
+					</div>
+				</div>
 
 				<SettingToggle
 					id="stop-mirror-toggle"
