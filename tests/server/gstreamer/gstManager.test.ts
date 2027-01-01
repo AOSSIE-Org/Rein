@@ -7,7 +7,11 @@ import {
 import { EventEmitter } from "node:events"
 import os from "node:os"
 import { beforeEach, describe, expect, it, vi } from "vitest"
-import { GstManager, probeGstreamer } from "@/server/gstreamer/gstManager.ts"
+import {
+	clearGstreamerProbeCache,
+	GstManager,
+	probeGstreamer,
+} from "@/server/gstreamer/gstManager.ts"
 
 vi.mock("node:child_process", () => ({
 	spawn: vi.fn(),
@@ -58,6 +62,7 @@ function spawnResult(
 describe("probeGstreamer", () => {
 	beforeEach(() => {
 		vi.clearAllMocks()
+		clearGstreamerProbeCache()
 	})
 
 	it("returns ok: true when gst-launch-1.0 exits with 0", () => {
@@ -181,6 +186,45 @@ describe("GstManager.stop", () => {
 		} finally {
 			vi.useRealTimers()
 		}
+	})
+})
+
+describe("probeGstreamer caching", () => {
+	beforeEach(() => {
+		vi.clearAllMocks()
+		clearGstreamerProbeCache()
+		vi.mocked(spawnSync).mockReturnValue(spawnResult(0))
+	})
+
+	it("does not spawn the binary on every call", () => {
+		probeGstreamer()
+		probeGstreamer()
+		probeGstreamer()
+
+		expect(spawnSync).toHaveBeenCalledTimes(1)
+	})
+
+	it("re-runs the probe when forceRefresh is set", () => {
+		probeGstreamer()
+		probeGstreamer(true)
+
+		expect(spawnSync).toHaveBeenCalledTimes(2)
+	})
+
+	it("re-runs the probe once the cache expires", () => {
+		const now = vi.spyOn(Date, "now")
+		now.mockReturnValue(1_000)
+		probeGstreamer()
+
+		now.mockReturnValue(5_000)
+		expect(probeGstreamer().ok).toBe(true)
+		expect(spawnSync).toHaveBeenCalledTimes(1)
+
+		now.mockReturnValue(11_001)
+		probeGstreamer()
+		expect(spawnSync).toHaveBeenCalledTimes(2)
+
+		now.mockRestore()
 	})
 })
 
