@@ -163,7 +163,7 @@ function GamepadPage() {
 			ref={containerRef}
 			className="flex h-full min-h-0 w-full bg-(--os-bg) overflow-hidden relative"
 		>
-      <KeepAwake active={Boolean(token) && !error} />
+			<KeepAwake active={Boolean(token) && !error} />
 			<div className="relative flex-1 min-w-0 min-h-0 sm:m-2.5 sm:rounded-3xl overflow-hidden bg-(--os-surface)">
 				{error && errorHandle ? (
 					<ErrorComponent
