@@ -87,7 +87,10 @@ clients share the host's existing desktop session.
   Rein never lists or serves these files, in any folder. If Rein stops
   mid-upload, it does not delete them automatically, because another
   running server may still be writing one; remove leftovers once no
-  upload is running. Older servers can serve unfinished files by path.
+  upload is running. If the configured shared directory cannot be
+  created, `getUploadDir()` falls back to `~/Downloads/ReinShared`, so
+  when cleaning up, also check that folder and any shared directory
+  configured earlier. Older servers can serve unfinished files by path.
 
 ### Connecting and personalizing Rein
 
