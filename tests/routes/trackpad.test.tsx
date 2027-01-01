@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react"
+import type { ComponentType } from "react"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { t } from "@/utils/i18n"
 
@@ -76,7 +77,7 @@ vi.mock("@/components/Trackpad/ErrorComponent", () => ({
 }))
 
 const { Route } = await import("@/routes/trackpad")
-const TrackpadPage = (Route as unknown as { component: React.ComponentType })
+const TrackpadPage = (Route as unknown as { component: ComponentType })
 	.component
 
 beforeEach(() => {
@@ -159,5 +160,76 @@ describe("TrackpadPage presentation mode guards", () => {
 		})
 
 		expect(mockSend).toHaveBeenCalledWith({ type: "media", paused: false })
+	})
+})
+
+function renderInput() {
+	const { container } = render(<TrackpadPage />)
+	const input = container.querySelector("input")
+	if (!input) throw new Error("hidden input not found")
+	return input
+}
+
+const toggleModifier = () => {
+	const [modifierBtn] = screen.getAllByRole("button", {
+		name: t("controlBar", "modifier"),
+	})
+	fireEvent.click(modifierBtn)
+}
+
+const pressEnter = (input: HTMLInputElement) =>
+	fireEvent.keyDown(input, { key: "Enter" })
+
+// Clearing the space sentinel is how a mobile Backspace shows up
+const pressBackspace = (input: HTMLInputElement) =>
+	fireEvent.change(input, { target: { value: "" } })
+
+describe("on-screen keyboard Enter and Backspace", () => {
+	beforeEach(() => {
+		// Match an unnegotiated session so initial media-pause sync does not emit to mockSend.
+		mockMediaPauseSupported = null
+	})
+
+	it.each([
+		["enter", pressEnter],
+		["backspace", pressBackspace],
+	])("sends a plain %s without a modifier", (key, press) => {
+		press(renderInput())
+
+		expect(mockSend).toHaveBeenCalledExactlyOnceWith({ type: "key", key })
+		expect(mockSendCombo).not.toHaveBeenCalled()
+	})
+
+	it.each([
+		["enter", pressEnter],
+		["backspace", pressBackspace],
+	])("adds %s to the buffer while the modifier is active", (key, press) => {
+		const input = renderInput()
+		toggleModifier() // Active
+
+		press(input)
+
+		expect(mockSend).not.toHaveBeenCalled()
+		expect(mockSendCombo).not.toHaveBeenCalled()
+
+		toggleModifier() // Hold
+		fireEvent.change(input, { target: { value: " a" } })
+
+		expect(mockSendCombo).toHaveBeenCalledExactlyOnceWith([key, "a"])
+	})
+
+	it.each([
+		["enter", pressEnter],
+		["backspace", pressBackspace],
+	])("sends %s as part of a held combo", (key, press) => {
+		const input = renderInput()
+		toggleModifier() // Active
+		fireEvent.change(input, { target: { value: " a" } })
+		toggleModifier() // Hold
+
+		press(input)
+
+		expect(mockSendCombo).toHaveBeenCalledExactlyOnceWith(["a", key])
+		expect(mockSend).not.toHaveBeenCalled()
 	})
 })
