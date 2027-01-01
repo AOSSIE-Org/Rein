@@ -202,7 +202,8 @@ export class LinuxInputInjector {
 			this.mouseDev?.emit(EV_REL, REL_WHEEL, amount)
 		}
 		if (dx !== 0) {
-			const amount = Math.round(dx * invert * WHEEL_SCALE)
+			// Negative dx scrolls right, while REL_HWHEEL is positive to the right
+			const amount = Math.round(-dx * invert * WHEEL_SCALE)
 			this.mouseDev?.emit(EV_REL, REL_HWHEEL, amount)
 		}
 		this.mouseDev?.sync()
