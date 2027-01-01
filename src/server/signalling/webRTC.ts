@@ -10,7 +10,7 @@ import { InputHandler } from "../InputHandler.ts"
 import logger from "../../utils/logger.ts"
 import type { InputMessage, InputConfig } from "../types.ts"
 import { isKnownToken } from "../tokenStore.ts"
-import { ICE_PORT_MAX, ICE_PORT_MIN } from "../constants.ts"
+import { ICE_PORT_MAX, ICE_PORT_MIN, MAX_SESSIONS } from "../constants.ts"
 import { loadServerConfig } from "../../utils/configHelper.ts"
 import { isLoopbackAddress } from "../../utils/net.ts"
 import { UdpSocketManager } from "./handlers/udpSocket.ts"
@@ -23,6 +23,14 @@ import {
 	cleanupSession,
 	snapshotSessions,
 } from "./handlers/sessionStore.ts"
+
+function isPromiseLike(value: unknown): value is PromiseLike<unknown> {
+	return (
+		(typeof value === "object" || typeof value === "function") &&
+		value !== null &&
+		typeof (value as { then?: unknown }).then === "function"
+	)
+}
 
 function isAuthorized(
 	remoteAddress: string | undefined,
@@ -47,8 +55,14 @@ export interface HostDiagnostics {
 
 export class WebRTCManager {
 	private readonly clients = new Map<string, ClientSession>()
+	private readonly pendingOffers = new Map<string, () => void>()
+	private readonly evictingSessions = new Set<string>()
+	private readonly closingSessions = new Map<string, Promise<void>>()
+	private readonly closingNow = new Set<string>()
+	private readonly shutdownWaiters = new Set<() => void>()
 	private readonly udp: UdpSocketManager
 	private readonly getHostDiagnostics?: () => HostDiagnostics
+	private isShutdown = false
 
 	constructor(getHostDiagnostics?: () => HostDiagnostics) {
 		this.udp = new UdpSocketManager(this.clients)
@@ -89,6 +103,62 @@ export class WebRTCManager {
 	> {
 		if (!isAuthorized(remoteAddress, authHeader, queryToken)) {
 			return { ok: false, status: 401, error: "Unauthorized" }
+		}
+
+		if (this.isShutdown) {
+			return {
+				ok: false,
+				status: 500,
+				error: "Failed to create WebRTC offer",
+			}
+		}
+
+		// Reclaim slots from unanswered/dead sessions before rejecting;
+		// in-flight negotiations, connected sessions, and established sessions in
+		// "disconnected" ICE recovery are never evicted. Await pc.close() before
+		// releasing the slot so werift finishes closing ICE UDP sockets first.
+		while (!this.isShutdown && this.activeSessionCount() >= MAX_SESSIONS) {
+			const staleId = this.findOldestStaleSessionId()
+			if (staleId === null) break
+			const staleSession = this.clients.get(staleId)
+			if (!staleSession) break
+			logger.warn(
+				`WebRTC session cap (${MAX_SESSIONS}) reached — evicting stale session: ${staleId}`,
+			)
+			const closePromise = this.closeSessionPeer(staleId, staleSession.pc)
+			if (closePromise) {
+				this.evictingSessions.add(staleId)
+				let onShutdown!: () => void
+				const abortedByShutdown = new Promise<void>((resolve) => {
+					onShutdown = resolve
+				})
+				this.shutdownWaiters.add(onShutdown)
+				try {
+					await Promise.race([closePromise, abortedByShutdown])
+				} finally {
+					this.shutdownWaiters.delete(onShutdown)
+					this.evictingSessions.delete(staleId)
+				}
+			}
+			if (this.isShutdown) break
+			const sizeBefore = this.clients.size
+			cleanupSession(this.clients, staleId, false)
+			if (this.clients.has(staleId) && this.clients.size >= sizeBefore) break
+		}
+
+		if (this.isShutdown) {
+			return {
+				ok: false,
+				status: 500,
+				error: "Failed to create WebRTC offer",
+			}
+		}
+
+		if (this.activeSessionCount() >= MAX_SESSIONS) {
+			logger.warn(
+				`WebRTC session cap (${MAX_SESSIONS}) reached with active connections — rejecting offer`,
+			)
+			return { ok: false, status: 429, error: "Too many active sessions" }
 		}
 
 		const sessionId = crypto.randomUUID()
@@ -225,20 +295,24 @@ export class WebRTCManager {
 			pendingEvents: [],
 			createdAt: Date.now(),
 		}
-		this.clients.set(sessionId, session)
+		let abortOffer: (() => void) | null = null
+		const offerAborted = new Promise<never>((_resolve, reject) => {
+			abortOffer = () => reject(new Error("Session closed during offer setup"))
+		})
+		offerAborted.catch(() => {})
 
-		let handshakeTimer: ReturnType<typeof setTimeout> | null = setTimeout(
-			() => {
-				handshakeTimer = null
-				if (!this.clients.has(sessionId)) return
-				if (session.pc.connectionState !== "connected") {
-					logger.warn(`WebRTC handshake timed out for session: ${sessionId}`)
-					cleanupSession(this.clients, sessionId)
-				}
-			},
-			30_000,
-		)
-		handshakeTimer.unref()
+		this.clients.set(sessionId, session)
+		this.pendingOffers.set(sessionId, () => abortOffer?.())
+
+		session.handshakeTimer = setTimeout(() => {
+			session.handshakeTimer = null
+			if (!this.clients.has(sessionId)) return
+			if (session.pc.connectionState !== "connected") {
+				logger.warn(`WebRTC handshake timed out for session: ${sessionId}`)
+				this.removeSession(sessionId)
+			}
+		}, 30_000)
+		session.handshakeTimer.unref()
 
 		// Flush errors that fired before the session was registered
 		for (const ev of preInitErrors) {
@@ -259,9 +333,15 @@ export class WebRTCManager {
 		// one. "closed" is emitted by pc.close(), which every session removal
 		// goes through.
 		pc.connectionStateChange.subscribe((state) => {
-			if ((state === "connected" || state === "closed") && handshakeTimer) {
-				clearTimeout(handshakeTimer)
-				handshakeTimer = null
+			if (
+				(state === "connected" || state === "closed") &&
+				session.handshakeTimer
+			) {
+				clearTimeout(session.handshakeTimer)
+				session.handshakeTimer = null
+			}
+			if (state === "closed") {
+				this.pendingOffers.get(sessionId)?.()
 			}
 		})
 
@@ -275,7 +355,7 @@ export class WebRTCManager {
 						logger.warn(
 							`ICE stayed disconnected for 10 s — cleaning up session: ${sessionId}`,
 						)
-						cleanupSession(this.clients, sessionId)
+						this.removeSession(sessionId)
 					}, 10_000)
 					session.disconnectTimer.unref()
 				}
@@ -296,31 +376,43 @@ export class WebRTCManager {
 			// cleanupSession itself, so handling it here would cause a
 			// redundant double-cleanup.
 			if (state === "failed") {
-				if (handshakeTimer) {
-					clearTimeout(handshakeTimer)
-					handshakeTimer = null
-				}
-				if (session.disconnectTimer) {
-					clearTimeout(session.disconnectTimer)
-					session.disconnectTimer = null
-				}
-				cleanupSession(this.clients, sessionId)
+				this.removeSession(sessionId)
 			}
 		})
 
+		let createOfferPromise:
+			| ReturnType<RTCPeerConnection["createOffer"]>
+			| undefined
+		let setLocalPromise: Promise<unknown> | undefined
 		try {
-			const offer = await pc.createOffer()
-			await pc.setLocalDescription(offer)
+			createOfferPromise = pc.createOffer()
+			const offer = await Promise.race([createOfferPromise, offerAborted])
+			if (this.isShutdown || !this.clients.has(sessionId)) {
+				throw new Error("Session closed before setLocalDescription")
+			}
+			setLocalPromise = pc.setLocalDescription(offer)
+			await Promise.race([setLocalPromise, offerAborted])
+			if (this.isShutdown || !this.clients.has(sessionId)) {
+				throw new Error("Session closed after setLocalDescription")
+			}
 			logger.info(`Session created, offer sent: ${sessionId}`)
 			return { ok: true, sessionId, offer: offer as RTCSessionDescriptionInit }
 		} catch (err) {
 			logger.error(`Failed to create offer [${sessionId}]: ${String(err)}`)
-			if (handshakeTimer) {
-				clearTimeout(handshakeTimer)
-				handshakeTimer = null
+			if (session.handshakeTimer) {
+				clearTimeout(session.handshakeTimer)
+				session.handshakeTimer = null
 			}
-			cleanupSession(this.clients, sessionId)
-			return { ok: false, status: 500, error: "Failed to create WebRTC offer" }
+			this.removeSession(sessionId)
+			return {
+				ok: false,
+				status: 500,
+				error: "Failed to create WebRTC offer",
+			}
+		} finally {
+			createOfferPromise?.catch(() => {})
+			setLocalPromise?.catch(() => {})
+			this.pendingOffers.delete(sessionId)
 		}
 	}
 
@@ -345,7 +437,7 @@ export class WebRTCManager {
 			return { ok: true }
 		} catch (err) {
 			logger.error(`Failed to apply answer [${sessionId}]: ${String(err)}`)
-			cleanupSession(this.clients, sessionId)
+			this.removeSession(sessionId)
 			return { ok: false, status: 400, error: "Failed to apply SDP answer" }
 		}
 	}
@@ -404,7 +496,7 @@ export class WebRTCManager {
 		if (!this.clients.has(sessionId)) {
 			return { ok: false, status: 404, error: "Session not found" }
 		}
-		cleanupSession(this.clients, sessionId)
+		this.removeSession(sessionId)
 		logger.info(`Session cleanly disconnected: ${sessionId}`)
 		return { ok: true }
 	}
@@ -426,9 +518,14 @@ export class WebRTCManager {
 	}
 
 	public async shutdown(): Promise<void> {
+		this.isShutdown = true
+		for (const wake of this.shutdownWaiters) {
+			wake()
+		}
+		this.shutdownWaiters.clear()
 		await this.udp.shutdown()
 		for (const sessionId of [...this.clients.keys()]) {
-			cleanupSession(this.clients, sessionId)
+			this.removeSession(sessionId)
 		}
 	}
 
@@ -437,6 +534,90 @@ export class WebRTCManager {
 	}
 
 	// Private helpers
+	private activeSessionCount(): number {
+		let count = this.clients.size
+		for (const id of this.closingSessions.keys()) {
+			if (!this.clients.has(id)) count++
+		}
+		return count
+	}
+
+	private closeSessionPeer(
+		sessionId: string,
+		pc: RTCPeerConnection,
+	): Promise<void> | undefined {
+		const existing = this.closingSessions.get(sessionId)
+		if (existing) return existing
+		if (this.closingNow.has(sessionId)) return undefined
+
+		this.closingNow.add(sessionId)
+		let result: unknown
+		try {
+			result = pc.close()
+		} catch {
+			return undefined
+		} finally {
+			this.closingNow.delete(sessionId)
+		}
+
+		if (!isPromiseLike(result)) {
+			return undefined
+		}
+
+		// Clear the capacity reservation as soon as the original pc.close()
+		// settles (fulfilled or rejected) so concurrent removal paths cannot
+		// free the slot while werift is still closing ICE UDP sockets.
+		const clearClosing = () => {
+			this.closingSessions.delete(sessionId)
+		}
+		const closePromise = Promise.resolve(result).then(
+			clearClosing,
+			clearClosing,
+		)
+		this.closingSessions.set(sessionId, closePromise)
+		return closePromise
+	}
+
+	private removeSession(sessionId: string): void {
+		const session = this.clients.get(sessionId)
+		if (session) {
+			cleanupSession(this.clients, sessionId, false)
+			this.closeSessionPeer(sessionId, session.pc)
+		}
+		this.pendingOffers.get(sessionId)?.()
+	}
+
+	private findOldestStaleSessionId(): string | null {
+		let oldestId: string | null = null
+		let oldestCreatedAt = Number.POSITIVE_INFINITY
+		for (const [id, session] of this.clients) {
+			if (
+				this.pendingOffers.has(id) ||
+				this.evictingSessions.has(id) ||
+				this.closingSessions.has(id)
+			) {
+				continue
+			}
+			const state = session.pc?.connectionState
+			// Preserve active sessions, established sessions in ICE recovery
+			// ("disconnected" — werift can retain this state even after ICE
+			// recovers), and accepted negotiations still completing handshake.
+			if (
+				state === "connected" ||
+				state === "disconnected" ||
+				state === "connecting"
+			) {
+				continue
+			}
+			const createdAt = session.createdAt ?? 0
+			if (oldestId === null || createdAt < oldestCreatedAt) {
+				oldestId = id
+				oldestCreatedAt = createdAt
+			}
+		}
+		return oldestId
+	}
+
 	private loadConfig(): Partial<InputConfig> {
 		try {
 			const cfg = loadServerConfig()

@@ -136,11 +136,12 @@ describe("sessionStore lifecycle and SSE delivery", () => {
 		expect(vi.getTimerCount()).toBe(0)
 	})
 
-	it("closes resources, stops the disconnect timer, and removes the session", () => {
+	it("closes resources, stops the handshake and disconnect timers, and removes the session", () => {
 		const client = makeSession()
 		const response = new FakeResponse()
 		client.sessionSseRes = response as unknown as ServerResponse
 		const onTimeout = vi.fn()
+		client.handshakeTimer = setTimeout(() => onTimeout(), 1000)
 		client.disconnectTimer = setTimeout(() => onTimeout(), 1000)
 		const clients = new Map([["session-1", client]])
 

@@ -20,6 +20,7 @@ export interface ClientSession {
 	dcOrdered: RTCDataChannel
 	sessionSseRes: ServerResponse | null
 	pendingEvents: SessionSseEvent[]
+	handshakeTimer?: ReturnType<typeof setTimeout> | null
 	disconnectTimer?: ReturnType<typeof setTimeout> | null
 	createdAt: number
 }
@@ -114,17 +115,24 @@ export function attachSessionSse(
 export function cleanupSession(
 	clients: Map<string, ClientSession>,
 	sessionId: string,
+	closePeer = true,
 ): void {
 	const client = clients.get(sessionId)
 	if (!client) return
 	logger.info(`Cleaning up session: ${sessionId}`)
+	if (client.handshakeTimer) {
+		clearTimeout(client.handshakeTimer)
+		client.handshakeTimer = null
+	}
 	if (client.disconnectTimer) {
 		clearTimeout(client.disconnectTimer)
 		client.disconnectTimer = null
 	}
-	try {
-		client.pc.close()
-	} catch {}
+	if (closePeer) {
+		try {
+			client.pc.close()
+		} catch {}
+	}
 	try {
 		client.inputHandler.destroy()
 	} catch {}
