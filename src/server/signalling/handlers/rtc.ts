@@ -33,13 +33,30 @@ export function handleOffer(
 	const queryToken = url.searchParams.get("token")
 	const inputOnly = url.searchParams.get("inputOnly") === "1"
 
-	const offerPromise = inputOnly
-		? deps.webrtcManager.handleOffer(remoteAddr, authHeader, queryToken, {
-				inputOnly: true,
-			})
-		: deps.webrtcManager.handleOffer(remoteAddr, authHeader, queryToken)
+	const wm = deps.webrtcManager
+	const hasBody =
+		req.headers["transfer-encoding"] !== undefined ||
+		(req.headers["content-length"] !== undefined &&
+			req.headers["content-length"] !== "0")
+	const bodyPromise = hasBody
+		? parseJsonBody<{ mediaPaused?: unknown }>(req)
+		: Promise.resolve<{ mediaPaused?: unknown }>({})
 
-	offerPromise
+	bodyPromise
+		.then((body) => {
+			if (inputOnly) {
+				return wm.handleOffer(
+					remoteAddr,
+					authHeader,
+					queryToken,
+					body.mediaPaused === true,
+					{ inputOnly: true },
+				)
+			}
+			return body.mediaPaused === true
+				? wm.handleOffer(remoteAddr, authHeader, queryToken, true)
+				: wm.handleOffer(remoteAddr, authHeader, queryToken)
+		})
 		.then((result) => {
 			if (!result.ok) {
 				json(res, result.status, { error: result.error })
@@ -47,10 +64,12 @@ export function handleOffer(
 				json(res, 200, {
 					sessionId: result.sessionId,
 					offer: result.offer,
+					...(result.supportsMediaPause ? { supportsMediaPause: true } : {}),
 				})
 			}
 		})
 		.catch((err) => {
+			if (respondIfPayloadTooLarge(res, err)) return
 			logger.error(`/api/rtc/offer error: ${String(err)}`)
 			json(res, 500, { error: "Internal server error" })
 		})

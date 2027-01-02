@@ -1,4 +1,4 @@
-"use client"
+﻿"use client"
 
 import { RefreshCw, WifiOff } from "lucide-react"
 import { t } from "../../utils/i18n"
@@ -15,27 +15,26 @@ export const ErrorComponent = ({
 	onReconnect,
 }: ErrorComponentProps) => {
 	return (
-		<div className="absolute inset-0 flex items-center justify-center bg-black/40 overflow-hidden select-none touch-none">
-			<div className="w-full h-full place-content-center p-6 bg-base-300/90 shadow-2xl flex flex-col items-center text-center gap-6 duration-300">
-				<div className="relative flex items-center justify-center w-16 h-16 rounded-full bg-error/10 text-error">
-					<WifiOff className="w-8 h-8" />
-					<div className="absolute inset-0 rounded-full bg-error/5 animate-ping" />
+		<div className="absolute inset-0 flex items-center justify-center bg-(--os-recessed) overflow-hidden select-none touch-none p-4">
+			<div className="w-full max-w-sm rounded-3xl p-6 bg-(--os-surface) border border-(--os-divider) flex flex-col items-center text-center gap-5">
+				<div className="flex items-center justify-center w-14 h-14 rounded-2xl bg-(--os-surface-2) text-error">
+					<WifiOff className="w-7 h-7" />
 				</div>
 
-				<div className="space-y-2">
-					<h3 className="text-xl font-bold text-base-content">
+				<div className="space-y-1.5">
+					<h3 className="text-lg font-bold text-(--os-text)">
 						{errorHandle || t("errorComponent", "unknownError")}
 					</h3>
-					<p className="text-sm text-base-content/70 max-h-24 overflow-y-auto px-2">
+					<p className="text-sm text-(--os-muted) max-h-24 overflow-y-auto px-2">
 						{error || t("errorComponent", "unexpectedNetworkError")}
 					</p>
 				</div>
-				<div className="divider my-0 opacity-40" />
-				<div className="space-y-4 w-full">
+				<div className="h-px w-full bg-(--os-divider)" />
+				<div className="w-full">
 					<button
 						type="button"
 						onClick={onReconnect}
-						className="btn btn-block btn-primary gap-2 shadow-lg shadow-primary/20 hover:scale-[1.02] active:scale-[0.98] transition-all duration-200"
+						className="inline-flex items-center justify-center gap-2 h-11 px-4 w-full rounded-2xl bg-(--os-pink) text-(--os-pink-fg) font-semibold text-sm hover:brightness-105 active:scale-98 transition-all duration-150 cursor-pointer"
 					>
 						<RefreshCw className="w-4 h-4" />
 						{t("errorComponent", "reconnect")}

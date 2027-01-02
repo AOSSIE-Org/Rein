@@ -1,8 +1,18 @@
 import { BufferBar } from "@/components/Trackpad/Buffer"
 import type { ModifierState } from "@/types"
 import { createFileRoute } from "@tanstack/react-router"
-import { useRef, useState, useEffect, useCallback } from "react"
-import { Keyboard } from "lucide-react"
+import { useRef, useState, useEffect, useCallback, useMemo } from "react"
+import {
+	AlertTriangle,
+	ChevronLeft,
+	ChevronRight,
+	Keyboard,
+} from "lucide-react"
+import {
+	PresentationOverlay,
+	type PresentationSlotMap,
+} from "../components/Presentation/PresentationOverlay"
+import { RADIAL_DEFAULTS } from "../components/Presentation/radialController"
 import { ControlBar } from "../components/Trackpad/ControlBar"
 import { ExtraKeys } from "../components/Trackpad/ExtraKeys"
 import { TouchArea } from "../components/Trackpad/TouchArea"
@@ -12,7 +22,7 @@ import { useMouseInput } from "../hooks/useMouseInput"
 import { ScreenMirror } from "../components/Trackpad/ScreenMirror"
 import { ErrorComponent } from "../components/Trackpad/ErrorComponent"
 import { useWebRtcStream } from "../hooks/useWebRtcStream"
-import { useKeepAwake } from "../hooks/useKeepAwake"
+import { KeepAwake } from "../components/KeepAwake"
 import {
 	readClientInputConfig,
 	sendClientInputConfig,
@@ -68,8 +78,12 @@ function TrackpadPage() {
 	const isComposingRef = useRef(false)
 	const [keyboardOpen, setKeyboardOpen] = useState(false)
 	const [extraKeysVisible, setExtraKeysVisible] = useState(true)
-	const [noKeyboardToast, setNoKeyboardToast] = useState(false)
+	const [presentationMode, setPresentationMode] = useState(false)
+	const [toast, setToast] = useState<
+		"noKeyboard" | "mediaPauseUnsupported" | null
+	>(null)
 	const toastTimeoutRef = useRef<NodeJS.Timeout | null>(null)
+	const mediaPausedRef = useRef(false)
 
 	const [mirrorPaused, setMirrorPaused] = useState<boolean>(
 		() => getLocalStorageItem("rein_mirror_paused") === "true",
@@ -77,9 +91,30 @@ function TrackpadPage() {
 	const [audioMuted, setAudioMuted] = useState<boolean>(
 		() => getLocalStorageItem("rein_audio_muted") === "true",
 	)
-	const [keepAwake, setKeepAwake] = useState<boolean>(
-		() => getLocalStorageItem("rein_keep_awake") !== "false",
+	const [presentationVibration, setPresentationVibration] = useState<boolean>(
+		() => getLocalStorageItem("rein_presentation_vibration") !== "false",
 	)
+	const [presentationSound, setPresentationSound] = useState<boolean>(
+		() => getLocalStorageItem("rein_presentation_sound") === "true",
+	)
+	const [presentationHoldDelayMs, setPresentationHoldDelayMs] =
+		useState<number>(() => {
+			const saved = Number(
+				getLocalStorageItem("rein_presentation_hold_delay_ms"),
+			)
+			return Number.isFinite(saved) && saved >= 100 && saved <= 1000
+				? saved
+				: RADIAL_DEFAULTS.holdDelayMs
+		})
+	const [presentationRepeatIntervalMs, setPresentationRepeatIntervalMs] =
+		useState<number>(() => {
+			const saved = Number(
+				getLocalStorageItem("rein_presentation_repeat_interval_ms"),
+			)
+			return Number.isFinite(saved) && saved >= 50 && saved <= 600
+				? saved
+				: RADIAL_DEFAULTS.repeatIntervalMs
+		})
 
 	// Sync mirror/audio flags when changed in the Settings tab (same origin)
 	useEffect(() => {
@@ -90,8 +125,27 @@ function TrackpadPage() {
 			if (e.key === "rein_audio_muted") {
 				setAudioMuted(e.newValue === "true")
 			}
-			if (e.key === "rein_keep_awake") {
-				setKeepAwake(e.newValue !== "false")
+			if (e.key === "rein_presentation_vibration") {
+				setPresentationVibration(e.newValue !== "false")
+			}
+			if (e.key === "rein_presentation_sound") {
+				setPresentationSound(e.newValue === "true")
+			}
+			if (e.key === "rein_presentation_hold_delay_ms") {
+				const val = Number(e.newValue)
+				setPresentationHoldDelayMs(
+					Number.isFinite(val) && val >= 100 && val <= 1000
+						? val
+						: RADIAL_DEFAULTS.holdDelayMs,
+				)
+			}
+			if (e.key === "rein_presentation_repeat_interval_ms") {
+				const val = Number(e.newValue)
+				setPresentationRepeatIntervalMs(
+					Number.isFinite(val) && val >= 50 && val <= 600
+						? val
+						: RADIAL_DEFAULTS.repeatIntervalMs,
+				)
 			}
 		}
 		window.addEventListener("storage", onStorage)
@@ -99,7 +153,6 @@ function TrackpadPage() {
 	}, [])
 
 	const { status, send, sendCombo } = useRemoteConnection()
-	useKeepAwake(keepAwake && status === "connected")
 	const {
 		trackActive,
 		videoStream,
@@ -108,9 +161,13 @@ function TrackpadPage() {
 		connecting,
 		reconnect,
 		activeSessionId,
+		mediaPauseSupported,
+		retryAttempt,
+		nextRetryAt,
 	} = useWebRtcStream({
 		token,
 		inputOnly: mirrorPaused,
+		mediaPaused: presentationMode,
 	})
 
 	// A new session starts with the server's config file values, so apply the
@@ -132,10 +189,91 @@ function TrackpadPage() {
 		[send],
 	)
 
-	const gesture = useTrackpadGesture(broadcastMessage, scrollMode)
-	const { isTracking, handlers } = gesture
+	const showToast = useCallback(
+		(kind: "noKeyboard" | "mediaPauseUnsupported") => {
+			setToast(kind)
+			if (toastTimeoutRef.current) clearTimeout(toastTimeoutRef.current)
+			toastTimeoutRef.current = setTimeout(() => setToast(null), 3000)
+		},
+		[],
+	)
 
-	const mouseInput = useMouseInput(broadcastMessage)
+	useEffect(() => {
+		return () => {
+			if (toastTimeoutRef.current) clearTimeout(toastTimeoutRef.current)
+		}
+	}, [])
+
+	// Always sync presentationMode whenever a supported session connects, because
+	// the offer request may have pre-paused the session before data channels opened.
+	useEffect(() => {
+		if (status !== "connected" || mediaPauseSupported !== true) return
+		mediaPausedRef.current = presentationMode
+		broadcastMessage({ type: "media", paused: presentationMode })
+	}, [presentationMode, status, mediaPauseSupported, broadcastMessage])
+
+	useEffect(() => {
+		return () => {
+			if (mediaPausedRef.current) {
+				mediaPausedRef.current = false
+				broadcastMessage({ type: "media", paused: false })
+			}
+		}
+	}, [broadcastMessage])
+
+	const presentationSlots = useMemo<PresentationSlotMap>(
+		() => ({
+			west: {
+				id: "prev-slide",
+				label: t("presentation", "prevSlide"),
+				icon: <ChevronLeft size={28} aria-hidden="true" />,
+				trigger: () =>
+					broadcastMessage({ type: "key", key: "arrowleft", pos: "" }),
+			},
+			east: {
+				id: "next-slide",
+				label: t("presentation", "nextSlide"),
+				icon: <ChevronRight size={28} aria-hidden="true" />,
+				trigger: () =>
+					broadcastMessage({ type: "key", key: "arrowright", pos: "" }),
+			},
+		}),
+		[broadcastMessage],
+	)
+
+	const gesture = useTrackpadGesture(broadcastMessage, scrollMode)
+	const { isTracking, cancelGesture, handlers } = gesture
+
+	// Release any active drag if a blocking error unmounts the touch surface.
+	const hasBlockingError = Boolean(error && errorHandle)
+	useEffect(() => {
+		if (hasBlockingError) cancelGesture()
+	}, [hasBlockingError, cancelGesture])
+
+	// Exit Presentation Mode if a reconnect hits a server without media pause
+	// support so host audio/video cannot keep streaming behind the overlay.
+	useEffect(() => {
+		if (presentationMode && mediaPauseSupported === false) {
+			cancelGesture()
+			mediaPausedRef.current = false
+			setPresentationMode(false)
+			showToast("mediaPauseUnsupported")
+		}
+	}, [presentationMode, mediaPauseSupported, cancelGesture, showToast])
+
+	const togglePresentationMode = useCallback(() => {
+		if (!presentationMode && mediaPauseSupported === false) {
+			showToast("mediaPauseUnsupported")
+			return
+		}
+		cancelGesture()
+		setPresentationMode((prev) => !prev)
+	}, [presentationMode, mediaPauseSupported, cancelGesture, showToast])
+
+	const mouseInput = useMouseInput(
+		broadcastMessage,
+		!presentationMode && !hasBlockingError,
+	)
 	const {
 		isLocked: isPointerLocked,
 		showLockHint,
@@ -169,11 +307,7 @@ function TrackpadPage() {
 				return next
 			})
 		} else {
-			setNoKeyboardToast(true)
-			if (toastTimeoutRef.current) clearTimeout(toastTimeoutRef.current)
-			toastTimeoutRef.current = setTimeout(() => {
-				setNoKeyboardToast(false)
-			}, 3000)
+			showToast("noKeyboard")
 		}
 	}
 
@@ -181,11 +315,7 @@ function TrackpadPage() {
 		if (hasOnScreenKeyboard()) {
 			hiddenInputRef.current?.focus()
 		} else {
-			setNoKeyboardToast(true)
-			if (toastTimeoutRef.current) clearTimeout(toastTimeoutRef.current)
-			toastTimeoutRef.current = setTimeout(() => {
-				setNoKeyboardToast(false)
-			}, 3000)
+			showToast("noKeyboard")
 		}
 	}
 
@@ -290,13 +420,15 @@ function TrackpadPage() {
 		}
 
 		if (inputType === "deleteContentBackward" || val.length === 0) {
-			broadcastMessage({ type: "key", key: "backspace" })
+			if (modifier !== "Release") handleModifier("backspace")
+			else broadcastMessage({ type: "key", key: "backspace" })
 			resetInput()
 			return
 		}
 
 		if (inputType === "insertLineBreak" || inputType === "insertParagraph") {
-			broadcastMessage({ type: "key", key: "enter" })
+			if (modifier !== "Release") handleModifier("enter")
+			else broadcastMessage({ type: "key", key: "enter" })
 			resetInput()
 			return
 		}
@@ -345,12 +477,6 @@ function TrackpadPage() {
 	const handleKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
 		const key = e.key.toLowerCase()
 
-		if (key === "enter") {
-			broadcastMessage({ type: "key", key: "enter" })
-			if (hiddenInputRef.current) hiddenInputRef.current.value = " "
-			return
-		}
-
 		if (modifier !== "Release") {
 			if (key === "escape") {
 				e.preventDefault()
@@ -363,6 +489,12 @@ function TrackpadPage() {
 				handleModifier(key)
 				return
 			}
+		}
+
+		if (key === "enter") {
+			broadcastMessage({ type: "key", key: "enter" })
+			if (hiddenInputRef.current) hiddenInputRef.current.value = " "
+			return
 		}
 
 		if (
@@ -402,50 +534,69 @@ function TrackpadPage() {
 	}
 
 	return (
-		<div className="flex flex-col h-full min-h-0 bg-base-300 overflow-hidden">
+		<div className="flex flex-col h-full min-h-0 bg-(--os-bg) overflow-hidden">
+			<KeepAwake active={Boolean(token) && !error} />
 			{/* Main content row: on large screens, trackpad/screen sits left and right panel sits right */}
 			<div className="flex flex-1 min-h-0 flex-col lg:flex-row overflow-hidden">
 				{/* Left/top: screen mirror only (no control bar on desktop) */}
-				<div className="flex flex-col flex-1 min-h-0 min-w-0">
-					<div className="flex-1 min-h-0 relative flex flex-col border-b border-base-200">
-						<TouchArea
-							isTracking={isTracking}
-							scrollMode={scrollMode}
-							handlers={handlers}
-						/>
+				<div className="flex flex-col flex-1 min-h-0 min-w-0 lg:p-2.5 lg:pr-0">
+					<div className="flex-1 min-h-0 relative flex flex-col lg:rounded-3xl overflow-hidden bg-(--os-surface) border-b border-(--os-divider) lg:border-b-0">
 						{error && errorHandle ? (
 							<ErrorComponent
 								error={error}
 								errorHandle={errorHandle}
 								onReconnect={reconnect}
 							/>
-						) : (
-							<ScreenMirror
-								isTracking={isTracking}
-								scrollMode={scrollMode}
-								handlers={handlers}
-								videoStream={videoStream}
-								trackActive={trackActive}
-								connecting={connecting}
-								status={status}
-								mouseContainerRef={mouseContainerRef}
-								onMouseClick={mouseHandlers.onClick}
-								isPointerLocked={isPointerLocked}
-								showLockHint={showLockHint}
-								paused={mirrorPaused}
-								muted={audioMuted}
-							/>
-						)}
-						{scrollMode && (
-							<div className="absolute top-4 right-4 z-40 badge badge-info shadow-lg pointer-events-none select-none">
-								{t("trackpad", "scrollActive")}
+						) : presentationMode ? (
+							<div className="flex flex-1 flex-col items-center justify-center bg-(--os-surface) p-2 overflow-hidden">
+								<PresentationOverlay
+									slots={presentationSlots}
+									centerHandlers={handlers}
+									isCenterTracking={isTracking}
+									disabled={status !== "connected"}
+									vibrationFeedback={presentationVibration}
+									audioFeedback={presentationSound}
+									holdDelayMs={presentationHoldDelayMs}
+									repeatIntervalMs={presentationRepeatIntervalMs}
+								/>
 							</div>
+						) : (
+							<>
+								<TouchArea
+									isTracking={isTracking}
+									scrollMode={scrollMode}
+									handlers={handlers}
+								/>
+								<ScreenMirror
+									isTracking={isTracking}
+									scrollMode={scrollMode}
+									handlers={handlers}
+									videoStream={videoStream}
+									trackActive={trackActive}
+									connecting={connecting}
+									status={status}
+									mouseContainerRef={mouseContainerRef}
+									onMouseClick={mouseHandlers.onClick}
+									isPointerLocked={isPointerLocked}
+									showLockHint={showLockHint}
+									paused={mirrorPaused}
+									muted={audioMuted}
+									retryAttempt={retryAttempt}
+									nextRetryAt={nextRetryAt}
+									onRetryNow={reconnect}
+								/>
+								{scrollMode && (
+									<div className="absolute top-4 right-4 z-40 px-3 py-1 rounded-full bg-(--os-pink) text-(--os-pink-fg) text-xs font-semibold tracking-wide pointer-events-none select-none">
+										{t("trackpad", "scrollActive")}
+									</div>
+								)}
+							</>
 						)}
 						{bufferText !== "" && <BufferBar bufferText={bufferText} />}
 					</div>
 
 					{/* Mobile-only: ControlBar below the screen */}
-					<div className="lg:hidden shrink-0 border-b border-base-200">
+					<div className="lg:hidden shrink-0 bg-(--os-panel) border-t border-(--os-divider)">
 						<ControlBar
 							onCopy={handleCopy}
 							onPaste={handlePaste}
@@ -454,6 +605,8 @@ function TrackpadPage() {
 							buffer={buffer.join(" + ")}
 							keyboardOpen={keyboardOpen}
 							extraKeysVisible={extraKeysVisible}
+							presentationMode={presentationMode}
+							onTogglePresentation={togglePresentationMode}
 							onToggleScroll={() => setScrollMode(!scrollMode)}
 							onLeftClick={() => handleClick("left")}
 							onRightClick={() => handleClick("right")}
@@ -465,16 +618,21 @@ function TrackpadPage() {
 
 					{/* Mobile-only: ExtraKeys below the control bar */}
 					<div
-						className={`lg:hidden shrink-0 overflow-hidden transition-all duration-300 ${
-							!extraKeysVisible || keyboardOpen
-								? "max-h-0 opacity-0 pointer-events-none"
-								: "max-h-[50vh] opacity-100"
+						inert={!extraKeysVisible || keyboardOpen || presentationMode}
+						className={`lg:hidden shrink-0 transition-all duration-300 ${
+							!extraKeysVisible || keyboardOpen || presentationMode
+								? "max-h-0 opacity-0 pointer-events-none overflow-hidden"
+								: "max-h-[50vh] opacity-100 overflow-y-auto"
 						}`}
 					>
 						<ExtraKeys
 							orientation="horizontal"
-							sendKey={(k) => {
-								if (modifier !== "Release") handleModifier(k)
+							sendKey={(k, pos) => {
+								// Arrow hold/release carry a pos and must always reach the host so a
+								// held key is cleared regardless of modifier state. Modifiers apply
+								// only to plain taps (no pos).
+								if (pos) broadcastMessage({ type: "key", key: k, pos })
+								else if (modifier !== "Release") handleModifier(k)
 								else broadcastMessage({ type: "key", key: k })
 							}}
 							onInputFocus={focusInput}
@@ -482,9 +640,9 @@ function TrackpadPage() {
 					</div>
 				</div>
 				{/* Desktop/Tablet mode: right side panel */}
-				<div className="hidden min-w-56 lg:flex lg:flex-col h-full shrink-0 border-l border-base-200 overflow-y-auto">
-					<div className="flex flex-1 flex-col w-full h-full p-3 bg-base-100">
-						<div className="flex flex-col gap-4">
+				<div className="hidden w-60 lg:flex lg:flex-col h-[calc(100%-1.25rem)] my-2.5 mr-2.5 ml-2.5 shrink-0 rounded-3xl bg-(--os-panel) overflow-y-auto rein-scroll-hidden">
+					<div className="flex flex-1 flex-col w-full h-full p-3">
+						<div className="flex flex-col gap-3">
 							<ControlBar
 								orientation="vertical"
 								onCopy={handleCopy}
@@ -494,6 +652,8 @@ function TrackpadPage() {
 								buffer={buffer.join(" + ")}
 								keyboardOpen={keyboardOpen}
 								extraKeysVisible={extraKeysVisible}
+								presentationMode={presentationMode}
+								onTogglePresentation={togglePresentationMode}
 								onToggleScroll={() => setScrollMode(!scrollMode)}
 								onLeftClick={() => handleClick("left")}
 								onRightClick={() => handleClick("right")}
@@ -503,18 +663,22 @@ function TrackpadPage() {
 							/>
 							<ExtraKeys
 								orientation="vertical"
-								sendKey={(k) => {
-									if (modifier !== "Release") handleModifier(k)
+								sendKey={(k, pos) => {
+									// Arrow hold/release carry a pos and must always reach the host so a
+									// held key is cleared regardless of modifier state. Modifiers apply
+									// only to plain taps (no pos).
+									if (pos) broadcastMessage({ type: "key", key: k, pos })
+									else if (modifier !== "Release") handleModifier(k)
 									else broadcastMessage({ type: "key", key: k })
 								}}
 								onInputFocus={focusInput}
 							/>
 						</div>
-						<div className="mt-auto flex flex-col items-center gap-1 pt-6 pb-2">
-							<span className="text-sm font-semibold text-base-content/90">
+						<div className="mt-auto flex flex-col items-center gap-0.5 pt-5 pb-1">
+							<span className="text-xs font-semibold text-(--os-text)">
 								Rein
 							</span>
-							<span className="text-xs text-base-content/50">
+							<span className="text-[11px] font-mono text-(--os-muted)">
 								v{APP_CONFIG.VERSION}
 							</span>
 						</div>
@@ -522,11 +686,21 @@ function TrackpadPage() {
 				</div>
 			</div>
 
-			{noKeyboardToast && (
-				<div className="fixed bottom-16 left-1/2 -translate-x-1/2 z-50 flex items-center gap-2 bg-base-100/95 backdrop-blur-md px-4 py-2.5 rounded-full border border-base-300 shadow-2xl text-xs md:text-sm text-base-content pointer-events-none transition-all duration-300 animate-in fade-in slide-in-from-bottom-3">
-					<Keyboard size={16} className="text-warning shrink-0" />
+			{toast && (
+				<div
+					role="status"
+					aria-live="polite"
+					className="fixed bottom-16 left-1/2 -translate-x-1/2 z-50 flex items-center gap-2 bg-(--os-surface-2) px-4 py-2.5 rounded-full border border-(--os-divider) text-xs md:text-sm text-(--os-text) pointer-events-none transition-all duration-300 animate-in fade-in slide-in-from-bottom-3 max-w-[90vw]"
+				>
+					{toast === "noKeyboard" ? (
+						<Keyboard size={16} className="text-(--os-orange) shrink-0" />
+					) : (
+						<AlertTriangle size={16} className="text-(--os-orange) shrink-0" />
+					)}
 					<span className="font-medium">
-						{t("settings", "noOnscreenKeyboard")}
+						{toast === "noKeyboard"
+							? t("settings", "noOnscreenKeyboard")
+							: t("presentation", "mediaPauseUnsupported")}
 					</span>
 				</div>
 			)}

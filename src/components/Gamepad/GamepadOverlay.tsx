@@ -70,8 +70,7 @@ interface GamepadOverlayProps {
 	onDragGroup?: (id: LayoutGroup, x: number, y: number) => void
 }
 
-const SHOULDER_BASE =
-	"bg-base-100/80 border-base-300 text-base-content backdrop-blur-md"
+const SHOULDER_BASE = "bg-(--os-btn) border-(--os-divider) text-(--os-text)"
 
 interface BtnProps {
 	id: GamepadButtonId
@@ -79,6 +78,8 @@ interface BtnProps {
 	icon?: React.ReactNode
 	className?: string
 	style?: React.CSSProperties
+	visualClassName?: string
+	visualStyle?: React.CSSProperties
 	active: boolean
 	onPress: (id: GamepadButtonId, down: boolean) => void
 	interactive: boolean
@@ -89,6 +90,8 @@ function Btn({
 	label = "",
 	className = "",
 	style,
+	visualClassName,
+	visualStyle,
 	icon,
 	active,
 	onPress,
@@ -112,6 +115,8 @@ function Btn({
 			}
 		: {}
 
+	const hasVisualLayer = Boolean(visualClassName || visualStyle)
+
 	return (
 		<button
 			type="button"
@@ -121,14 +126,8 @@ function Btn({
 			className={`
 				select-none touch-none flex items-center justify-center
 				font-semibold leading-none
-				border
-				transition-all duration-75
-				shadow-md
-				${
-					active
-						? "scale-90 brightness-75 shadow-inner"
-						: "hover:brightness-110"
-				}
+				${hasVisualLayer ? "border-0 bg-transparent" : "border transition-transform duration-100"}
+				${!hasVisualLayer && (active ? "scale-90 brightness-95" : "hover:brightness-110")}
 				${
 					interactive
 						? "cursor-pointer pointer-events-auto"
@@ -139,8 +138,25 @@ function Btn({
 			style={style}
 			{...handlers}
 		>
-			{icon && <div className="flex items-center justify-center">{icon}</div>}
-			{label}
+			{hasVisualLayer && (
+				<span
+					aria-hidden="true"
+					className={`absolute inset-0 pointer-events-none border transition-transform duration-100 ${
+						active ? "scale-90 brightness-95" : "hover:brightness-110"
+					} ${visualClassName ?? ""}`}
+					style={visualStyle}
+				/>
+			)}
+			<span
+				className={
+					hasVisualLayer
+						? "relative z-10 flex items-center justify-center"
+						: "contents"
+				}
+			>
+				{icon && <div className="flex items-center justify-center">{icon}</div>}
+				{label}
+			</span>
 		</button>
 	)
 }
@@ -156,14 +172,6 @@ function DPad({ size, active, onPress, interactive }: DPadProps) {
 	const arm = size * 0.34
 	const center = size * 0.36
 
-	const commonClass = `
-		absolute
-		${SHOULDER_BASE}
-		border-base-content/10
-		bg-base-200/90
-		shadow-inner
-	`
-
 	const directions = [
 		{
 			id: "dpad-up" as const,
@@ -175,6 +183,9 @@ function DPad({ size, active, onPress, interactive }: DPadProps) {
 				left: "50%",
 				transform: "translateX(-50%)",
 				borderRadius: "6px 6px 3px 3px",
+			},
+			visualStyle: {
+				borderRadius: "10px 10px 4px 4px",
 			},
 		},
 		{
@@ -188,6 +199,9 @@ function DPad({ size, active, onPress, interactive }: DPadProps) {
 				transform: "translateX(-50%)",
 				borderRadius: "3px 3px 6px 6px",
 			},
+			visualStyle: {
+				borderRadius: "4px 4px 10px 10px",
+			},
 		},
 		{
 			id: "dpad-left" as const,
@@ -200,6 +214,9 @@ function DPad({ size, active, onPress, interactive }: DPadProps) {
 				transform: "translateY(-50%)",
 				borderRadius: "6px 3px 3px 6px",
 			},
+			visualStyle: {
+				borderRadius: "10px 4px 4px 10px",
+			},
 		},
 		{
 			id: "dpad-right" as const,
@@ -211,6 +228,9 @@ function DPad({ size, active, onPress, interactive }: DPadProps) {
 				top: "50%",
 				transform: "translateY(-50%)",
 				borderRadius: "3px 6px 6px 3px",
+			},
+			visualStyle: {
+				borderRadius: "4px 10px 10px 4px",
 			},
 		},
 	]
@@ -226,10 +246,9 @@ function DPad({ size, active, onPress, interactive }: DPadProps) {
 			<div
 				className="
 					absolute
-					bg-base-200/95
+					bg-(--os-btn)
 					border
-					border-base-content/10
-					shadow-inner
+					border-(--os-divider)
 				"
 				style={{
 					width: center,
@@ -237,11 +256,11 @@ function DPad({ size, active, onPress, interactive }: DPadProps) {
 					top: "50%",
 					left: "50%",
 					transform: "translate(-50%, -50%)",
-					borderRadius: 5,
+					borderRadius: 6,
 				}}
 			/>
 
-			{directions.map(({ id, icon, style }) => (
+			{directions.map(({ id, icon, style, visualStyle }) => (
 				<Btn
 					key={id}
 					id={id}
@@ -250,11 +269,17 @@ function DPad({ size, active, onPress, interactive }: DPadProps) {
 					onPress={onPress}
 					interactive={interactive}
 					className={`
-						${commonClass}
+						absolute
 						text-[0.7em]
-						text-base-content/70
+						${active.has(id) ? "text-(--os-pink-fg)" : "text-(--os-text)"}
 					`}
 					style={style}
+					visualClassName={
+						active.has(id)
+							? "bg-(--os-pink) border-(--os-pink)"
+							: "bg-(--os-btn) border-(--os-divider)"
+					}
+					visualStyle={visualStyle}
 				/>
 			))}
 		</div>
@@ -396,10 +421,9 @@ function AnalogStick({
 				className="
 				absolute inset-0
 				rounded-full
-				bg-base-200/80
-				border
-				border-base-content/15
-				shadow-inner
+				bg-(--os-panel)
+				border-2
+				border-(--os-divider)
 			"
 			/>
 
@@ -407,10 +431,9 @@ function AnalogStick({
 			<div
 				className="
 				absolute rounded-full
-				bg-base-300/80
+				bg-(--os-surface-2)
 				border
-				border-base-content/10
-				shadow-inner
+				border-(--os-divider)
 			"
 				style={{
 					width: outer * 0.72,
@@ -435,31 +458,30 @@ function AnalogStick({
 					className={`
 					w-full h-full
 					rounded-full
-					border
-					border-base-content/20
-					bg-base-100
-					shadow-[0_4px_10px_rgba(0,0,0,0.25),inset_0_2px_3px_rgba(255,255,255,0.08)]
-					transition-[filter]
-					${active.has(idPrefix) ? "brightness-75" : ""}
+					border-2
+					transition-colors duration-100
+					${
+						active.has(idPrefix)
+							? "bg-(--os-pink) border-(--os-pink)"
+							: "bg-(--os-btn) border-(--os-divider)"
+					}
 				`}
 					style={{ pointerEvents: "none" }}
 				>
-					<div
-						className="
-					w-full h-full
-					rounded-full
-					border
-					border-base-content/5
-					flex items-center justify-center
-				"
-					>
+					<div className="w-full h-full rounded-full flex items-center justify-center p-1.5">
 						<div
-							className="
-						w-1/2 h-1/2
-						rounded-full
-						bg-base-content/5
-					"
-						/>
+							className={`w-full h-full rounded-full flex items-center justify-center ${
+								active.has(idPrefix)
+									? "bg-(--os-pink-fg)"
+									: "bg-(--os-surface-2)"
+							}`}
+						>
+							<div
+								className={`w-1/3 h-1/3 rounded-full ${
+									active.has(idPrefix) ? "bg-(--os-pink)" : "bg-(--os-muted)"
+								}`}
+							/>
+						</div>
 					</div>
 				</div>
 			</div>
@@ -467,7 +489,7 @@ function AnalogStick({
 	)
 }
 
-// ─── Draggable group wrapper ───────────────────────────────────────────────────
+// â”€â”€â”€ Draggable group wrapper â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 interface GroupProps {
 	id: LayoutGroup
@@ -517,7 +539,7 @@ function Group({
 		<div
 			className={`absolute pointer-events-auto ${editable ? "cursor-move" : ""} ${
 				editable && selected
-					? "ring-2 ring-primary ring-offset-4 ring-offset-transparent rounded-xl"
+					? "ring-2 ring-(--os-pink) ring-offset-4 ring-offset-(--os-surface) rounded-xl"
 					: ""
 			}`}
 			style={{
@@ -535,7 +557,7 @@ function Group({
 	)
 }
 
-// ─── Main Overlay ─────────────────────────────────────────────────────────────
+// â”€â”€â”€ Main Overlay â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 export function GamepadOverlay({
 	layout,
@@ -700,20 +722,16 @@ export function GamepadOverlay({
 				}}
 			>
 				{/* Left shoulder: LT + LB */}
-				{/* Left shoulder */}
 				<Group {...groupProps("leftShoulder")}>
 					<div className="flex flex-col items-center gap-3">
 						<Btn
 							id="lt"
 							label={t("gamepad", "lt")}
-							className={`
-				${SHOULDER_BASE}
-				rounded-full
-				border-2
-				font-bold
-				text-sm
-				shadow-lg
-			`}
+							className={`rounded-full border-2 font-bold text-sm ${
+								activeButtons.has("lt")
+									? "bg-(--os-lavender) border-(--os-lavender) text-(--os-lavender-fg)"
+									: SHOULDER_BASE
+							}`}
 							style={{
 								width: shoulderSize,
 								height: shoulderSize,
@@ -726,14 +744,11 @@ export function GamepadOverlay({
 						<Btn
 							id="lb"
 							label={t("gamepad", "lb")}
-							className={`
-				${SHOULDER_BASE}
-				rounded-full
-				border-2
-				font-bold
-				text-sm
-				shadow-lg
-			`}
+							className={`rounded-full border-2 font-bold text-sm ${
+								activeButtons.has("lb")
+									? "bg-(--os-lavender) border-(--os-lavender) text-(--os-lavender-fg)"
+									: SHOULDER_BASE
+							}`}
 							style={{
 								width: shoulderSize,
 								height: shoulderSize,
@@ -751,14 +766,11 @@ export function GamepadOverlay({
 						<Btn
 							id="rt"
 							label={t("gamepad", "rt")}
-							className={`
-				${SHOULDER_BASE}
-				rounded-full
-				border-2
-				font-bold
-				text-sm
-				shadow-lg
-			`}
+							className={`rounded-full border-2 font-bold text-sm ${
+								activeButtons.has("rt")
+									? "bg-(--os-lavender) border-(--os-lavender) text-(--os-lavender-fg)"
+									: SHOULDER_BASE
+							}`}
 							style={{
 								width: shoulderSize,
 								height: shoulderSize,
@@ -771,14 +783,11 @@ export function GamepadOverlay({
 						<Btn
 							id="rb"
 							label={t("gamepad", "rb")}
-							className={`
-				${SHOULDER_BASE}
-				rounded-full
-				border-2
-				font-bold
-				text-sm
-				shadow-lg
-			`}
+							className={`rounded-full border-2 font-bold text-sm ${
+								activeButtons.has("rb")
+									? "bg-(--os-lavender) border-(--os-lavender) text-(--os-lavender-fg)"
+									: SHOULDER_BASE
+							}`}
 							style={{
 								width: shoulderSize,
 								height: shoulderSize,
@@ -818,20 +827,16 @@ export function GamepadOverlay({
 						<Btn
 							id="select"
 							label={t("gamepad", "select")}
-							className={`
-								${SHOULDER_BASE}
-								px-2.5
-								py-1
-								text-[10px]
-								sm:text-xs
-								uppercase
-								font-bold
-								tracking-wider
-								rounded-lg
-								border-primary
-								shadow-md
-								whitespace-nowrap
-							`}
+							className={`relative px-3 py-1 text-[10px] sm:text-xs uppercase font-bold tracking-wider rounded-lg whitespace-nowrap ${
+								activeButtons.has("select")
+									? "text-(--os-pink-fg)"
+									: "text-(--os-text)"
+							}`}
+							visualClassName={`rounded-full ${
+								activeButtons.has("select")
+									? "bg-(--os-pink) border-(--os-pink)"
+									: SHOULDER_BASE
+							}`}
 							style={{
 								minWidth: Math.max(54, btnSm * 2.2),
 								height: Math.max(26, btnSm),
@@ -844,20 +849,16 @@ export function GamepadOverlay({
 						<Btn
 							id="start"
 							label={t("gamepad", "start")}
-							className={`
-								${SHOULDER_BASE}
-								px-2.5
-								py-1
-								text-[10px]
-								sm:text-xs
-								uppercase
-								font-bold
-								tracking-wider
-								rounded-lg
-								border-secondary
-								shadow-md
-								whitespace-nowrap
-							`}
+							className={`relative px-3 py-1 text-[10px] sm:text-xs uppercase font-bold tracking-wider rounded-lg whitespace-nowrap ${
+								activeButtons.has("start")
+									? "text-(--os-pink-fg)"
+									: "text-(--os-text)"
+							}`}
+							visualClassName={`rounded-full ${
+								activeButtons.has("start")
+									? "bg-(--os-pink) border-(--os-pink)"
+									: SHOULDER_BASE
+							}`}
 							style={{
 								minWidth: Math.max(54, btnSm * 2.2),
 								height: Math.max(26, btnSm),
@@ -878,7 +879,7 @@ export function GamepadOverlay({
 						<Btn
 							id="y"
 							label="Y"
-							className="bg-primary rounded-full border-primary text-white"
+							className="bg-(--os-pink) rounded-full border-2 border-(--os-panel) text-(--os-pink-fg) font-bold"
 							style={{
 								width: btnFace,
 								height: btnFace,
@@ -894,7 +895,7 @@ export function GamepadOverlay({
 						<Btn
 							id="a"
 							label="A"
-							className="bg-primary rounded-full border-primary text-white"
+							className="bg-(--os-pink) rounded-full border-2 border-(--os-panel) text-(--os-pink-fg) font-bold"
 							style={{
 								width: btnFace,
 								height: btnFace,
@@ -910,7 +911,7 @@ export function GamepadOverlay({
 						<Btn
 							id="x"
 							label="X"
-							className="bg-primary rounded-full border-primary text-white"
+							className="bg-(--os-pink) rounded-full border-2 border-(--os-panel) text-(--os-pink-fg) font-bold"
 							style={{
 								width: btnFace,
 								height: btnFace,
@@ -926,7 +927,7 @@ export function GamepadOverlay({
 						<Btn
 							id="b"
 							label="B"
-							className="bg-primary rounded-full border-primary text-white"
+							className="bg-(--os-pink) rounded-full border-2 border-(--os-panel) text-(--os-pink-fg) font-bold"
 							style={{
 								width: btnFace,
 								height: btnFace,

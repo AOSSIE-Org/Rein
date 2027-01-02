@@ -1,4 +1,4 @@
-import type React from "react"
+﻿import type React from "react"
 import { t } from "@/utils/i18n"
 
 interface TouchAreaProps {
@@ -30,20 +30,22 @@ export const TouchArea: React.FC<TouchAreaProps> = ({
 		<div
 			role="button"
 			tabIndex={0}
-			className="flex-1 bg-neutral-800 relative touch-none select-none flex items-center justify-center p-4"
+			className="flex-1 m-2.5 rounded-3xl bg-(--os-surface) relative touch-none select-none flex items-center justify-center p-4"
 			onTouchStart={handleStart}
 			onTouchMove={handlers.onTouchMove}
 			onTouchEnd={handlers.onTouchEnd}
 			onTouchCancel={handlers.onTouchCancel}
 			onMouseDown={handlePreventFocus}
 		>
-			<div className="text-neutral-600 text-center pointer-events-none">
-				<div className="text-4xl mb-2 opacity-20">
+			<div className="text-(--os-muted) text-center pointer-events-none">
+				<div className="text-2xl sm:text-3xl font-semibold tracking-tight mb-2 opacity-30">
 					{scrollMode
 						? t("touchArea", "scrollMode")
 						: t("touchArea", "touchArea")}
 				</div>
-				{isTracking && <div className="loading loading-ring loading-lg" />}
+				{isTracking && (
+					<div className="loading loading-ring loading-lg text-(--os-pink)" />
+				)}
 			</div>
 		</div>
 	)

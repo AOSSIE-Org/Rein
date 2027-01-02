@@ -1,4 +1,4 @@
-import { CheckCircle2 } from "lucide-react"
+import { Check } from "lucide-react"
 import type { FC } from "react"
 import { i18n, t } from "../../utils/i18n"
 
@@ -41,11 +41,10 @@ const ThemePicker: FC<ThemePickerProps> = ({ value, onChange }) => {
 						aria-label={t("themePicker", "selectTheme", { theme: label })}
 						aria-pressed={isSelected}
 						className={[
-							"relative flex flex-col gap-1 p-2 rounded-xl cursor-pointer border-2 transition-all duration-150",
-							"bg-base-100 w-full min-w-0 items-center hover:scale-105 active:scale-95",
+							"relative flex flex-col gap-1.5 p-2.5 rounded-xl cursor-pointer border transition-colors duration-150 w-full min-w-0 items-center focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary",
 							isSelected
-								? "border-primary ring-2 ring-primary ring-offset-2 ring-offset-base-100"
-								: "border-base-300 hover:border-primary/60",
+								? "bg-base-200 border-primary"
+								: "bg-base-100 border-base-300 hover:border-base-content/30",
 						].join(" ")}
 					>
 						{/* Color swatch row showing primary/secondary/accent/neutral */}
@@ -56,13 +55,16 @@ const ThemePicker: FC<ThemePickerProps> = ({ value, onChange }) => {
 							<div className="flex-1 bg-neutral" />
 						</div>
 						{/* Theme name */}
-						<span className="text-xs font-medium text-base-content mt-0.5 truncate w-full text-center">
+						<span className="text-xs font-semibold text-base-content truncate w-full text-center">
 							{label}
 						</span>
 						{isSelected && (
-							<div className="absolute top-1 right-1 w-3.5 h-3.5 bg-primary rounded-full flex items-center justify-center">
-								<CheckCircle2 />
-							</div>
+							<span
+								aria-hidden="true"
+								className="absolute -top-1.5 -right-1.5 size-5 bg-primary text-primary-content rounded-full flex items-center justify-center"
+							>
+								<Check size={12} strokeWidth={3} />
+							</span>
 						)}
 					</button>
 				)
