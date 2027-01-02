@@ -233,3 +233,32 @@ describe("on-screen keyboard Enter and Backspace", () => {
 		expect(mockSend).not.toHaveBeenCalled()
 	})
 })
+
+describe("on-screen keyboard toggle", () => {
+	afterEach(() => {
+		vi.useRealTimers()
+		vi.unstubAllGlobals()
+	})
+
+	it("does not refocus the input after the keyboard is toggled off", () => {
+		vi.useFakeTimers()
+		// Report a touch device so the toggle opens the keyboard
+		vi.stubGlobal("ontouchstart", null)
+		const input = renderInput()
+		const [toggle] = screen.getAllByRole("button", {
+			name: t("controlBar", "keyboard"),
+		})
+
+		fireEvent.click(toggle)
+		act(() => {
+			vi.advanceTimersByTime(50)
+		})
+		expect(document.activeElement).toBe(input)
+
+		fireEvent.click(toggle)
+		act(() => {
+			vi.advanceTimersByTime(50)
+		})
+		expect(document.activeElement).not.toBe(input)
+	})
+})
