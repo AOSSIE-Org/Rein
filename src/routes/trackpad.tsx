@@ -77,6 +77,8 @@ function TrackpadPage() {
 	const hiddenInputRef = useRef<HTMLInputElement>(null)
 	const isComposingRef = useRef(false)
 	const [keyboardOpen, setKeyboardOpen] = useState(false)
+	// Read by the input's blur handler, which can run before React re-renders
+	const keyboardOpenRef = useRef(false)
 	const [extraKeysVisible, setExtraKeysVisible] = useState(true)
 	const [presentationMode, setPresentationMode] = useState(false)
 	const [toast, setToast] = useState<
@@ -290,21 +292,20 @@ function TrackpadPage() {
 
 	const toggleKeyboard = () => {
 		if (hasOnScreenKeyboard()) {
-			setKeyboardOpen((prev) => {
-				const next = !prev
-				if (next) {
-					hiddenInputRef.current?.focus()
-					if ("virtualKeyboard" in navigator) {
-						try {
-							// @ts-expect-error
-							navigator.virtualKeyboard?.show()
-						} catch {}
-					}
-				} else {
-					hiddenInputRef.current?.blur()
+			const next = !keyboardOpenRef.current
+			keyboardOpenRef.current = next
+			setKeyboardOpen(next)
+			if (next) {
+				hiddenInputRef.current?.focus()
+				if ("virtualKeyboard" in navigator) {
+					try {
+						// @ts-expect-error
+						navigator.virtualKeyboard?.show()
+					} catch {}
 				}
-				return next
-			})
+			} else {
+				hiddenInputRef.current?.blur()
+			}
 		} else {
 			showToast("noKeyboard")
 		}
@@ -713,8 +714,10 @@ function TrackpadPage() {
 				onCompositionStart={handleCompositionStart}
 				onCompositionEnd={handleCompositionEnd}
 				onBlur={() => {
-					if (keyboardOpen) {
-						setTimeout(() => hiddenInputRef.current?.focus(), 10)
+					if (keyboardOpenRef.current) {
+						setTimeout(() => {
+							if (keyboardOpenRef.current) hiddenInputRef.current?.focus()
+						}, 10)
 					}
 				}}
 				autoComplete="off"
