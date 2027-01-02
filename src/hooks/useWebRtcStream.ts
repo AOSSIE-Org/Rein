@@ -283,6 +283,19 @@ export function useWebRtcStream({
 		// -------------------------------------------------------------------
 
 		let activeStream: MediaStream | null = null
+		let hasVideoTrack = false
+
+		// ontrack fires when the offer is applied, before any connection exists,
+		// so the video only counts as live once the connection is up as well.
+		const markLiveIfConnected = () => {
+			if (!hasVideoTrack || pc.connectionState !== "connected") return
+			setTrackActive(true)
+			setConnecting(false)
+			retryCountRef.current = 0
+			setRetryAttempt(0)
+			setNextRetryAt(null)
+		}
+
 		pc.ontrack = (event) => {
 			if (isDisposed || isRetryingRef.current) return
 			console.log(`[WebRTC] Received track: ${event.track.kind}`)
@@ -321,11 +334,8 @@ export function useWebRtcStream({
 			}
 
 			if (event.track.kind === "video") {
-				setTrackActive(true)
-				setConnecting(false)
-				retryCountRef.current = 0
-				setRetryAttempt(0)
-				setNextRetryAt(null)
+				hasVideoTrack = true
+				markLiveIfConnected()
 			}
 		}
 
@@ -346,6 +356,7 @@ export function useWebRtcStream({
 			if (isDisposed || isRetryingRef.current || terminalErrorRef.current) {
 				return
 			}
+			markLiveIfConnected()
 			if (
 				pc.connectionState === "failed" ||
 				pc.connectionState === "disconnected"

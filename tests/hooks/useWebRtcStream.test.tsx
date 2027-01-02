@@ -32,7 +32,7 @@ class MockRTCPeerConnection {
 	ontrack: unknown = null
 	ondatachannel: ((event: { channel: MockDataChannel }) => void) | null = null
 	onicecandidate: unknown = null
-	connectionState = "new"
+	connectionState = "connected"
 	onconnectionstatechange: (() => void) | null = null
 	close = vi.fn()
 	setRemoteDescription = vi.fn().mockResolvedValue(undefined)
@@ -538,6 +538,82 @@ describe("retry visibility", () => {
 		expect(result.current.nextRetryAt).toBeNull()
 		expect(result.current.errorHandle).toBe("connectionFailedTitle")
 		expect(result.current.error).toBe("connectionFailedBody")
+	})
+
+	// The browser announces the track before the connection is up.
+	function announceVideo(connectionState = "connecting") {
+		act(() => {
+			if (lastCreatedPc) lastCreatedPc.connectionState = connectionState
+			const ontrack = lastCreatedPc?.ontrack as (ev: unknown) => void
+			ontrack({
+				track: { id: "video-1", kind: "video" },
+				streams: [new MockMediaStream()],
+			})
+		})
+	}
+
+	it("still reaches the final error when tracks arrive but never connect", async () => {
+		const { result } = renderHook(() =>
+			useWebRtcStream({ token: "test-token" }),
+		)
+
+		for (const delay of [2000, 4000, 8000, 16_000, 30_000]) {
+			announceVideo()
+			expect(result.current.trackActive).toBe(false)
+			expect(result.current.connecting).toBe(true)
+			failCurrentConnection()
+			await act(async () => {
+				await vi.advanceTimersByTimeAsync(delay)
+			})
+		}
+
+		announceVideo()
+		failCurrentConnection()
+		expect(result.current.errorHandle).toBe("connectionFailedTitle")
+	})
+
+	it("shows the video and clears retry state once connected", async () => {
+		const { result } = renderHook(() =>
+			useWebRtcStream({ token: "test-token" }),
+		)
+
+		failCurrentConnection()
+		await act(async () => {
+			await vi.advanceTimersByTimeAsync(2000)
+		})
+		announceVideo()
+		expect(result.current.retryAttempt).toBe(1)
+
+		act(() => {
+			if (lastCreatedPc) lastCreatedPc.connectionState = "connected"
+			lastCreatedPc?.onconnectionstatechange?.()
+		})
+		expect(result.current.trackActive).toBe(true)
+		expect(result.current.connecting).toBe(false)
+		expect(result.current.retryAttempt).toBe(0)
+	})
+
+	it("keeps connecting while connected without a video track", async () => {
+		const { result } = renderHook(() =>
+			useWebRtcStream({ token: "test-token" }),
+		)
+
+		failCurrentConnection()
+		await act(async () => {
+			await vi.advanceTimersByTimeAsync(2000)
+		})
+		act(() => {
+			if (lastCreatedPc) lastCreatedPc.connectionState = "connected"
+			lastCreatedPc?.onconnectionstatechange?.()
+		})
+		expect(result.current.trackActive).toBe(false)
+		expect(result.current.connecting).toBe(true)
+		expect(result.current.retryAttempt).toBe(1)
+
+		announceVideo("connected")
+		expect(result.current.trackActive).toBe(true)
+		expect(result.current.connecting).toBe(false)
+		expect(result.current.retryAttempt).toBe(0)
 	})
 
 	it("clears retry state on manual reconnect", () => {
