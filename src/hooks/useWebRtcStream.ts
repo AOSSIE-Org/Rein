@@ -137,6 +137,7 @@ export function useWebRtcStream({
 				retryTimerRef.current = null
 			}
 			isRetryingRef.current = false
+			terminalErrorRef.current = false
 			retryCountRef.current = 0
 			setRetryAttempt(0)
 			setNextRetryAt(null)
@@ -154,7 +155,12 @@ export function useWebRtcStream({
 				retryTimerRef.current = null
 			}
 			isRetryingRef.current = false
+			terminalErrorRef.current = false
 			retryCountRef.current = 0
+			setRetryAttempt(0)
+			setNextRetryAt(null)
+			setError(null)
+			setErrorHandle(null)
 		}
 	}, [inputOnly])
 
