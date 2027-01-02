@@ -56,7 +56,13 @@ export class WebRTCManager {
 	}
 
 	public broadcastError(errorType: string, message: string): void {
+		const isCaptureError =
+			errorType === "GStreamer Pipeline Error" ||
+			errorType === "GStreamer Capture Error" ||
+			errorType === "Capture Engine Error"
 		for (const session of this.clients.values()) {
+			const isInputOnly = !session.videoTrack && !session.audioTrack
+			if (isInputOnly && isCaptureError) continue
 			pushSessionEvent(this.clients, session.sessionId, {
 				type: "error",
 				errorType,
@@ -84,6 +90,7 @@ export class WebRTCManager {
 		authHeader: string | undefined,
 		queryToken: string | null,
 		initialMediaPaused = false,
+		options?: { inputOnly?: boolean },
 	): Promise<
 		| {
 				ok: true
@@ -126,11 +133,15 @@ export class WebRTCManager {
 			},
 		})
 
-		const videoTrack = new MediaStreamTrack({ kind: "video" })
-		pc.addTrack(videoTrack)
+		const videoTrack = options?.inputOnly
+			? null
+			: new MediaStreamTrack({ kind: "video" })
+		if (videoTrack) pc.addTrack(videoTrack)
 
-		const audioTrack = new MediaStreamTrack({ kind: "audio" })
-		pc.addTrack(audioTrack)
+		const audioTrack = options?.inputOnly
+			? null
+			: new MediaStreamTrack({ kind: "audio" })
+		if (audioTrack) pc.addTrack(audioTrack)
 
 		// Errors that fire synchronously during InputHandler construction or initial
 		// health checks arrive before this session exists in this.clients.
@@ -139,18 +150,20 @@ export class WebRTCManager {
 
 		if (this.getHostDiagnostics) {
 			const diag = this.getHostDiagnostics()
-			if (diag.gstError) {
-				preInitErrors.push({
-					type: "error",
-					errorType: "GStreamer Capture Error",
-					message: diag.gstError,
-				})
-			} else if (!diag.gstRunning && diag.hostStatus === "error") {
-				preInitErrors.push({
-					type: "error",
-					errorType: "Capture Engine Error",
-					message: "GStreamer capture engine is not running on the host.",
-				})
+			if (!options?.inputOnly) {
+				if (diag.gstError) {
+					preInitErrors.push({
+						type: "error",
+						errorType: "GStreamer Capture Error",
+						message: diag.gstError,
+					})
+				} else if (!diag.gstRunning && diag.hostStatus === "error") {
+					preInitErrors.push({
+						type: "error",
+						errorType: "Capture Engine Error",
+						message: "GStreamer capture engine is not running on the host.",
+					})
+				}
 			}
 			if (diag.inputError) {
 				preInitErrors.push({

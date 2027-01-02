@@ -166,6 +166,7 @@ function TrackpadPage() {
 		nextRetryAt,
 	} = useWebRtcStream({
 		token,
+		inputOnly: mirrorPaused,
 		mediaPaused: presentationMode,
 	})
 

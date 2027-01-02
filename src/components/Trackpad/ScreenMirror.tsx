@@ -199,8 +199,8 @@ export const ScreenMirror = ({
 	useEffect(() => {
 		const video = videoElementRef.current
 		if (!video) return
-		video.muted = paused || audioMuted
-	}, [audioMuted, paused])
+		video.muted = !videoStream || paused || audioMuted
+	}, [audioMuted, paused, videoStream])
 
 	const handleInteraction = () => {
 		if (pausedRef.current) return
@@ -322,7 +322,7 @@ export const ScreenMirror = ({
 			/>
 
 			{/* Standby / Disconnected Loading UI */}
-			{!trackActive && (
+			{!trackActive && !(paused && status === "connected") && (
 				<MirrorStatusOverlay
 					variant="loading"
 					heading={getWaitingText()}
@@ -363,7 +363,7 @@ export const ScreenMirror = ({
 					)}
 				</MirrorStatusOverlay>
 			)}
-			{paused && trackActive && (
+			{paused && (trackActive || status === "connected") && (
 				<MirrorStatusOverlay
 					variant="disabled"
 					heading={t("screenMirror", "disabled")}

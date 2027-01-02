@@ -10,8 +10,8 @@ export type SessionSseEvent =
 
 export interface ClientSession {
 	pc: RTCPeerConnection
-	videoTrack: MediaStreamTrack
-	audioTrack: MediaStreamTrack
+	videoTrack: MediaStreamTrack | null
+	audioTrack: MediaStreamTrack | null
 	inputHandler: InputHandler
 	sessionId: string
 	bytesRecv: number

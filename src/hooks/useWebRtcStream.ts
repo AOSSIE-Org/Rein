@@ -6,6 +6,7 @@ import { t } from "../utils/i18n"
 
 interface UseWebRtcStreamOptions {
 	token: string | null
+	inputOnly?: boolean
 	mediaPaused?: boolean
 }
 
@@ -91,6 +92,7 @@ function getLocalizedErrorTitle(errorType?: string): string {
 
 export function useWebRtcStream({
 	token,
+	inputOnly = false,
 	mediaPaused = false,
 }: UseWebRtcStreamOptions) {
 	const [trackActive, setTrackActive] = useState(false)
@@ -135,6 +137,7 @@ export function useWebRtcStream({
 				retryTimerRef.current = null
 			}
 			isRetryingRef.current = false
+			terminalErrorRef.current = false
 			retryCountRef.current = 0
 			setRetryAttempt(0)
 			setNextRetryAt(null)
@@ -142,6 +145,24 @@ export function useWebRtcStream({
 			setErrorHandle(null)
 		}
 	}, [token])
+
+	const prevInputOnlyRef = useRef(inputOnly)
+	useEffect(() => {
+		if (prevInputOnlyRef.current !== inputOnly) {
+			prevInputOnlyRef.current = inputOnly
+			if (retryTimerRef.current) {
+				clearTimeout(retryTimerRef.current)
+				retryTimerRef.current = null
+			}
+			isRetryingRef.current = false
+			terminalErrorRef.current = false
+			retryCountRef.current = 0
+			setRetryAttempt(0)
+			setNextRetryAt(null)
+			setError(null)
+			setErrorHandle(null)
+		}
+	}, [inputOnly])
 
 	useEffect(() => {
 		trackActiveRef.current = trackActive
@@ -339,6 +360,10 @@ export function useWebRtcStream({
 			}
 			if (dcUnordered && dcOrdered) {
 				registerDataChannel(dcUnordered, dcOrdered)
+				if (inputOnly) {
+					setConnecting(false)
+					retryCountRef.current = 0
+				}
 			}
 		}
 
@@ -489,7 +514,7 @@ export function useWebRtcStream({
 					sessionId: string
 					offer: RTCSessionDescriptionInit
 					supportsMediaPause?: boolean
-				}>("/api/rtc/offer", token, {
+				}>(inputOnly ? "/api/rtc/offer?inputOnly=1" : "/api/rtc/offer", token, {
 					mediaPaused: mediaPausedRef.current,
 				})
 
@@ -653,6 +678,7 @@ export function useWebRtcStream({
 		}
 	}, [
 		token,
+		inputOnly,
 		registerDataChannel,
 		handleNetworkFailure,
 		reconnectAttempt,

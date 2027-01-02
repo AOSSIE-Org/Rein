@@ -31,6 +31,7 @@ export function handleOffer(
 	const remoteAddr = req.socket.remoteAddress
 	const authHeader = req.headers.authorization
 	const queryToken = url.searchParams.get("token")
+	const inputOnly = url.searchParams.get("inputOnly") === "1"
 
 	const wm = deps.webrtcManager
 	const hasBody =
@@ -42,11 +43,20 @@ export function handleOffer(
 		: Promise.resolve<{ mediaPaused?: unknown }>({})
 
 	bodyPromise
-		.then((body) =>
-			body.mediaPaused === true
+		.then((body) => {
+			if (inputOnly) {
+				return wm.handleOffer(
+					remoteAddr,
+					authHeader,
+					queryToken,
+					body.mediaPaused === true,
+					{ inputOnly: true },
+				)
+			}
+			return body.mediaPaused === true
 				? wm.handleOffer(remoteAddr, authHeader, queryToken, true)
-				: wm.handleOffer(remoteAddr, authHeader, queryToken),
-		)
+				: wm.handleOffer(remoteAddr, authHeader, queryToken)
+		})
 		.then((result) => {
 			if (!result.ok) {
 				json(res, result.status, { error: result.error })
