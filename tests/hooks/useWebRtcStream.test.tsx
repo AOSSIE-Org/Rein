@@ -541,9 +541,9 @@ describe("retry visibility", () => {
 	})
 
 	// The browser announces the track before the connection is up.
-	function announceVideo() {
+	function announceVideo(connectionState = "connecting") {
 		act(() => {
-			if (lastCreatedPc) lastCreatedPc.connectionState = "connecting"
+			if (lastCreatedPc) lastCreatedPc.connectionState = connectionState
 			const ontrack = lastCreatedPc?.ontrack as (ev: unknown) => void
 			ontrack({
 				track: { id: "video-1", kind: "video" },
@@ -588,6 +588,29 @@ describe("retry visibility", () => {
 			if (lastCreatedPc) lastCreatedPc.connectionState = "connected"
 			lastCreatedPc?.onconnectionstatechange?.()
 		})
+		expect(result.current.trackActive).toBe(true)
+		expect(result.current.connecting).toBe(false)
+		expect(result.current.retryAttempt).toBe(0)
+	})
+
+	it("keeps connecting while connected without a video track", async () => {
+		const { result } = renderHook(() =>
+			useWebRtcStream({ token: "test-token" }),
+		)
+
+		failCurrentConnection()
+		await act(async () => {
+			await vi.advanceTimersByTimeAsync(2000)
+		})
+		act(() => {
+			if (lastCreatedPc) lastCreatedPc.connectionState = "connected"
+			lastCreatedPc?.onconnectionstatechange?.()
+		})
+		expect(result.current.trackActive).toBe(false)
+		expect(result.current.connecting).toBe(true)
+		expect(result.current.retryAttempt).toBe(1)
+
+		announceVideo("connected")
 		expect(result.current.trackActive).toBe(true)
 		expect(result.current.connecting).toBe(false)
 		expect(result.current.retryAttempt).toBe(0)
