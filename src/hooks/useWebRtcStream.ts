@@ -508,13 +508,9 @@ export function useWebRtcStream({
 					sessionId: string
 					offer: RTCSessionDescriptionInit
 					supportsMediaPause?: boolean
-				}>(
-					inputOnly ? "/api/rtc/offer?inputOnly=1" : "/api/rtc/offer",
-					token,
-					{
-						mediaPaused: mediaPausedRef.current,
-					},
-				)
+				}>(inputOnly ? "/api/rtc/offer?inputOnly=1" : "/api/rtc/offer", token, {
+					mediaPaused: mediaPausedRef.current,
+				})
 
 				if (isDisposed || isRetryingRef.current || terminalErrorRef.current) {
 					signalingDelete("/api/rtc/session", token, { sessionId: sid })
