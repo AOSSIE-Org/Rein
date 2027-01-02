@@ -491,12 +491,29 @@ export function attachSignalingRoutes(server: any): void {
 							json(res, 400, { ok: false, error: parsedInput.error })
 							return
 						}
+						// GStreamer and server fields are persisted to writable config and take effect on restart
+						const gstFields: Partial<ServerConfig> = {}
+						if ("framerate" in config) {
+							if (
+								framerate !== null &&
+								framerate !== undefined &&
+								(typeof framerate !== "number" ||
+									!Number.isInteger(framerate) ||
+									framerate < 1 ||
+									framerate > 240)
+							) {
+								json(res, 400, {
+									ok: false,
+									error:
+										"Invalid framerate: must be null or an integer between 1 and 240",
+								})
+								return
+							}
+							gstFields.framerate = framerate ?? null
+						}
 						if (Object.keys(parsedInput.config).length > 0) {
 							webrtcManager?.updateConfig(parsedInput.config, sessionId)
 						}
-						// GStreamer and server fields are persisted to writable config and take effect on restart
-						const gstFields: Partial<ServerConfig> = {}
-						if ("framerate" in config) gstFields.framerate = framerate ?? null
 						if ("uploadDir" in config && typeof uploadDir === "string") {
 							const uploadDirCheck = validateUploadDir(uploadDir)
 							if (!uploadDirCheck.ok) {
@@ -525,11 +542,11 @@ export function attachSignalingRoutes(server: any): void {
 						}
 						const currentCfg = loadServerConfig()
 						const hasGstChange =
-							("framerate" in config &&
-								(framerate ?? null) !== (currentCfg.framerate ?? null)) ||
-							("streamQuality" in config &&
-								streamQuality !== undefined &&
-								streamQuality !== (currentCfg.streamQuality ?? "performance"))
+							("framerate" in gstFields &&
+								gstFields.framerate !== (currentCfg.framerate ?? null)) ||
+							(gstFields.streamQuality !== undefined &&
+								gstFields.streamQuality !==
+									(currentCfg.streamQuality ?? "performance"))
 
 						if (Object.keys(gstFields).length > 0) {
 							saveServerConfig(gstFields)

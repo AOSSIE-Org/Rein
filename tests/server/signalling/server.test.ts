@@ -243,6 +243,42 @@ describe("POST /api/config", () => {
 			},
 		)
 	})
+
+	describe("framerate and streamQuality", () => {
+		it("saves a valid integer framerate or null", async () => {
+			expect(await postConfig({ framerate: 60 })).toBe(200)
+			expect(saveServerConfig).toHaveBeenCalledWith({ framerate: 60 })
+
+			saveServerConfig.mockClear()
+			expect(await postConfig({ framerate: null })).toBe(200)
+			expect(saveServerConfig).toHaveBeenCalledWith({ framerate: null })
+		})
+
+		it.each(["abc", 0, -5, 1.5, 241, 999999])(
+			"rejects invalid framerate %j with 400 without mutating sessions or server config",
+			async (framerate) => {
+				const res = await postConfigResponse({ framerate, sensitivity: 2.0 })
+				expect(res.status).toBe(400)
+				expect(res.body.ok).toBe(false)
+				expect(typeof res.body.error).toBe("string")
+				expect(saveServerConfig).not.toHaveBeenCalled()
+				expect(updateConfig).not.toHaveBeenCalled()
+			},
+		)
+
+		it("does not trigger a server restart when streamQuality is invalid alongside another valid field", async () => {
+			mockState.gstStop.mockClear()
+			mockState.gstStart.mockClear()
+			const res = await postConfigResponse({
+				streamQuality: "invalid",
+				frontendPort: 3005,
+			})
+			expect(res).toEqual({ status: 200, body: { ok: true } })
+			expect(saveServerConfig).toHaveBeenCalledWith({ frontendPort: 3005 })
+			expect(mockState.gstStop).not.toHaveBeenCalled()
+			expect(mockState.gstStart).not.toHaveBeenCalled()
+		})
+	})
 })
 
 function createDeferred() {
