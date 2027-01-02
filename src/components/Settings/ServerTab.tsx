@@ -140,7 +140,7 @@ export function ServerTab({ ip, setIp, authToken }: ServerTabProps) {
 				...portPayload,
 				streamQuality,
 				framerate,
-				uploadDir,
+				...(uploadDir !== loadedUploadDir ? { uploadDir } : {}),
 			}),
 		})
 			.then((r) => r.json())
